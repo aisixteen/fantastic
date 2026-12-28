@@ -733,8 +733,8 @@ pub(super) fn model_dialect(
     let form = Arc::new(Form::new(id, holds, template, &marks, g));
     closers.extend(form.elements.iter().flat_map(xml::Tags::closers));
     // what the template writes ahead of a call's opener, up to the tool's name: read off one
-    // call it wrote
-    let tool = g.tool("done");
+    // call it wrote (any tool's name serves: the name is cut off, the arguments are empty)
+    let tool = g.tool("send");
     let one = form
         .write(&[Call {
             name: tool.to_string(),
@@ -1061,7 +1061,7 @@ impl Family {
         let call = self
             .form
             .write(&[Call {
-                name: self.g.tool("done").to_string(),
+                name: self.g.tool("send").to_string(),
                 arguments: json!({}),
             }])
             .ok()?;

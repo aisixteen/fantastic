@@ -685,7 +685,7 @@ pub fn ended_job_id(text: &str) -> Option<i64> {
 /// THE END OF A JOB THIS AGENT STARTED, from its own end message (sent as the agent's own
 /// call): whether the chain whose call started it has ended — a stop, a clear, a
 /// previous incarnation. Such a message is kept as a `late` row and wakes nothing, as a
-/// late reply is ([`crate::verbs::save_late`]). A pass that ended with `done` did not end
+/// late reply is ([`crate::verbs::save_late`]). An answer with no call did not end
 /// its chain. The job is forgotten here: its end comes once. A text that is no job end,
 /// or names a job no call of this agent started, is not one.
 pub(crate) fn job_ended(kernel: &Kernel, self_id: &AgentId, text: &str) -> bool {
@@ -953,8 +953,7 @@ async fn route_typed(
 
     for call in calls {
         if control(&call.name) {
-            // CONTROL CALLS, not dispatches. `done` ends the answer: nothing more
-            // now, the next message wakes the agent; `inquiry_answer` hands this
+            // CONTROL CALLS, not dispatches. `inquiry_answer` hands this
             // pass's answer back to whoever sent the inquiry (the `inquiry` verb
             // reads it); `stop` ends the chain as failed. None is a send, none is an
             // error.
@@ -1214,9 +1213,8 @@ async fn route_typed(
         }
     }
 
-    // THE TAIL: an answer reaching here has calls (the attempts re-asked one with none,
-    // #795), or it was cut and dispatched nothing. It ends with `done` or `stop`, and
-    // the next message wakes the agent.
+    // THE TAIL: an answer reaching here has calls, or none (it ends the work, #1359), or
+    // it was cut and dispatched nothing. The next message wakes the agent.
     let meta = crate::helpers::agent_meta(&self_id, &kernel);
     let batch = Batch {
         self_id: self_id.clone(),
@@ -1351,11 +1349,11 @@ async fn route_typed(
     if let Some(reason) = stop_called.as_deref() {
         // THE MODEL STOPPED (#766, 1.8): the work cannot be done. Status `failed`,
         // `reason: gave_up`, the model's reason as `error`, the open inquiry closed with
-        // it; the calls written beside it were dispatched above, as beside `done`.
+        // it; the calls written beside it were dispatched above.
         give_up(&kernel, &self_id, &client_id, reason).await;
     }
-    // `done`: nothing more from this agent now; the next message wakes it, an answer
-    // owed to an inquiry it received included (#795, Q5).
+    // nothing more from this agent now; the next message wakes it, an answer owed to an
+    // inquiry it received included (#795, Q5).
 }
 
 /// One pass's routing, as each of its replies needs it.
@@ -1831,7 +1829,7 @@ pub(crate) fn acting(call: &crate::tool_parse::ToolCall) -> bool {
 }
 
 /// Whether an answer (its internal text, thinking marked) acts: one terminated call in
-/// its ANSWER that is not a note. The attempts re-ask one that does not (#795).
+/// its ANSWER that is not a note.
 pub(crate) fn acts(text: &str) -> bool {
     calls_of(crate::grammar::Grammar::shipped(), text)
         .iter()

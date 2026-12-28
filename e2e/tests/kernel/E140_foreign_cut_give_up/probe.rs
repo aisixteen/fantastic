@@ -19,12 +19,15 @@
 //!      `res/texts/stop_reason.txt` filled with 3; no attempt and no loop is stored;
 //!      the BOSS, the sender, is told that reason;
 //!   B. nine passes in a row that each fail twice and then answer with a real call,
-//!      then a pass that fails twice and ends with `done`: no count runs across passes
+//!      then a pass that fails twice and ends with no call: no count runs across passes
 //!      — 30 requests, no stop; each later pass's first request still holds the earlier
 //!      passes' failed attempts and reports (kept, owner 2026-12-03); the first request shows A's stored stop call;
 //!   C. a malformed answer after thinking: its re-ask holds the attempt, not the
 //!      thought; the stored row is the accepted attempt's, with its own thinking
-//!      (`has_thinking`); the failed attempt and its report are kept.
+//!      (`has_thinking`); the failed attempt and its report are kept;
+//!   D. the BOSS asks the AI again and the AI answers in plain text, with no
+//!      `inquiry_answer` call (#1359): the text ends the AI's work, one request, no
+//!      reminder; it is the AI's stored answer and nothing of it reaches the BOSS.
 
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
@@ -44,7 +47,7 @@ pub const PROBE: Probe = Probe { id: "foreign_cut_give_up", endpoints: &[], rost
 const AI: &str = "ai";
 const BOSS: &str = "boss";
 const MODEL: &str = "mock-scripted";
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 const ATTEMPTS: usize = 3; // 1 + CALL_RETRIES (src/lib/rust/crates/fantastic-ai/src/constants.rs)
 const REPORT: &str = "[malformed call — nothing ran]";
 const B90: Duration = Duration::from_secs(90);
@@ -59,7 +62,7 @@ fn foreign() -> String {
 
 fn stop_reason() -> String {
     // res/texts/stop_reason.txt filled with ATTEMPTS
-    format!("{ATTEMPTS} attempts in a row wrote malformed calls or no call, so the harness stopped the pass.")
+    format!("{ATTEMPTS} attempts in a row wrote malformed calls, so the harness stopped the pass.")
 }
 
 /// A value as text: a string as is, null as `None`, anything else as its JSON.
@@ -201,7 +204,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
                    mb_users.iter().map(|u| u.chars().take(120).collect::<String>()).collect::<Vec<_>>()));
     let seen_a: Vec<Value> = hist.iter().map(|r| r["id"].clone()).collect();
 
-    // ── B · nine retried passes in a row, then done: no stop ───────────────
+    // ── B · nine retried passes in a row, then the end: no stop ────────────
     m.clear();
     mb.clear();
     let mut script: Vec<String> = Vec::new();
@@ -238,7 +241,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     mb.clear();
     m.reply(&[
         &format!("<think>PLAN-{token} then invoke</think>Sending it.\n{}", fantastic_e2e::ai::grammar::xml_open("send")),
-        &format!("<think>KEEP-{token}</think>Done here.\n{DONE}"),
+        &format!("<think>KEEP-{token}</think>Done here."),
     ]);
     let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "go C"})).await?;
     c.need(!truthy(&out["error"]), format!("C: the send is accepted: {}", short(&out, 200)));
@@ -256,5 +259,27 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
            "C: the stored assistant row is the accepted attempt's, with its thinking");
     c.need(new_c.iter().any(|r| pys(&r["head"]).contains("Sending it.")) && new_c.iter().any(|r| pys(&r["head"]).contains(REPORT)),
            "C: the failed attempt and its report are kept");
+
+    // ── D · an inquiry answered in plain text: no reminder, the asker gets nothing (#1359) ──
+    m.clear();
+    mb.clear();
+    let plain = format!("PLAIN-{token}: yes, ship it.");
+    let ask_d = send_text(AI, &json!({"type": "inquiry", "text": "go D"}));
+    m.reply(&[&plain, DONE]);
+    mb.reply(&[&ask_d, DONE, DONE]);
+    let out = hk.send(BOSS, json!({"type": "send", "client_id": "cli", "text": "ask D"})).await?;
+    c.need(!truthy(&out["error"]), format!("D: the send is accepted: {}", short(&out, 200)));
+    passes_at_least(m, 1, B90).await;
+    c.need(idle(hk, &[AI, BOSS], B90).await?, "D: the chains settle");
+    tokio::time::sleep(Duration::from_secs(1)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
+    let passes = m.passes();
+    c.need(passes.first().is_some_and(|t| { let u = last_user(t); u.contains("[inquiry from boss") && u.contains("go D") }),
+           "D: the AI's request carries the inquiry and how it is answered");
+    c.need(passes.len() == 1, format!("D: the plain answer ended the AI's work, with no reminder asked: {} requests", passes.len()));
+    let newest = history(hk).await?.last().cloned().unwrap_or(Value::Null);
+    c.need(newest["role"] == "assistant" && newest["kind"] != "attempt" && pys(&newest["head"]) == plain,
+           format!("D: the plain answer is the AI's stored answer: {}", short(&newest, 200)));
+    c.need(!mb.passes().iter().any(|t| t.body.as_ref().is_some_and(|b| b.to_string().contains(&format!("PLAIN-{token}")))),
+           "D: the asker was sent nothing of the plain answer");
     Ok(())
 }

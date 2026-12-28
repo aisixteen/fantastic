@@ -135,9 +135,8 @@ fn blank_code(text: &str) -> String {
 }
 
 /// The tools a call may name.
-pub const TOOLS: [&str; 6] = [
+pub const TOOLS: [&str; 5] = [
     "send",
-    "done",
     "inquiry_answer",
     "keep",
     "line_summary",
@@ -434,7 +433,7 @@ mod tests {
     fn a_call_ends_at_its_json_and_a_brace_inside_a_string_does_not_end_it() {
         let t = format!(
             "{} tail",
-            render("send", &json!({"bytes": "a } b {\"name\":\"done\"}"}))
+            render("send", &json!({"bytes": "a } b {\"name\":\"stop\"}"}))
         );
         let f = scan(&t);
         assert_eq!(f.len(), 1);
@@ -444,7 +443,7 @@ mod tests {
 
     #[test]
     fn code_thinking_cut_calls_and_other_objects() {
-        let done = render("done", &json!({}));
+        let done = render("stop", &json!({"reason": "why"}));
         assert!(
             scan(&format!("```\n{done}\n```")).is_empty(),
             "a call in a fence is a mention"

@@ -28,10 +28,26 @@ pub const SHIFT: char = '\u{E008}';
 pub const ENTER: char = '\u{E007}';
 pub const BACKSPACE: char = '\u{E003}';
 pub const RELEASE: char = '\u{E000}';
+/// The W3C code point of Escape, for [`WebKitGtk::key`].
+pub const ESCAPE: char = '\u{E00C}';
 /// How long the window has to load the page.
 pub const READY_S: f64 = 60.0;
 /// How long a script may run in the page (the W3C `script` timeout).
 pub const SCRIPT_MS: u64 = 30_000;
+
+/// Why a probe's `webkit` run (#926) is not run here, or `None` when it is: WebKitGTK is the
+/// Linux webview, and the machine must be able to host its window ([`missing`]).
+#[must_use]
+pub fn no_window() -> Option<String> {
+    if cfg!(target_os = "linux") {
+        missing()
+    } else {
+        Some(format!(
+            "WebKitGTK is Linux only (this is {})",
+            std::env::consts::OS
+        ))
+    }
+}
 
 /// Why this machine cannot host a WebKitGTK window, or `None` when it can.
 #[must_use]
@@ -390,6 +406,16 @@ impl Session {
         Ok(())
     }
 
+    /// One W3C actions sequence (`POST /actions`): `sources` is its `actions` array.
+    ///
+    /// # Errors
+    /// The command failed.
+    pub async fn actions(&self, sources: Value) -> crate::Result<()> {
+        self.call("POST", "/actions", Some(&json!({"actions": sources})), 120)
+            .await?;
+        Ok(())
+    }
+
     /// Type `text` into the element reference `el` (the W3C element send keys: it takes the focus,
     /// then each character is a key; [`SHIFT`], [`ENTER`], [`BACKSPACE`] and [`RELEASE`] are keys too).
     ///
@@ -573,11 +599,11 @@ impl WebKitGtk {
 
     /// The element reference `path` reaches (the UI driver's queries, searched through shadow roots
     /// as `crate::ui` does): it must be drawn, in the viewport and the top element at its centre
-    /// (the driver's `hit`).
+    /// (the driver's `hit`), and in place for two frames (`still`).
     async fn reach(&self, step: &str, path: &[crate::ui::Q]) -> crate::Result<String> {
         let sels: Vec<String> = path.iter().map(crate::ui::Q::css).collect();
         let p = crate::ui::js::path(&sels);
-        let body = format!("(hit(one({p})), one({p}))");
+        let body = format!("still(() => one({p})).then(() => one({p}))");
         let v = crate::ui::js::answer(step, self.js(&crate::ui::js::wrap(&body)).await?)?;
         Ok(v.get(ELEMENT)
             .or_else(|| v.as_object().and_then(|o| o.values().next()))
@@ -595,6 +621,41 @@ impl WebKitGtk {
     pub async fn click(&self, step: &str, path: &[crate::ui::Q]) -> crate::Result<()> {
         let el = self.reach(step, path).await?;
         self.session.click_element(&el).await
+    }
+
+    /// The pointer onto the centre of what `path` reaches, no button pressed (a W3C pointer
+    /// move to that point of the viewport): a control only a hovered cell shows is shown by it.
+    /// The element must be on the page; it need not take the pointer yet.
+    ///
+    /// # Errors
+    /// Absent (the error names `step`), or the move failed.
+    pub async fn hover(&self, step: &str, path: &[crate::ui::Q]) -> crate::Result<()> {
+        let sels: Vec<String> = path.iter().map(crate::ui::Q::css).collect();
+        let body = format!(
+            "rest(() => one({})).then((r) => [Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2)])",
+            crate::ui::js::path(&sels)
+        );
+        let v = crate::ui::js::answer(step, self.js(&crate::ui::js::wrap(&body)).await?)?;
+        let (Some(x), Some(y)) = (v[0].as_i64(), v[1].as_i64()) else {
+            return Err(format!("ui step `{step}` failed: no point ({v})").into());
+        };
+        self.session
+            .actions(json!([{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"},
+                "actions": [{"type": "pointerMove", "duration": 0, "origin": "viewport", "x": x, "y": y}]}]))
+            .await
+    }
+
+    /// One key pressed and released on the page's focus (a W3C key action): `key` is a
+    /// character or a W3C code point ([`ESCAPE`]).
+    ///
+    /// # Errors
+    /// The action failed.
+    pub async fn key(&self, key: char) -> crate::Result<()> {
+        let k = key.to_string();
+        self.session
+            .actions(json!([{"type": "key", "id": "keys",
+                "actions": [{"type": "keyDown", "value": k}, {"type": "keyUp", "value": k}]}]))
+            .await
     }
 
     /// Type `text` into what `path` reaches ([`Self::reach`], [`Session::type_into`]).

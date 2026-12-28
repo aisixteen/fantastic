@@ -100,13 +100,13 @@ async fn steps(spec: &KernelSpec, work: &Path, c: &mut Checks) -> Result<()> {
             .map(|m| content_text(&m["content"]))
             .collect::<Vec<_>>()
             .join("\n");
-        // a call in each answer that read, and the `done` after it but the one still to come
+        // one call in each answer that read; the answer after its reply is text with no call
         let calls = said.matches(f.opener()).count();
         c.need(
-            calls == 2 * n + 1,
+            calls == n + 1,
             format!(
                 "{id} (stage {n}): every call so far in the active form, {calls} of {}: {}",
-                2 * n + 1,
+                n + 1,
                 cut(&said, 1500)
             ),
         );

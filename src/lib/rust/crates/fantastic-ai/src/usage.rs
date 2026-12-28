@@ -1,6 +1,9 @@
 //! THE `usage` VERB of a provider backend that keeps no ledger of its own (#192, #970):
-//! each agent's token counts since its kernel started (RAM, a restart zeroes them), from
-//! the usage each streamed reply reports, side calls included. The backend hands its
+//! each agent's token counts since it was created, and since its kernel started
+//! (`usage_since_boot`), from the usage each streamed reply reports, side calls included.
+//! The counts persist (#1321): the running total is kept in the agent's usage file
+//! ([`crate::usage_file`]), read once when the agent's counts are first asked for, so a
+//! restart keeps them; an agent with no directory keeps them in RAM. The backend hands its
 //! provider the agent's [`Counter`], counts a request once the server answers it
 //! ([`Counter::request`]) and adds the reply's reported usage where it reads it, so a
 //! request cut in mid-stream counts, with the tokens reported of it; the `usage` verb
@@ -67,6 +70,38 @@ impl Counts {
         }
     }
 
+    /// `self`'s counts plus `o`'s.
+    fn plus(mut self, o: Counts) -> Counts {
+        self.bump(o);
+        self
+    }
+
+    /// The counts as the usage file holds them: a cache count no reply named is left out.
+    fn to_json(self) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("requests".into(), json!(self.requests));
+        m.insert("input".into(), json!(self.input));
+        for (key, n) in [("cache_write", self.write), ("cache_read", self.read)] {
+            if let Some(n) = n {
+                m.insert(key.into(), json!(n));
+            }
+        }
+        m.insert("output".into(), json!(self.output));
+        m
+    }
+
+    /// The counts a usage file holds: a cache count it leaves out is unknown, any other 0.
+    fn from_json(v: &Value) -> Counts {
+        let n = |key: &str| v.get(key).and_then(Value::as_i64);
+        Counts {
+            requests: n("requests").unwrap_or(0),
+            input: n("input").unwrap_or(0),
+            write: n("cache_write"),
+            read: n("cache_read"),
+            output: n("output").unwrap_or(0),
+        }
+    }
+
     /// The counts as `by_model` and `by_agent` show them.
     fn short(&self) -> Map<String, Value> {
         let v = json!({"requests": self.requests, "input": self.input, "cache_write": self.write,
@@ -104,13 +139,99 @@ struct Ledger {
     by_agent: BTreeMap<String, BTreeMap<String, Counts>>,
 }
 
+impl Ledger {
+    /// `self`'s counts plus `o`'s.
+    fn plus(&self, o: &Ledger) -> Ledger {
+        let mut out = Ledger {
+            total: self.total.plus(o.total),
+            by_model: self.by_model.clone(),
+            by_agent: self.by_agent.clone(),
+        };
+        for (m, c) in &o.by_model {
+            out.by_model.entry(m.clone()).or_default().bump(*c);
+        }
+        for (chat, models) in &o.by_agent {
+            let mine = out.by_agent.entry(chat.clone()).or_default();
+            for (m, c) in models {
+                mine.entry(m.clone()).or_default().bump(*c);
+            }
+        }
+        out
+    }
+
+    /// The usage file's form ([`crate::usage_file`]): the total's counts, `by_model`, and
+    /// `by_agent` (each chat's counts, with its own `by_model`).
+    fn to_json(&self) -> Value {
+        let models = |models: &BTreeMap<String, Counts>| -> Value {
+            Value::Object(
+                models
+                    .iter()
+                    .map(|(m, c)| (m.clone(), Value::Object(c.to_json())))
+                    .collect(),
+            )
+        };
+        let mut out = self.total.to_json();
+        out.insert("by_model".into(), models(&self.by_model));
+        let agents: Map<String, Value> = self
+            .by_agent
+            .iter()
+            .map(|(chat, of)| {
+                let mut sum = Counts::default();
+                of.values().for_each(|c| sum.bump(*c));
+                let mut v = sum.to_json();
+                v.insert("by_model".into(), models(of));
+                (chat.clone(), Value::Object(v))
+            })
+            .collect();
+        out.insert("by_agent".into(), Value::Object(agents));
+        Value::Object(out)
+    }
+
+    /// The counts a usage file holds ([`Ledger::to_json`]).
+    fn from_json(v: &Value) -> Ledger {
+        let models = |v: &Value| -> BTreeMap<String, Counts> {
+            v.get("by_model")
+                .and_then(Value::as_object)
+                .map(|m| {
+                    m.iter()
+                        .map(|(k, c)| (k.clone(), Counts::from_json(c)))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Ledger {
+            total: Counts::from_json(v),
+            by_model: models(v),
+            by_agent: v
+                .get("by_agent")
+                .and_then(Value::as_object)
+                .map(|m| {
+                    m.iter()
+                        .map(|(chat, c)| (chat.clone(), models(c)))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// What an agent's counts keep across restarts: the counts from before this kernel (its
+/// usage file, read once) and the file the running total is written to.
+struct Kept {
+    base: Mutex<Ledger>,
+    file: Arc<crate::usage_file::Sidecar>,
+}
+
 /// One agent's running counts, handed to its provider for a pass ([`Counter::for_pass`]):
 /// each answered request is counted with [`Counter::request`], its reply's reported usage
 /// with [`Counter::add`] or [`Counter::add_openai`].
 /// A default counter belongs to no agent (a test's).
 #[derive(Clone, Default)]
 pub struct Counter {
+    /// The counts since this kernel started.
     ledger: Arc<Mutex<Ledger>>,
+    /// The counts from before it and their file; none for an agent with no directory.
+    kept: Option<Arc<Kept>>,
     /// The pass's model (none: the total and the caller's only).
     model: Option<String>,
     /// The calling chat.
@@ -130,25 +251,45 @@ impl Counter {
     pub fn for_pass(&self, model: Option<&str>, caller: Option<String>) -> Counter {
         Counter {
             ledger: Arc::clone(&self.ledger),
+            kept: self.kept.clone(),
             model: model.filter(|m| !m.is_empty()).map(str::to_string),
             caller,
         }
     }
 
     fn put(&self, c: Counts) {
-        let mut l = self.ledger.lock().expect("usage poisoned");
-        l.total.bump(c);
-        let model = self.model.clone().unwrap_or_default();
-        if self.model.is_some() {
-            l.by_model.entry(model.clone()).or_default().bump(c);
+        {
+            let mut l = self.ledger.lock().expect("usage poisoned");
+            l.total.bump(c);
+            let model = self.model.clone().unwrap_or_default();
+            if self.model.is_some() {
+                l.by_model.entry(model.clone()).or_default().bump(c);
+            }
+            if let Some(chat) = &self.caller {
+                l.by_agent
+                    .entry(chat.clone())
+                    .or_default()
+                    .entry(model)
+                    .or_default()
+                    .bump(c);
+            }
         }
-        if let Some(chat) = &self.caller {
-            l.by_agent
-                .entry(chat.clone())
-                .or_default()
-                .entry(model)
-                .or_default()
-                .bump(c);
+        // the running total is due in the agent's file: its one writer takes it
+        if let Some(kept) = &self.kept {
+            let (kept2, boot) = (Arc::clone(kept), Arc::clone(&self.ledger));
+            kept.file.changed(move || life(&kept2, &boot).to_json());
+        }
+    }
+
+    /// The counts since the agent was created: what its file held plus this kernel's.
+    fn lifetime(&self) -> Ledger {
+        match &self.kept {
+            Some(kept) => life(kept, &self.ledger),
+            None => self
+                .ledger
+                .lock()
+                .expect("usage poisoned")
+                .plus(&Ledger::default()),
         }
     }
 
@@ -190,6 +331,14 @@ impl Counter {
     }
 }
 
+/// The base plus the counts since this kernel started (the base is locked first, here and
+/// wherever both are held).
+fn life(kept: &Kept, boot: &Mutex<Ledger>) -> Ledger {
+    let base = kept.base.lock().expect("usage base poisoned");
+    let boot = boot.lock().expect("usage poisoned");
+    base.plus(&boot)
+}
+
 /// Every agent's ledger on ONE kernel ([`Kernel::extension`]), keyed by agent id.
 #[derive(Default)]
 struct Table(Mutex<HashMap<String, Counter>>);
@@ -198,12 +347,29 @@ fn table(kernel: &Kernel) -> Arc<Table> {
     kernel.extension::<Table>("provider.usage")
 }
 
-/// The agent's counter — created on first use.
+/// The agent's counter — created on first use, when its usage file is read: what it
+/// holds is the base this kernel's counts add to.
 #[must_use]
 pub fn counter(kernel: &Kernel, agent_id: &str) -> Counter {
     let t = table(kernel);
     let mut map = t.0.lock().expect("usage table poisoned");
-    map.entry(agent_id.to_string()).or_default().clone()
+    map.entry(agent_id.to_string())
+        .or_insert_with(|| {
+            let file = crate::usage_file::Sidecar::of(&AgentId::from(agent_id), kernel);
+            Counter {
+                kept: file.map(|file| {
+                    let base = file
+                        .read()
+                        .map_or_else(Ledger::default, |v| Ledger::from_json(&v));
+                    Arc::new(Kept {
+                        base: Mutex::new(base),
+                        file,
+                    })
+                }),
+                ..Counter::default()
+            }
+        })
+        .clone()
 }
 
 /// The agent's counts as the `usage` verb shows them (the module doc's shape), priced at
@@ -212,7 +378,19 @@ pub fn counter(kernel: &Kernel, agent_id: &str) -> Counter {
 #[must_use]
 pub fn now(kernel: &Kernel, agent_id: &str, backend: &str) -> Value {
     let c = counter(kernel, agent_id);
-    let l = c.ledger.lock().expect("usage poisoned");
+    let meta = crate::helpers::agent_meta(&AgentId::from(agent_id), kernel);
+    let mut out = shown(&c.lifetime(), &meta, backend);
+    let boot = shown(&c.ledger.lock().expect("usage poisoned"), &meta, backend);
+    out.insert("usage_since_boot".into(), Value::Object(boot));
+    // counts the file does not hold (it could not be read, or its last write failed)
+    if let Some(e) = c.kept.as_ref().and_then(|k| k.file.error()) {
+        out.insert("usage_log_error".into(), json!(e));
+    }
+    Value::Object(out)
+}
+
+/// The counts of `l` in the `usage` shape (the module doc's), priced at `meta`'s `prices`.
+fn shown(l: &Ledger, meta: &Map<String, Value>, backend: &str) -> Map<String, Value> {
     let [k_in, k_write, k_read, k_out] = crate::USAGE_KEYS;
     let mut out = Map::new();
     out.insert("requests".into(), json!(l.total.requests));
@@ -222,8 +400,7 @@ pub fn now(kernel: &Kernel, agent_id: &str, backend: &str) -> Value {
     out.insert(k_out.into(), json!(l.total.output));
     out.insert("prompt_tokens".into(), json!(l.total.prompt()));
     out.insert("hit_rate".into(), l.total.hit_rate());
-    let meta = crate::helpers::agent_meta(&AgentId::from(agent_id), kernel);
-    let book = PriceBook::of(&meta);
+    let book = PriceBook::of(meta);
     // counts no pass scoped to a model (a counter used outside `complete`) are the
     // record's own `model`'s
     let mut by_model = l.by_model.clone();
@@ -303,29 +480,54 @@ pub fn now(kernel: &Kernel, agent_id: &str, backend: &str) -> Value {
         })
         .collect();
     out.insert("by_agent".into(), Value::Object(agents));
-    Value::Object(out)
+    out
 }
 
-/// The `usage` verb: the counts ([`now`]); `reset` returns them, then zeroes them.
+/// The `usage` verb: the counts ([`now`]); `reset` returns them, then zeroes them, the
+/// ones the agent's file holds too.
 #[must_use]
 pub fn reply(kernel: &Kernel, agent_id: &str, backend: &str, reset: bool) -> Value {
     let out = now(kernel, agent_id, backend);
     if reset {
-        *counter(kernel, agent_id)
-            .ledger
-            .lock()
-            .expect("usage poisoned") = Ledger::default();
+        let c = counter(kernel, agent_id);
+        match &c.kept {
+            Some(kept) => {
+                {
+                    let mut base = kept.base.lock().expect("usage base poisoned");
+                    *base = Ledger::default();
+                    *c.ledger.lock().expect("usage poisoned") = Ledger::default();
+                }
+                kept.file.flush(&Ledger::default().to_json());
+            }
+            None => *c.ledger.lock().expect("usage poisoned") = Ledger::default(),
+        }
     }
     out
 }
 
-/// Forget the agent's counts (its delete): an id re-created later starts clean.
+/// A GRACEFUL STOP: the agent's running total is written now, whatever its writer still
+/// owes. An agent whose counts were never asked for has nothing to write.
+pub fn flush(kernel: &Kernel, agent_id: &str) {
+    let known = table(kernel)
+        .0
+        .lock()
+        .expect("usage table poisoned")
+        .get(agent_id)
+        .cloned();
+    if let Some((c, kept)) = known.and_then(|c| c.kept.clone().map(|k| (c, k))) {
+        kept.file.flush(&life(&kept, &c.ledger).to_json());
+    }
+}
+
+/// Forget the agent's counts (its delete), its usage file with them: an id re-created
+/// later starts clean.
 pub fn forget(kernel: &Kernel, agent_id: &str) {
     table(kernel)
         .0
         .lock()
         .expect("usage table poisoned")
         .remove(agent_id);
+    crate::usage_file::Sidecar::forget(&AgentId::from(agent_id), kernel);
 }
 
 #[cfg(test)]
@@ -412,5 +614,229 @@ mod tests {
                 && v["by_agent"].as_object().unwrap().is_empty(),
             "{v}"
         );
+    }
+
+    // ─── the usage file (#1321) ─────────────────────────────────────────────────────
+
+    /// A kernel whose agent `p` has `dir` as its own directory: a process over the record.
+    fn kernel_at(dir: &std::path::Path) -> Arc<Kernel> {
+        let k = Arc::new(Kernel::new());
+        let a = fantastic_kernel::Agent::new(
+            AgentId::from("p"),
+            None,
+            None,
+            Map::new(),
+            dir.to_path_buf(),
+            false,
+        );
+        fantastic_kernel::test_support::register(&k, a);
+        k
+    }
+
+    /// Until every change of `p`'s counts so far is in its file.
+    async fn written(k: &Kernel) {
+        crate::usage_file::Sidecar::of(&AgentId::from("p"), k)
+            .expect("p has a directory")
+            .written()
+            .await;
+    }
+
+    fn file_of(dir: &std::path::Path) -> Value {
+        let text = std::fs::read_to_string(dir.join(crate::usage_file::FILE)).expect("the file");
+        serde_json::from_str(&text).expect("json")
+    }
+
+    const SPLIT: &str = r#"{"prompt_tokens": 100, "completion_tokens": 7,
+        "prompt_tokens_details": {"cache_write_tokens": 20, "cached_tokens": 70}}"#;
+
+    /// A restart keeps the counts: the next process shows the lifetime total, by model and
+    /// by chat, and its own counts apart as `usage_since_boot`.
+    #[tokio::test]
+    async fn a_restart_keeps_the_counts_and_shows_its_own_apart() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let [k_in, k_write, k_read, k_out] = crate::USAGE_KEYS;
+        {
+            let k = kernel_at(tmp.path());
+            let pass = counter(&k, "p").for_pass(Some("m1"), Some("lead".into()));
+            pass.request();
+            pass.add_openai(&serde_json::from_str(SPLIT).unwrap());
+            written(&k).await;
+        }
+        let k = kernel_at(tmp.path());
+        let v = now(&k, "p", "openai_backend");
+        assert_eq!(
+            (
+                v["requests"].clone(),
+                v[k_in].clone(),
+                v[k_write].clone(),
+                v[k_read].clone(),
+                v[k_out].clone()
+            ),
+            (json!(1), json!(10), json!(20), json!(70), json!(7)),
+            "{v}"
+        );
+        assert_eq!(v["by_model"]["m1"]["cache_read"], json!(70), "{v}");
+        assert_eq!(v["by_agent"]["lead"]["requests"], json!(1), "{v}");
+        assert_eq!(v["usage_since_boot"]["requests"], json!(0), "{v}");
+        assert!(v.get("usage_log_error").is_none(), "{v}");
+        // this process's own request adds to both
+        let pass = counter(&k, "p").for_pass(Some("m1"), Some("w1".into()));
+        pass.request();
+        pass.add(50, 5);
+        let v = now(&k, "p", "openai_backend");
+        assert_eq!(v["requests"], json!(2), "{v}");
+        assert_eq!(v[k_out], json!(12), "{v}");
+        assert_eq!(v["usage_since_boot"]["requests"], json!(1), "{v}");
+        assert_eq!(v["usage_since_boot"][k_out], json!(5), "{v}");
+        assert_eq!(v["by_agent"]["w1"]["output"], json!(5), "{v}");
+        written(&k).await;
+        assert_eq!(file_of(tmp.path())["requests"], json!(2));
+    }
+
+    /// A cache count no reply named stays unknown across a restart: left out of the file,
+    /// `null` in the reply, never 0.
+    #[tokio::test]
+    async fn an_unreported_cache_count_stays_unknown_after_a_restart() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        {
+            let k = kernel_at(tmp.path());
+            let pass = counter(&k, "p").for_pass(Some("m2"), Some("w1".into()));
+            pass.request();
+            pass.add(50, 5);
+            written(&k).await;
+        }
+        let file = file_of(tmp.path());
+        assert_eq!(file["input"], json!(50), "{file}");
+        for at in [&file, &file["by_model"]["m2"], &file["by_agent"]["w1"]] {
+            assert!(
+                at.get("cache_read").is_none() && at.get("cache_write").is_none(),
+                "{file}"
+            );
+        }
+        let k = kernel_at(tmp.path());
+        let v = now(&k, "p", "openai_backend");
+        let [_, k_write, k_read, _] = crate::USAGE_KEYS;
+        assert_eq!(v["prompt_tokens"], json!(50), "{v}");
+        for k in [k_write, k_read, "hit_rate"] {
+            assert_eq!(v[k], Value::Null, "{k}: {v}");
+        }
+        for k in ["cache_write", "cache_read", "hit_rate"] {
+            assert_eq!(v["by_model"]["m2"][k], Value::Null, "{k}: {v}");
+            assert_eq!(v["by_agent"]["w1"][k], Value::Null, "{k}: {v}");
+        }
+    }
+
+    /// Requests that end at the same moment all land in the file: one writer, the newest
+    /// total, and no temp file left behind.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn answers_that_end_together_all_reach_the_file() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let k = kernel_at(tmp.path());
+        let ends = (0..8).map(|i| {
+            let pass = counter(&k, "p").for_pass(Some("m"), Some(format!("w{i}")));
+            tokio::spawn(async move {
+                for _ in 0..50 {
+                    pass.request();
+                    pass.add(3, 1);
+                    tokio::task::yield_now().await;
+                }
+            })
+        });
+        for end in ends.collect::<Vec<_>>() {
+            end.await.unwrap();
+        }
+        written(&k).await;
+        let file = file_of(tmp.path());
+        assert_eq!(
+            (
+                file["requests"].clone(),
+                file["input"].clone(),
+                file["output"].clone()
+            ),
+            (json!(400), json!(1200), json!(400)),
+            "{file}"
+        );
+        assert_eq!(file["by_agent"].as_object().unwrap().len(), 8, "{file}");
+        let names: Vec<String> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec![crate::usage_file::FILE.to_string()]);
+    }
+
+    /// `reset` zeroes the saved totals too: the next process starts from zero.
+    #[tokio::test]
+    async fn a_reset_zeroes_the_file_too() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        {
+            let k = kernel_at(tmp.path());
+            let pass = counter(&k, "p").for_pass(Some("m"), Some("c".into()));
+            pass.request();
+            pass.add(4, 2);
+            written(&k).await;
+        }
+        let k = kernel_at(tmp.path());
+        let pass = counter(&k, "p").for_pass(Some("m"), Some("c".into()));
+        pass.request();
+        written(&k).await;
+        assert_eq!(reply(&k, "p", "x", true)["requests"], json!(2));
+        assert_eq!(now(&k, "p", "x")["requests"], json!(0));
+        let file = file_of(tmp.path());
+        assert_eq!(file["requests"], json!(0), "{file}");
+        assert!(file["by_agent"].as_object().unwrap().is_empty(), "{file}");
+        let next = kernel_at(tmp.path());
+        let v = now(&next, "p", "x");
+        assert_eq!(v["requests"], json!(0), "{v}");
+        assert!(v["by_model"].as_object().unwrap().is_empty(), "{v}");
+    }
+
+    /// A file that cannot be read is an error the reply names, and it is never written
+    /// over: not by a request, not by a reset, not by a graceful stop.
+    #[tokio::test]
+    async fn an_unreadable_file_is_an_error_and_is_never_overwritten() {
+        for broken in ["{\"requests\": 7", "[1, 2]", ""] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let path = tmp.path().join(crate::usage_file::FILE);
+            std::fs::write(&path, broken).unwrap();
+            let k = kernel_at(tmp.path());
+            let pass = counter(&k, "p").for_pass(Some("m"), Some("c".into()));
+            pass.request();
+            pass.add(4, 2);
+            written(&k).await;
+            let v = now(&k, "p", "x");
+            let e = v["usage_log_error"].as_str().unwrap_or_default();
+            assert!(e.contains(crate::usage_file::FILE), "{broken:?}: {v}");
+            // this process's own counts are still shown
+            assert_eq!(v["usage_since_boot"]["requests"], json!(1), "{v}");
+            let _ = reply(&k, "p", "x", true);
+            flush(&k, "p");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        }
+    }
+
+    /// A graceful stop writes what the writer still owes.
+    #[tokio::test]
+    async fn a_graceful_stop_writes_what_is_due() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let k = kernel_at(tmp.path());
+        let pass = counter(&k, "p").for_pass(Some("m"), Some("c".into()));
+        pass.request();
+        pass.add(4, 2);
+        // the writer's task has not run yet on this one thread
+        assert!(!tmp.path().join(crate::usage_file::FILE).exists());
+        flush(&k, "p");
+        assert_eq!(file_of(tmp.path())["output"], json!(2));
+    }
+
+    /// A deleted agent's file goes with it: the id created again starts clean.
+    #[tokio::test]
+    async fn a_deleted_agents_file_goes_with_it() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let k = kernel_at(tmp.path());
+        counter(&k, "p").request();
+        written(&k).await;
+        forget(&k, "p");
+        assert!(!tmp.path().join(crate::usage_file::FILE).exists());
+        assert_eq!(now(&k, "p", "x")["requests"], json!(0));
     }
 }

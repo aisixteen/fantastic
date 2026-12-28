@@ -89,7 +89,7 @@ impl Provider for Canned {
             return Ok(Box::pin(futures_util::stream::pending()));
         }
         let ev = Ok(ProviderEvent::Token(
-            "noted {\"name\":\"done\",\"arguments\":{}}".into(),
+            "noted".into(),
         ));
         Ok(Box::pin(futures_util::stream::iter(vec![ev])))
     }

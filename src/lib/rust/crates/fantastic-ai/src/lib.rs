@@ -128,6 +128,7 @@ pub(crate) mod stream_watch;
 pub mod think;
 pub mod tool_parse;
 pub mod usage;
+pub mod usage_file;
 mod used;
 pub mod verbs;
 pub mod view;

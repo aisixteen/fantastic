@@ -141,8 +141,8 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A row
 // stands for an agent (`data-agent`) or a file (`file:<path>`); a row is selected by `aria-selected`.
 // A row's fold twisty is `row.fold` (it says `aria-expanded`); a row of the Waiting for you box is
-// `waiting.row`, standing for the agent that asks (`data-agent`).
-var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-word", "in-group", "row.fold", "waiting.row"];
+// `waiting.row`, standing for the agent that asks (`data-agent`). An agent row's picture is in `row-face`.
+var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-face", "row-word", "in-group", "row.fold", "waiting.row"];
 var MARKUP = `
 <header class="head"><h1 id="ttl" data-part="title">Agents</h1></header>
 <div class="split">
@@ -318,6 +318,15 @@ export function pinRows(root, chats, folded, status, asks, files, project, opts)
 export function firstAgentRow(rows, rootId) {
   for (var i = 0; i < rows.length; i++) if (rows[i].kind === "agent" && rows[i].chat && rows[i].id !== rootId) return rows[i].id;
   return "";
+}
+// AT THE START (#1327): the host shows an agent the list has no row for (the compact list leaves out a
+// top-level agent with no AI agent below it), so no row would be marked: the list picks its first chat
+// row instead, as a click would. `rows`: the list's rows and pins with nothing folded and no filter.
+// False when the agent has a row, or the list has no chat row to pick
+export function startsOnFirst(shown, rows, rootId) {
+  if (!shown) return false;
+  for (var i = 0; i < rows.length; i++) if (rows[i].kind === "agent" && rows[i].id === shown) return false;
+  return firstAgentRow(rows, rootId) !== "";
 }
 // is the agent `id` in the tree below `n`
 export function hasAgent(n, id) {
@@ -597,6 +606,10 @@ export class AgentsVM extends ViewModel {
   inq = signal([]);
   filesRoot = signal("");
   filesId = signal("");
+  // the agent list has said which files agent it names (the pins are known from then on)
+  named = signal(false);
+  // the list's first reflect was answered, whatever it said
+  asked = signal(false);
   lists = signal({});
   sums = signal({});
   error = signal("");
@@ -628,6 +641,27 @@ export class AgentsVM extends ViewModel {
     this.tick.value;
     return waitingRows(this.inq.value, nameMap(this.tree.value, {}), this.#secs());
   });
+  // each agent the SHORT list has a row for (the whole tree's switch, folds and the filter aside), with its picture:
+  // what the page's other views show for that agent (`ctx.page.face`, #1312). Null until the tree is read and the
+  // list's reflect, which names the files agent, was answered: the rows are not known yet
+  faces = computed(() => {
+    var tree = this.tree.value, out = {};
+    if (!tree || !this.asked.value) return null;
+    var chats = this.chats.value, filesId = this.filesId.value;
+    var rows = treeRows(tree, chats, {}, {}, {}, null, { tools: true, pinned: true, filesId: filesId });
+    rows.concat(pinRows(tree, chats, {}, {}, {}, null, "", { filesId: filesId })).forEach(function (r) {
+      if (r.kind === "agent") out[r.id] = faceOf(r.chat, filesId !== "" && r.id === filesId);
+    });
+    return out;
+  });
+  /** Agent `id`'s picture as its row in the short list has it; null: that list has no row for it; undefined: its
+   *  rows are not read yet. */
+  face(id) {
+    var all = this.faces.value;
+    if (all === null) return undefined;
+    return typeof all[id] === "string" ? all[id] : null;
+  }
+
   rows = computed(() => {
     this.tick.value;
     var tree = this.tree.value;
@@ -650,6 +684,9 @@ export class AgentsVM extends ViewModel {
   treeNote = computed(() => this.searching.value && this.filesOn.value && this.lists.value[ROOT] === undefined);
   pinsNote = computed(() => this.filesOn.value && this.lists.value[ROOT] === undefined && this.pins.value.length > 0);
 
+  // the person has picked nothing in the list and the host has named no agent yet: the first agent the
+  // host names decides where the list starts (`startsOnFirst`), once
+  #start = true;
   #due = nothingDue();
   #reading = false;
   #watching = {};
@@ -674,6 +711,10 @@ export class AgentsVM extends ViewModel {
     // the host showed nothing (it said `restore {selected: ""}`), or the selected agent left: the first
     // chat row is selected, as a click would
     this.effect(() => this.#pickFirst());
+    // the page's other views ask this list for an agent's picture
+    if (typeof this.page.faces === "function") this.own(this.page.faces((id) => this.face(id)));
+    // the host shows an agent the list has no row for, at the start: the first chat row, the same way
+    this.effect(() => this.#startOnFirst());
     // the host sends what it kept of the last visit (`restore`), after this view says `ready`
     this.#hold(bus.on(TOPIC, (m) => this.told(m)));
     this.ready();
@@ -702,6 +743,7 @@ export class AgentsVM extends ViewModel {
   /** The person picked agent `id`. */
   select(id) {
     if (!id) return;
+    this.#start = false;
     batch(() => { this.selected.value = id; this.selPath.value = ""; });
     this.#post({ type: "select", id: id });
   }
@@ -738,6 +780,7 @@ export class AgentsVM extends ViewModel {
    *  the one selected. Not `open`: that is the open folders' signal, an own field that would hide a
    *  method of that name. */
   openOnCanvas(path, dir) {
+    this.#start = false;
     batch(() => { this.selPath.value = path; this.selected.value = ""; });
     this.#post({ type: dir ? "open_dir" : "open_file", path: path });
   }
@@ -798,6 +841,15 @@ export class AgentsVM extends ViewModel {
     untracked(() => batch(() => { this.first.value = false; this.select(pick); }));
   }
 
+  #startOnFirst() {
+    var tree = this.tree.value, shown = this.selected.value, chats = this.chats.value, compact = !this.full.value, pins = this.pins.value;
+    if (!this.#start || !tree || !shown || !this.named.value) return;
+    this.#start = false;
+    var rows = treeRows(tree, chats, {}, {}, {}, null, { tools: compact, pinned: compact, filesId: this.filesId.value });
+    if (!startsOnFirst(shown, rows.concat(pins), tree.id)) return;
+    untracked(() => batch(() => { this.selected.value = ""; this.first.value = true; }));
+  }
+
   #refreshTree() {
     return Promise.all([this.#call({ type: "tree" }), this.#call({ type: "chats" })]).then((rs) => {
       if (this.disposed) return;
@@ -823,13 +875,14 @@ export class AgentsVM extends ViewModel {
   // the chats' call phases and latest lines now, as the agent list holds them
   #readPhases() {
     return this.agent.reflect().then((r) => {
-      if (this.disposed || failed(r)) return;
+      if (this.disposed) return;
+      if (failed(r)) return void (this.asked.value = true);
       batch(() => {
         if (r.phases && typeof r.phases === "object") this.status.value = r.phases;
         if (r.line_summaries && typeof r.line_summaries === "object") this.lines.value = r.line_summaries;
       });
       this.#takeFiles(r);
-    }, function () {});
+    }, () => { if (!this.disposed) this.asked.value = true; });
   }
 
   // the files agent the agent list names now and the folder it serves (another agent changes both with
@@ -843,7 +896,7 @@ export class AgentsVM extends ViewModel {
     var id = typeof r.files_id === "string" ? r.files_id : "";
     var moved = this.#filesRead && (root !== this.filesRoot.peek() || id !== this.filesId.peek());
     this.#filesRead = true;
-    batch(() => { this.filesRoot.value = root; this.filesId.value = id; });
+    batch(() => { this.filesRoot.value = root; this.filesId.value = id; this.named.value = true; this.asked.value = true; });
     if (moved) this.#rereadDirs();
   }
   #rereadDirs() { return Promise.all(Object.keys(this.#watching).map((p) => this.#watchDir(p).then(() => this.#readDir(p)))); }
@@ -980,6 +1033,8 @@ var FOLDER = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke
 var FILE = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></svg>';
 
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+// an agent's picture, the one place that picks it: an AI agent's robot head, the files agent's folder, any other agent's tool
+export function faceOf(chat, files) { return chat ? ROBOT : files ? FOLDER : TOOL; }
 function glyph(inner, cls) { var g = el("span", "gl" + (cls ? " " + cls : "")); g.innerHTML = inner; return g; }
 function foldButton(row, foldable, folded, onFold) {
   var tw = el("button", "tw" + (foldable ? " hov" : " none") + (foldable && !folded ? " open" : ""));
@@ -1002,7 +1057,7 @@ function waitRows(host, vm) {
   host.appendChild(h);
   rows.forEach(function (w) {
     var b = el("button", "w hov"); b.type = "button"; b.dataset.part = "waiting.row"; b.dataset.agent = w.asker;
-    b.appendChild(glyph(chats[w.asker] ? ROBOT : TOOL, chats[w.asker] ? "ai" : ""));
+    b.appendChild(glyph(faceOf(!!chats[w.asker], false), chats[w.asker] ? "ai" : ""));
     var who = el("span", "who"); who.appendChild(el("b", "", w.who)); who.appendChild(el("span", "", w.text));
     b.appendChild(who); b.appendChild(el("span", "age", w.age));
     b.addEventListener("click", function () { vm.select(w.asker); });
@@ -1019,7 +1074,8 @@ function agentRow(vm, row) {
   // `data-whole`: what the page shows of the row when the pointer rests on it (#1364)
   var b = el("button", "main hov"); b.type = "button"; b.dataset.part = "row-main"; if (row.name !== row.id) b.dataset.whole = row.name + "\n" + row.id;
   var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
-  var g = glyph(row.chat ? ROBOT : filesId !== "" && row.id === filesId ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
+  var g = glyph(faceOf(row.chat, filesId !== "" && row.id === filesId), row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
+  g.dataset.part = "row-face";
   // ONE CLOCK for the animations: a rebuilt row carries on where every running spin is
   if (row.state && row.state.kind === "active") { var now = vm.clock.now(); g.style.setProperty("--sd", animDelay(now, 1100)); g.style.setProperty("--rd", animDelay(now, 1600)); }
   if (row.state) { var bd = el("span", "badge " + row.state.kind, row.state.glyph); bd.dataset.part = "row-badge"; g.appendChild(bd); }

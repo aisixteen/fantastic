@@ -7,11 +7,11 @@
 use super::*;
 use std::collections::VecDeque;
 
-/// The `done` call that ends a pass.
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+/// The answer with no call that ends a run.
+const DONE: &str = "finished";
 
 /// The SSE answers of the scripted API, one per POST in order; past the last one each
-/// POST is answered with a bare `done`.
+/// POST is answered with [`DONE`].
 struct Turns(std::sync::Mutex<VecDeque<String>>);
 
 impl wiremock::Respond for Turns {

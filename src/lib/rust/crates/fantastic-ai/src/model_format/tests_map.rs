@@ -657,7 +657,7 @@ fn a_context_never_mixes_call_forms() {
         None
     );
     let foreign = [
-        json!({"role": "assistant", "content": crate::dialect::written::done(crate::dialect::written::NATIVE_ID)}),
+        json!({"role": "assistant", "content": crate::dialect::written::stop(crate::dialect::written::NATIVE_ID)}),
     ];
     assert!(
         super::pass::mixed_forms(ours, &foreign, &[]).is_some(),

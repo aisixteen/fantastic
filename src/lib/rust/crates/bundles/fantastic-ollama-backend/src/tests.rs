@@ -179,7 +179,7 @@ async fn send_streams_tokens_and_emits_done() {
     let body = ndjson_body(&[
         json!({"message": {"content": "Hello"}}),
         json!({"message": {"content": " "}}),
-        json!({"message": {"content": "world {\"name\":\"done\",\"arguments\":{}}"}, "done": true}),
+        json!({"message": {"content": "world"}, "done": true}),
     ]);
     Mock::given(method("POST"))
         .and(path("/api/chat"))
@@ -197,7 +197,7 @@ async fn send_streams_tokens_and_emits_done() {
     assert_eq!(reply["client_id"], client_id);
     assert_eq!(
         last_answer(&kernel, &backend).await,
-        "Hello world {\"name\":\"done\",\"arguments\":{}}"
+        "Hello world"
     );
 
     let events = drain(&mut rx).await;
@@ -346,7 +346,7 @@ async fn thinking_streams_wrapped_and_persists_stripped() {
     let server = MockServer::start().await;
     let body = ndjson_body(&[
         json!({"message": {"thinking": "deliberating"}}),
-        json!({"message": {"content": "ack {\"name\":\"done\",\"arguments\":{}}"}, "done": true}),
+        json!({"message": {"content": "ack"}, "done": true}),
     ]);
     Mock::given(method("POST"))
         .and(path("/api/chat"))
@@ -360,7 +360,7 @@ async fn thinking_streams_wrapped_and_persists_stripped() {
     // the stored answer: thinking never leaves the agent
     assert_eq!(
         last_answer(&kernel, &backend).await,
-        "ack {\"name\":\"done\",\"arguments\":{}}"
+        "ack"
     );
     let h = fantastic_kernel::test_support::send_settled(
         &kernel,
@@ -375,7 +375,7 @@ async fn thinking_streams_wrapped_and_persists_stripped() {
     let rows = h["rows"].as_array().expect("rows array");
     assert_eq!(
         rows.last().unwrap()["head"],
-        "ack {\"name\":\"done\",\"arguments\":{}}"
+        "ack"
     );
 }
 
@@ -426,13 +426,13 @@ async fn sends_no_temperature_unless_the_chat_names_one() {
 }
 
 /// The `num_predict` a request carries when the provider's knobs are `knobs` (#495, #632).
-/// The answer ends the pass (a `done` call), so no later pass of it reaches a port
+/// The answer ends the pass (it holds no call), so no later pass of it reaches a port
 /// that another case's server has since taken.
 async fn sent_num_predict(tag: &str, knobs: Value) -> Value {
     let tmp = TempDir::new().unwrap();
     let server = MockServer::start().await;
     let body = ndjson_body(&[
-        json!({"message": {"content": "{\"name\":\"done\",\"arguments\":{}}"}, "done": true}),
+        json!({"message": {"content": "finished"}, "done": true}),
     ]);
     Mock::given(method("POST"))
         .and(path("/api/chat"))
@@ -505,7 +505,7 @@ async fn history_persists_and_round_trips() {
     let server = MockServer::start().await;
     // An answer with no call is re-asked (#795), so the mock's answer ends with `done`.
     let ack = ndjson_body(&[
-        json!({"message": {"content": "ack {\"name\":\"done\",\"arguments\":{}}"}, "done": true}),
+        json!({"message": {"content": "ack"}, "done": true}),
     ]);
     Mock::given(method("POST"))
         .and(path("/api/chat"))
@@ -579,7 +579,7 @@ async fn history_persists_and_round_trips() {
     assert_eq!(digest[1]["role"], "assistant");
     assert_eq!(
         digest[1]["head"],
-        "ack {\"name\":\"done\",\"arguments\":{}}"
+        "ack"
     );
 
     // The rows live in the CHAT's memory store (`memory_store_id`) — the chat's id IS
@@ -599,7 +599,7 @@ async fn history_persists_and_round_trips() {
     assert_eq!(rows[0]["content"], "ping");
     assert_eq!(
         rows[1]["content"],
-        "ack {\"name\":\"done\",\"arguments\":{}}"
+        "ack"
     );
     assert!(
         !tmp.path()
@@ -1033,7 +1033,7 @@ async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
     async fn answer_row(tag: &str, extra: Value) -> Value {
         let server = MockServer::start().await;
         let body = ndjson_body(&[
-            json!({"message": {"content": "ok {\"name\":\"done\",\"arguments\":{}}"},
+            json!({"message": {"content": "ok"},
                                         "done": true, "prompt_eval_count": 1000, "eval_count": 200}),
         ]);
         Mock::given(method("POST"))
@@ -1103,7 +1103,7 @@ async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
 async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
     let server = MockServer::start().await;
     let body = ndjson_body(&[
-        json!({"message": {"content": "ok {\"name\":\"done\",\"arguments\":{}}"},
+        json!({"message": {"content": "ok"},
                                     "done": true, "prompt_eval_count": 1000, "eval_count": 200}),
     ]);
     Mock::given(method("POST"))
@@ -1243,7 +1243,7 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
     let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     let tmp = TempDir::new().unwrap();
     let server = MockServer::start().await;
-    let body = "{\"message\":{\"content\":\"Hello\"}}\n{\"message\":{\"content\":\" world {\\\"name\\\":\\\"done\\\",\\\"arguments\\\":{}}\"},\"done\":true,\"done_reason\":\"stop\"}";
+    let body = "{\"message\":{\"content\":\"Hello\"}}\n{\"message\":{\"content\":\" world\"},\"done\":true,\"done_reason\":\"stop\"}";
     Mock::given(method("POST"))
         .and(path("/api/chat"))
         .respond_with(ResponseTemplate::new(200).set_body_string(body))
@@ -1254,7 +1254,7 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
     send_once(&kernel, &backend, "c_eof").await;
     assert_eq!(
         last_answer(&kernel, &backend).await,
-        "Hello world {\"name\":\"done\",\"arguments\":{}}"
+        "Hello world"
     );
     // and a thinking-only pass (no newline) still closes its span once
     let server = MockServer::start().await;
@@ -1271,13 +1271,13 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
     let chat = pair_chat(&kernel, &backend).await;
     let mut rx = rebind_backend_inbox(&kernel, &chat);
     send_once(&kernel, &backend, "c_eof2").await;
-    // a thinking-only answer is re-asked, and every attempt is one: the harness stops
-    // the pass (#795); the chat's own stream shows the span, closed once per attempt
+    // a thinking-only answer says nothing: the pass fails at once, never asked again
+    // (#1359); the chat's own stream shows the span, closed once
+    let errs = error_rows(&kernel, &backend).await;
     assert!(
-        last_answer(&kernel, &backend)
-            .await
-            .starts_with("{\"name\":\"stop\""),
-        "{:?}",
+        errs.iter()
+            .any(|e| e.contains("The answer held no text and no call")),
+        "{errs:?} {:?}",
         chat_rows(&kernel, &backend).await
     );
     let evs = drain(&mut rx).await;
@@ -1321,14 +1321,14 @@ async fn every_pass_opens_its_own_connection() {
     let (port, log) = raw_stub(|_| {
         full_response(
             "application/x-ndjson",
-            "{\"message\":{\"content\":\"ok{\\\"name\\\":\\\"done\\\",\\\"arguments\\\":{}}\"},\"done\":true}\n",
+            "{\"message\":{\"content\":\"ok\"},\"done\":true}\n",
         )
     })
     .await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "conn", &format!("http://127.0.0.1:{port}")).await;
     let _rx = rebind_backend_inbox(&kernel, &backend);
-    let done = json!("ok{\"name\":\"done\",\"arguments\":{}}");
+    let done = json!("ok");
     send_once(&kernel, &backend, "c1").await;
     assert_eq!(last_answer(&kernel, &backend).await, done.as_str().unwrap());
     send_once(&kernel, &backend, "c1").await;
@@ -1701,4 +1701,86 @@ async fn a_request_cut_in_mid_stream_is_counted() {
     drop(s);
     let n = fantastic_ai::usage::now(&kernel, "cut", BACKEND);
     assert_eq!(n["requests"], json!(1), "{n}");
+}
+
+/// A 429 THAT STATES A WAIT carries it on the error (#1320): its `Retry-After` in seconds;
+/// an answer with no such header, or an unreadable one, states none.
+#[tokio::test]
+async fn a_429_carries_the_wait_its_retry_after_states() {
+    for (header, want) in [(Some("7"), Some(7)), (Some("soon"), None), (None, None)] {
+        let server = MockServer::start().await;
+        let mut answer = ResponseTemplate::new(429).set_body_string(r#"{"error": "busy"}"#);
+        if let Some(h) = header {
+            answer = answer.insert_header("retry-after", h);
+        }
+        Mock::given(method("POST"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        let meta = json!({"endpoint": server.uri(), "model": "test-model"});
+        let p = build_provider_with(
+            meta.as_object().cloned().unwrap(),
+            Arc::new(crate::tests_server::NoKey),
+            Default::default(),
+        );
+        let e = match p
+            .chat(&[json!({"role": "user", "content": "hi"})], None)
+            .await
+        {
+            Ok(_) => panic!("chat must refuse an HTTP 429"),
+            Err(e) => e,
+        };
+        assert_eq!(
+            (e.is_transient(), e.retry_after),
+            (true, want),
+            "{header:?}: {e}"
+        );
+    }
+}
+
+/// A MAIN PASS CUT AT ITS BOUND FAILS, NAMING THE CUT (#1320): `done_reason: length` on a
+/// pass that named no bound of its own is the error every backend raises, marked to take
+/// the text streamed before it; a side call that stopped at its own bound is its answer.
+#[tokio::test]
+async fn a_main_pass_cut_at_its_bound_fails_naming_it() {
+    let server = MockServer::start().await;
+    let body = concat!(
+        r#"{"message": {"content": "Rivers form"}, "done": false}"#,
+        "\n",
+        r#"{"message": {"content": ""}, "done": true, "done_reason": "length"}"#,
+        "\n"
+    );
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(&server)
+        .await;
+    let meta = json!({"endpoint": server.uri(), "model": "test-model", "max_tokens": 16});
+    let p = build_provider_with(
+        meta.as_object().cloned().unwrap(),
+        Arc::new(crate::tests_server::NoKey),
+        Default::default(),
+    );
+    let mut ends = Vec::new();
+    for bound in [None, Some(16)] {
+        let mut s = match p
+            .chat(&[json!({"role": "user", "content": "hi"})], bound)
+            .await
+        {
+            Ok(s) => s,
+            Err(e) => panic!("{}", e.message),
+        };
+        let (mut text, mut err) = (String::new(), None);
+        while let Some(ev) = s.next().await {
+            match ev {
+                Ok(ProviderEvent::Token(t)) => text.push_str(&t),
+                Err(e) => err = Some(e),
+            }
+        }
+        assert_eq!(text, "Rivers form");
+        ends.push(err);
+    }
+    let cut = ends[0].as_ref().expect("a cut main pass fails");
+    assert!(cut.message.contains("cut at max_tokens=16"), "{cut}");
+    assert!(cut.text.is_some() && !cut.is_transient());
+    assert!(ends[1].is_none(), "a side call's own bound is no failure");
 }

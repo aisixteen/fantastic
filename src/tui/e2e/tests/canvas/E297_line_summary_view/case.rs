@@ -17,7 +17,8 @@ use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::chat_cells;
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::fixtures::line_fold::{line, DONE};
+use fantastic_e2e::fixtures::line_fold::line;
+use fantastic_e2e::mocks::DONE;
 use fantastic_e2e::mocks::{Mock, Plan};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::Result;
@@ -67,7 +68,7 @@ async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
     ui.expect("the chat's row", 30.0, || async { list.row(CHAT).present().await }).await?;
     // the page is not reloaded: this mark is gone if it is
     pg.js("window.__e297 = 1").await?;
-    stub.set_script(queued(vec![format!("{}\nnoted.\n{DONE}", line(LINE))]));
+    stub.set_script(queued(vec![format!("{}\nnoted.", line(LINE))]));
     chat.say("go").await?;
     let head = ui.until(30.0, || async { Ok(chat.rows().await?["state"]["pill"].as_str() == Some(LINE)) }).await?;
     r.set("E297: a) the chat head shows the line", head);

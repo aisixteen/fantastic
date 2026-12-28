@@ -1,11 +1,11 @@
 //! THE CALL-FAULT HINTER (#1159): one set of call faults ([`Fault`]), each with one text file
 //! (`res/texts/hint_*.txt`) that opens with the same head, and every piece of call syntax in
-//! a hint a FILLER the chat's dialect writes: the form's name, the shape to write, `done`,
+//! a hint a FILLER the chat's dialect writes: the form's name, the shape to write,
 //! the model's own call rewritten whole. The texts hold no literal JSON or XML, so a hint is
 //! rendered once and a JSON chat and an XML chat are told the same things.
 //!
-//! Four faults are the answer's, not one call's: no call, a repeated call, the thinking
-//! cut and calls written after the answer's end. Their notes hold no block and no position, and go out through [`note`].
+//! Two faults are the answer's, not one call's: a repeated call and the thinking cut. Their
+//! notes hold no block, no position and no call syntax.
 
 use super::fill;
 use crate::dialect::{Call, Dialect, Say};
@@ -35,20 +35,16 @@ pub(crate) enum Fault {
     Wrapped,
     /// A wrapper marker left open around no call.
     WrapperOnly,
-    /// The answer holds no call.
-    NoCall,
     /// The answer wrote the same call several times.
     Repeat,
     /// The answer's thinking passed its budget and was cut.
     ThinkingCut,
-    /// The answer wrote calls after the `done` or `stop` it ends at.
-    AfterDone,
 }
 
 impl Fault {
     /// Every fault, in declaration order.
     #[cfg(test)]
-    pub(crate) const ALL: [Fault; 14] = [
+    pub(crate) const ALL: [Fault; 12] = [
         Fault::BrokenBody,
         Fault::Opener,
         Fault::Unclosed,
@@ -59,19 +55,14 @@ impl Fault {
         Fault::BareArguments,
         Fault::Wrapped,
         Fault::WrapperOnly,
-        Fault::NoCall,
         Fault::Repeat,
         Fault::ThinkingCut,
-        Fault::AfterDone,
     ];
 
     /// Whether the fault is the answer's, not one call's: its note holds no block.
     #[cfg(test)]
     pub(crate) fn is_note(self) -> bool {
-        matches!(
-            self,
-            Self::NoCall | Self::Repeat | Self::ThinkingCut | Self::AfterDone
-        )
+        matches!(self, Self::Repeat | Self::ThinkingCut)
     }
 
     /// The fault's id.
@@ -88,10 +79,8 @@ impl Fault {
             Self::BareArguments => "bare_arguments",
             Self::Wrapped => "wrapped",
             Self::WrapperOnly => "wrapper_only",
-            Self::NoCall => "no_call",
             Self::Repeat => "repeat",
             Self::ThinkingCut => "thinking_cut",
-            Self::AfterDone => "after_done",
         }
     }
 
@@ -108,10 +97,8 @@ impl Fault {
             Self::BareArguments => include_str!("res/texts/hint_bare_arguments.txt"),
             Self::Wrapped => include_str!("res/texts/hint_wrapped.txt"),
             Self::WrapperOnly => include_str!("res/texts/hint_wrapper_only.txt"),
-            Self::NoCall => super::texts::texts(super::Section::NoCall),
             Self::Repeat => super::NOTICE_REPEAT,
             Self::ThinkingCut => super::NOTICE_THINKING_CUT,
-            Self::AfterDone => include_str!("res/texts/hint_after_done.txt"),
         }
     }
 
@@ -201,28 +188,14 @@ pub(crate) fn written(d: &Dialect, call: &Call) -> String {
     }
 }
 
-/// A parser's reason with its `form` and `done` fillers written in `d`'s words.
+/// A parser's reason with its `form` filler written in `d`'s words.
 pub(crate) fn fill_reason(d: &Dialect, reason: &str) -> String {
-    let g = d.grammar;
-    let done = written(
-        d,
-        &Call {
-            name: g.tool("done").into(),
-            arguments: Value::Object(Map::new()),
-        },
-    );
-    fill(reason, &[("form", d.form), ("done", &done)])
-}
-
-/// The note of a fault of the whole answer ([`Fault::is_note`]), its `fillers` filled and
-/// written once in `d`'s form.
-pub(crate) fn note(d: &Dialect, fault: Fault, fillers: &[(&str, &str)]) -> String {
-    super::map::in_dialect(d, &fill(fault.text(), fillers))
+    fill(reason, &[("form", d.form)])
 }
 
 /// The report of a call fault, written once in `d`'s form.
 ///
-/// `reason` is what the reader said (its own text, with `{form}` and `{done}` still to
+/// `reason` is what the reader said (its own text, with `{form}` still to
 /// fill), `at` the 1-based line and column where the call starts, `block` the model's own
 /// text of the call, shown whole and defanged, and `rewritten` its call written as `d`
 /// writes it, when it can be read.
@@ -237,13 +210,6 @@ pub(crate) fn report(
     let g = d.grammar;
     let form = d.form;
     let skeleton = written(d, &skeleton_call(d));
-    let done = written(
-        d,
-        &Call {
-            name: g.tool("done").into(),
-            arguments: Value::Object(Map::new()),
-        },
-    );
     let head = match at {
         Some((line, col)) => fill(
             super::texts::REPORT_HEAD,
@@ -259,7 +225,7 @@ pub(crate) fn report(
         Some(w) => w.to_string(),
         None => shape.clone(),
     };
-    let reason = fill(reason, &[("form", form), ("done", &done)]);
+    let reason = fill(reason, &[("form", form)]);
     let note = fill(
         include_str!("res/texts/hint_form.txt"),
         &[("form", form), ("skeleton", &skeleton)],
@@ -273,7 +239,6 @@ pub(crate) fn report(
             ("shape", &shape),
             ("write", &write),
             ("form", &note),
-            ("done", &done),
             ("block", &block),
         ],
     )

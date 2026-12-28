@@ -21,7 +21,7 @@
 //!   1. the builder answers `create_agent hour_ai` (its `can`: `memory`, `creds: get`),
 //!      then `create_agent hour_ai_prov` under it (keyed, `credentials` on `creds`), then
 //!      `done`; a tick to `hour_ai` completes on `H` WITH the key, no request refused;
-//!   2. the builder rewrites `hour_ai`'s `can` without the key line, then `done`; the
+//!   2. the builder rewrites `hour_ai`'s `can` without the key line, then an answer with no call; the
 //!      provider's key line goes with it (#918: a narrowed line takes its children's); a
 //!      tick fails `no agent 'creds'` and reaches `H` not at all (the GPU run's failure);
 //!   3. the builder rewrites it with the line kept, and makes the provider again (its

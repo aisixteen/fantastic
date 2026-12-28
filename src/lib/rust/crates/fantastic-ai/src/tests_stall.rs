@@ -36,7 +36,7 @@ async fn a_failed_pass_stores_an_error_row_and_the_queue_moves_on() {
         &backend,
         vec![
             vec![ScriptEvent::Fail(reason.into())],
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -83,7 +83,7 @@ async fn a_failed_pass_stores_an_error_row_and_the_queue_moves_on() {
     .result;
     assert_eq!(
         json!(crate::tests::last_answer(&kernel, &backend).await),
-        json!(r#"{"name":"done","arguments":{}}"#),
+        json!(r#"finished"#),
         "{second}"
     );
     assert_eq!(s.passes_served(), 2);
@@ -143,7 +143,7 @@ async fn a_queued_send_waits_behind_a_stalled_pass_and_runs_when_the_window_ends
                 idle: Duration::from_millis(500),
                 endpoint: ENDPOINT.into(),
             }],
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -291,7 +291,7 @@ async fn a_failed_provider_pass_emits_failed_error_once() {
         &backend,
         vec![
             vec![ScriptEvent::Fail("boom".into())],
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -439,7 +439,7 @@ async fn a_parent_sending_to_a_child_that_times_out_gets_its_ack_at_once() {
         &parent,
         vec![
             pass(send_with_deadline(child.as_str(), "work", 5)),
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -569,7 +569,7 @@ async fn a_failed_pass_ends_with_its_error_row_and_no_pass_of_its_own() {
         vec![
             vec![ScriptEvent::Fail("mock_backend: boom".into())],
             // never served: a failed pass is not re-run as a pass
-            pass(r#"RETRIED-ANSWER {"name":"done","arguments":{}}"#),
+            pass(r#"RETRIED-ANSWER"#),
         ],
         Duration::ZERO,
     );
@@ -660,8 +660,8 @@ async fn a_cancelled_pass_is_not_retried() {
     let s = script(
         &backend,
         vec![
-            pass(r#"{"name":"done","arguments":{}}"#),
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
+            pass(r#"finished"#),
         ],
         Duration::from_millis(500),
     );
@@ -752,7 +752,7 @@ async fn a_held_message_is_answered_after_the_failed_pass() {
         &backend,
         vec![
             vec![ScriptEvent::Fail("mock_backend: boom".into())],
-            pass(r#"HELD-ANSWER {"name":"done","arguments":{}}"#),
+            pass(r#"HELD-ANSWER"#),
         ],
         Duration::from_millis(400),
     );

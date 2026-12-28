@@ -14,7 +14,8 @@
 //! shell have different ones, and a login's runtime folder goes away with it.
 //!
 //! A socket file whose listener is gone is STALE: `bind` replaces it, and
-//! `connect` says so. Closing removes the socket file.
+//! `connect` says so. Closing removes the socket file. The file appears already
+//! listening (bound under another name, then linked to its own): who waits for it can connect.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -161,6 +162,13 @@ mod sys {
             let (s, _) = self.unix.accept().await?;
             Ok(Stream(Box::new(s) as Box<dyn Duplex>))
         }
+
+        /// The path the socket was bound under.
+        #[cfg(test)]
+        pub(crate) fn bound_at(&self) -> Option<PathBuf> {
+            let at = self.unix.local_addr().ok()?;
+            at.as_pathname().map(Path::to_path_buf)
+        }
     }
 
     pub(crate) fn bind(cli: &Path, name: &str) -> io::Result<Listener> {
@@ -175,10 +183,34 @@ mod sys {
             // stale: its listener is gone
             std::fs::remove_file(&path)?;
         }
-        let unix = UnixListener::bind(&path)
-            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        Ok(Listener { unix })
+        Ok(Listener {
+            unix: name_listening(&path)?,
+        })
+    }
+
+    /// A socket listening at `path`, a name already there refused (`AddrInUse`).
+    pub(crate) fn name_listening(path: &Path) -> io::Result<UnixListener> {
+        // THE FILE APPEARS LISTENING: the socket is bound, and made this user's alone, under a
+        // name no client looks for, then given the channel's name (a hard link, which a name
+        // already taken refuses as `bind(2)` does: of two processes starting at once one
+        // serves). `bind(2)` makes the file and `listen(2)` comes after it: a client the
+        // file's arrival wakes between the two is refused, which reads as a stale channel.
+        let mut unborn = path.as_os_str().to_owned();
+        unborn.push(format!(".{}", std::process::id()));
+        let unborn = PathBuf::from(unborn);
+        let _ = std::fs::remove_file(&unborn);
+        let unix = UnixListener::bind(&unborn)
+            .and_then(|unix| {
+                std::fs::set_permissions(&unborn, std::fs::Permissions::from_mode(0o600))?;
+                std::fs::hard_link(&unborn, path).map_err(|e| match e.kind() {
+                    io::ErrorKind::AlreadyExists => io::Error::new(io::ErrorKind::AddrInUse, e),
+                    _ => e,
+                })?;
+                Ok(unix)
+            })
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())));
+        let _ = std::fs::remove_file(&unborn);
+        unix
     }
 
     pub(crate) async fn connect(cli: &Path, name: &str) -> io::Result<Stream> {
@@ -382,6 +414,35 @@ mod tests {
             let _s = l.accept().await.unwrap();
         });
         close(&cli, "x.sock");
+    }
+
+    /// The channel's file is never there before it listens: the socket is bound under another
+    /// name and then given the channel's. (Bound under the channel's own name, the file is
+    /// there between `bind(2)` and `listen(2)`, and a client that waits for the file is woken
+    /// by it and refused: a start under load read as "Connection refused", team #488.)
+    #[test]
+    fn the_channel_file_appears_listening() {
+        let cli = scratch("born").join("cli");
+        rt().block_on(async {
+            let l = bind(&cli, "x.sock").unwrap();
+            let at = address(&cli, "x.sock");
+            let bound = l.bound_at().expect("a path");
+            assert_ne!(bound, at, "bound under the name clients wait for");
+            assert_eq!(bound.parent(), at.parent(), "a link within one folder");
+            assert!(!bound.exists(), "the other name is gone");
+            assert_eq!(mode(&at), 0o600);
+            let _c = connect(&cli, "x.sock").await.unwrap();
+            let _s = l.accept().await.unwrap();
+            // the name is taken as `bind(2)` takes it: a second socket is not put over it
+            let e = sys::name_listening(&at).expect_err("the name is taken");
+            assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse, "{e}");
+            assert!(
+                connect(&cli, "x.sock").await.is_ok(),
+                "the first one still serves"
+            );
+        });
+        close(&cli, "x.sock");
+        assert!(!address(&cli, "x.sock").exists());
     }
 
     #[test]

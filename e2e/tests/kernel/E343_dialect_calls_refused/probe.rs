@@ -9,7 +9,6 @@
 use fantastic_e2e::ai::forms::{Form, FORMS};
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::dialects::Chat;
-use fantastic_e2e::lines::all;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{cut, short};
 use fantastic_e2e::verdict::{Checks, Outcome};

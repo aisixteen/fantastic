@@ -5,6 +5,24 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Changed (#1359): an answer with text and no call ends the work. It is stored as the answer, and nothing asks again. The `done` call, the reminder after an answer with no call and the note after `done` are removed; a `done` a model still writes is reported as not a tool. An answer with no text and no call fails the pass at once: "The answer held no text and no call, so the pass failed." Stored chats are not rewritten.
+- AI chats (#1401): the summary of a folded stretch is asked at the end of the chat's own request, so the model sees the whole stretch and the server's cache holds. It was written from a digest of 24,000 characters. New record fields: `summary_tokens` (1024), `summary_retries` (10, was fixed at 3) and `fold_threshold` (80, percent of the budget at which the conversation is compacted). `context_recall` folds by the same rule.
+- Fixed (#1400): the result of a REST call is never dropped from a client's socket behind large frames that wait in its queue.
+- Fixed (#1320): an answer cut at the output limit keeps its text: a finished call in it runs and the agent goes on; with nothing to run the pass fails and the words stay in the chat above the error. The failed `complete` reply carries them as `text`. The Ollama provider fails a cut main pass as the others do.
+- Fixed (#1320): a retry of a dropped link waits what the server's `Retry-After` states when that is longer than the backoff, up to 120 s; a longer stated wait fails the pass at once.
+- AI chats (#1320): `status` says `no_model` after a pass ended because the chat has no model, until one is set. A `complete` refused for want of a model says when the provider's own `model` is not used, and to set `default_model`.
+- Fixed (#1321): every provider keeps its usage totals across a restart: the OpenAI, Responses, vLLM and Ollama providers write `usage.json` beside their record as Anthropic's does. `usage` shows the lifetime total and `usage_since_boot`; `reset` zeroes the saved totals. A `usage.json` that cannot be read is reported and never overwritten.
+- Fixed (#1329): a link between kernels that hears nothing for 45 s counts as lost: calls in flight end with the transport error and the link is dialled again. A relay link pings the relay every 30 s. A quiet living link is kept.
+- Fixed, exec (#1317): a terminal job is no longer held by a viewer that was deleted. An agent that watched a terminal, acknowledged its output and was then deleted stayed listed as a watcher, and the paused job never read on.
+- Fixed, memory: AI chats: a deleted chat gives the memory it freed back to the system.
+- Canvas (#1327): the card of an embedded agent has a ✕ that takes it out of the chat, also when the agent was deleted. When the agents list has no row for what the page would open on, the page starts on the list's first chat.
+- Fixed, canvas (#1327): a chat's answer no longer stays out of the page when two answers end close together, or when an older read of the chat answers after a newer one. It was stored, but shown only after the next event or a reload.
+- Canvas (#1260): going back to an earlier message closes the questions that were asked after it.
+- Canvas (#1312): a message's sender line shows the picture that agent has in the agents list, a placeholder when it has none.
+- Fixed (#1398): a picture zoomed far in is no longer drawn stretched in Safari.
+- Canvas (#1399): a pinch makes a picture smaller than its fitted size, down to a quarter.
+- Fixed: the terminal UI's channel file appears once the channel listens; a client that connected in between was refused.
+- Internal (#1100): no TypeScript is left in the canvas page and the demo. esbuild stays only in the rebuild script of a vendored add-on.
 - Fixed, exec (#1317): a terminal job is no longer held by a viewer that left. When a page that had acknowledged the job's output closed or lost its connection while the job was paused 100,000 characters behind, the program stayed blocked and the job never ended, also when something else still watched the agent. A watcher that leaves now clears the backlog until a viewer acknowledges again.
 - Fixed, memory: a running pipe job no longer holds 32 MiB for its two readers (now 64 KiB each), and a job's kept output costs little more than its 256 KiB of text: a finished job that printed short lines kept up to 28 MB until it was cleared.
 - Fixed, memory: files: `read` takes a file 1 MiB at a time and holds only the page asked for: a page of a 512 MB file cost over 600 MB while the call ran, and a binary file of that size was loaded whole to be refused.

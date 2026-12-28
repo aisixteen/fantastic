@@ -40,7 +40,7 @@ use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::lines::{create_any, ROOT};
-use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
+use fantastic_e2e::mocks::{newest_message, Mock, Plan};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::Result;
@@ -74,9 +74,14 @@ fn form_of(req: &Value) -> Form {
         .find(|(_, _, model)| req["model"] == *model)
         .map_or(Form::of("json"), |(_, form, _)| Form::of(form))
 }
-/// An answer of `words`, then a raw `done` in `form`.
+/// An answer of `words`, then a raw call in `form` (one the chat may make).
 fn settled(form: Form, words: &str) -> String {
-    format!("{words}\n{}", form.done())
+    format!("{words}\n{}", settle_call(form))
+}
+
+/// The call [`settled`] writes after its words.
+fn settle_call(form: Form) -> String {
+    form.send(MAIN, &json!({"type": "inquiries"}))
 }
 
 /// What the model says to the answer of its question.
@@ -104,14 +109,14 @@ fn responder(req: &Value) -> (String, Plan) {
     let form = form_of(req);
     let first_line = last.split('\n').next().unwrap_or("");
     if last.starts_with("[reply to") && first_line.contains("inquiry") {
-        return (format!("Thanks, noted. {DONE}"), Plan::default());
+        return ("Thanks, noted.".to_string(), Plan::default());
     }
     if last.starts_with("[reply to") {
-        return (format!("{BACK} {}", form.done()), Plan::default());
+        return (BACK.to_string(), Plan::default());
     }
     // the person's answer to the card: a message with the question's `re`
     if first_line.starts_with("[from") && first_line.contains("· re ") {
-        return (format!("{ANSWERED} {DONE}"), Plan::default());
+        return (format!("{ANSWERED}"), Plan::default());
     }
     if last.contains("hello") {
         return (
@@ -123,11 +128,11 @@ fn responder(req: &Value) -> (String, Plan) {
         return (ASK.to_string(), Plan::default());
     }
     if last.contains(OUTSIDE) {
-        return (format!("Outside answered. {DONE}"), Plan::stalled(HOLD));
+        return ("Outside answered.".to_string(), Plan::stalled(HOLD));
     }
     if last.contains(READ_ON) {
         return (
-            format!("{READ_FIRST}\n{READ_REST} {DONE}"),
+            format!("{READ_FIRST}\n{READ_REST}"),
             Plan::stalled_mid(READ_HOLD),
         );
     }
@@ -150,7 +155,7 @@ fn responder(req: &Value) -> (String, Plan) {
         let list = form.send(MAIN, &json!({"type": "inquiries"}));
         return (format!("Listing now.\n{list}\n{list}"), Plan::default());
     }
-    (format!("ok {}", form.done()), Plan::default())
+    ("ok".to_string(), Plan::default())
 }
 
 fn strings(v: &Value) -> Vec<&str> {
@@ -323,14 +328,19 @@ async fn in_its_form(
         return Err(format!("the {form} chat view never drew").into());
     }
     let f = Form::of(form);
-    let done = f.done();
-    let closer = done.lines().last().unwrap_or(&done).to_string();
+    // the last line of the answers' call in this form: no settled bubble may hold it
+    let call = settle_call(f);
+    let closer = call.lines().last().unwrap_or(&call).to_string();
     // what the bubbles show live, kept as they change: the raw call is seen streaming
     chat.record_agent_text(&closer).await?;
     chat.say("please settle first").await?;
     let first = streamed_and_ended(pg, id, &settled(f, "Warmed up."), 25.0).await?;
+    // the answer's call came back in a pass of its own: a message sent before it would share that pass
+    let backs = |g: &Value| strings(&g["agent"]).iter().filter(|m| m.trim() == BACK).count();
+    chat.rows_until(25.0, |g| backs(g) >= 1).await?;
     chat.say("please settle now").await?;
     let ended = streamed_and_ended(pg, id, &settled(f, "All set."), 25.0).await?;
+    chat.rows_until(25.0, |g| backs(g) >= 2).await?;
     let raw = |g: &Value| strings(&g["agent"]).iter().any(|m| m.contains(&closer));
     let words = |g: &Value| {
         let agent = strings(&g["agent"]);
@@ -360,11 +370,13 @@ async fn in_its_form(
     chat.say("please list twice").await?;
     let listed = |g: &Value| {
         let agent = strings(&g["agent"]);
-        g["tools"][0]["n"] == "2 tool calls"
-            && g["tools"][0]["calls"] == 2
-            && len_of(&g["tools"]) == 1
+        // the two settled answers made a call each: a row each, then the row of this answer
+        let last = &g["tools"][2];
+        last["n"] == "2 tool calls"
+            && last["calls"] == 2
+            && len_of(&g["tools"]) == 3
             && agent.iter().any(|m| m.trim() == "Listing now.")
-            && agent.iter().any(|m| m.trim() == "Both calls are back.")
+            && agent.iter().filter(|m| m.trim() == BACK).count() >= 3
             && !raw(g)
     };
     let calls = chat.rows_until(25.0, listed).await?;
@@ -875,24 +887,24 @@ mod tests {
         assert_eq!(pick("please ask me"), ASK);
         assert_eq!(
             pick("[reply to 3]\nx"),
-            format!("Both calls are back. {DONE}")
+            "Both calls are back.".to_string()
         );
         assert_eq!(
             pick("[reply to 4 · user inquiry]\nred"),
-            format!("Thanks, noted. {DONE}")
+            "Thanks, noted.".to_string()
         );
         assert_eq!(
             pick("[from web_1 · re 4]\nred"),
-            format!("{ANSWERED} {DONE}")
+            format!("{ANSWERED}")
         );
-        assert_eq!(pick("something"), format!("ok {DONE}"));
+        assert_eq!(pick("something"), "ok".to_string());
         // what came during a pass is picked past the harness's own notice of it
         let notice = "[1 message(s) arrived while you were working — they are above.]";
         let during = json!({"messages": [{"content": "hello"}, {"content": notice}]});
         assert!(responder(&during).0.starts_with("Listing"));
         assert_eq!(
             pick(&format!("[from x]\n{OUTSIDE}")),
-            format!("Outside answered. {DONE}")
+            "Outside answered.".to_string()
         );
         for (_, form, model) in FORMED {
             let form = Form::of(form);
@@ -901,10 +913,10 @@ mod tests {
             assert_eq!(ask("please settle now"), settled(form, "All set."));
             assert_eq!(ask("please settle first"), settled(form, "Warmed up."));
             assert_eq!(ask("list twice").matches(form.opener()).count(), 2);
-            assert!(ask("[reply to 3]\nx").ends_with(&form.done()));
-            assert_eq!(ask("something"), format!("ok {}", form.done()));
+            assert_eq!(ask("[reply to 3]\nx"), BACK);
+            assert_eq!(ask("something"), "ok");
         }
-        assert_eq!(pick(READ_ON), format!("{READ_FIRST}\n{READ_REST} {DONE}"));
+        assert_eq!(pick(READ_ON), format!("{READ_FIRST}\n{READ_REST}"));
     }
 
     #[test]

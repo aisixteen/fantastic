@@ -116,6 +116,21 @@ async fn leg(
     Relay,
     Arc<tokio::sync::Notify>,
 ) {
+    leg_hearing(tmp, tag, None).await
+}
+
+/// [`leg`], its sockets bearing `quiet` of silence in place of the 45 s.
+async fn leg_hearing(
+    tmp: &TempDir,
+    tag: &str,
+    quiet: Option<std::time::Duration>,
+) -> (
+    Arc<Kernel>,
+    String,
+    TcpListener,
+    Relay,
+    Arc<tokio::sync::Notify>,
+) {
     let go = Arc::new(tokio::sync::Notify::new());
     let mut kernel = Kernel::new();
     kernel
@@ -141,6 +156,9 @@ async fn leg(
     kernel.set_root(root);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
+    if let Some(quiet) = quiet {
+        transport::ws::hear_within(listener.local_addr().unwrap().port(), quiet);
+    }
     let id = id_for(tag, tmp);
     let store = relay_password(&kernel, &id, &url, "pw").await;
     let mut meta = json!({"transport": "relay", "relay_url": url, "guid": "A",
@@ -162,6 +180,20 @@ async fn drop_link(kernel: &Arc<Kernel>, id: &str, relay: Relay) {
     let end = tokio::time::Instant::now() + BOUND;
     while ask(kernel, id, json!({"type": "reflect"})).await["connected"] == true {
         assert!(tokio::time::Instant::now() < end, "the drop was not seen");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+/// The relay took the leg's next dial; returns once the leg has that socket. The relay
+/// ends the handshake a moment before the leg does, and a forward sent in between is
+/// refused (`not connected`), not sent.
+async fn link_up(kernel: &Arc<Kernel>, id: &str) {
+    let end = tokio::time::Instant::now() + BOUND;
+    while ask(kernel, id, json!({"type": "reflect"})).await["connected"] != true {
+        assert!(
+            tokio::time::Instant::now() < end,
+            "the leg never had the socket"
+        );
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
 }
@@ -198,6 +230,7 @@ async fn a_forward_in_flight_settles_when_the_relay_socket_drops() {
     );
 
     let mut relay = accept(&listener).await;
+    link_up(&kernel, &id).await;
     let next = forward(&kernel, &id);
     let call = sent(&mut relay, "the next call", |f| f["type"] == "call").await;
     deliver(
@@ -354,8 +387,81 @@ async fn a_held_directory_watch_is_asked_for_again_on_the_next_socket() {
     assert_eq!(asked(&mut relay).await["type"], "unwatch");
     drop_link(&kernel, &id, relay).await;
     let mut relay = accept(&listener).await;
+    link_up(&kernel, &id).await;
     let lost = forward(&kernel, &id);
     let next = asked(&mut relay).await;
     assert_eq!(next["payload"]["type"], "call", "{next}");
     lost.abort();
+}
+
+/// The silence a test's relay socket bears, in place of the 45 s; the leg pings at two
+/// thirds of it, as 30 s is of 45.
+const QUIET: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// A RELAY THAT GOES MUTE WITHOUT CLOSING (#1329): its socket stays open and it neither
+/// reads nor writes any more, as when its machine lost power. The leg's ping gets no
+/// pong, the silence is taken for a drop: the forward in flight ends with the link's end,
+/// the leg dials again by itself, and the next call answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_relay_that_goes_mute_without_closing_is_dropped_and_redialled() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id, listener, mut mute, _go) = leg_hearing(&tmp, "blip_mute", Some(QUIET)).await;
+    let lost = forward(&kernel, &id);
+    sent(&mut mute, "the call", |f| f["type"] == "call").await;
+
+    // from here the relay neither reads nor writes; its socket is held open
+    let out = tokio::time::timeout(BOUND, lost)
+        .await
+        .expect("the forward on the mute relay never ended")
+        .unwrap();
+    assert_eq!(
+        out,
+        json!({"error": "bridge.forward: bridge transport closed"})
+    );
+
+    let mut relay = accept(&listener).await;
+    link_up(&kernel, &id).await;
+    let next = forward(&kernel, &id);
+    let call = sent(&mut relay, "the next call", |f| f["type"] == "call").await;
+    deliver(
+        &mut relay,
+        json!({"type": "reply", "id": call["id"], "data": {"ok": true}}),
+    )
+    .await;
+    let out = tokio::time::timeout(BOUND, next).await.unwrap().unwrap();
+    assert_eq!(out, json!({"ok": true}));
+    drop(mute);
+}
+
+/// A QUIET RELAY THAT ANSWERS THE PINGS IS KEPT (#1329): nothing but the leg's pings and
+/// the relay's pongs for three times the silence limit. The leg stays on the same socket,
+/// and its next call answers there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_quiet_relay_that_answers_the_pings_is_kept() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id, listener, mut relay, _go) = leg_hearing(&tmp, "blip_quiet", Some(QUIET)).await;
+    // reading the socket is what answers a ping with its pong
+    let mut pings = 0;
+    let end = tokio::time::Instant::now() + QUIET * 3;
+    while let Ok(msg) = tokio::time::timeout_at(end, relay.next()).await {
+        let msg = msg.expect("the link is up").expect("a frame");
+        assert!(msg.is_ping(), "the quiet leg sent {msg:?}");
+        pings += 1;
+    }
+    assert!(pings >= 3, "{pings} pings in three limits");
+    let again =
+        tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept()).await;
+    assert!(again.is_err(), "the quiet relay was dialled again");
+    let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], true, "{r}");
+
+    let next = forward(&kernel, &id);
+    let call = sent(&mut relay, "the call", |f| f["type"] == "call").await;
+    deliver(
+        &mut relay,
+        json!({"type": "reply", "id": call["id"], "data": {"ok": true}}),
+    )
+    .await;
+    let out = tokio::time::timeout(BOUND, next).await.unwrap().unwrap();
+    assert_eq!(out, json!({"ok": true}));
 }

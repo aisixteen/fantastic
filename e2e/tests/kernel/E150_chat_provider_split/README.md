@@ -16,6 +16,11 @@ only (`runtimes: [rust]`), driven over `web_rest` on the packaged host.
 4. **across the bridge** (muted, #763) — the provider lives on a second kernel that dials the
    first through a `ws_bridge` (as `E118_kernel_bridges`); the chat names it `<guid>|<id>` and
    completes there.
+5. **no model** (team #524, #1320), the servers listing no model — a `complete` that names none,
+   on a provider whose record holds a `model` and no `default_model`: the refusal says that `model`
+   is not used and which field to set. A chat that names no model, on a provider that names none:
+   its `status` says `no_model` after that pass, not before it, and no more once the chat names a
+   model.
 
 ```sh
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E150_chat_provider_split

@@ -46,13 +46,13 @@ use fantastic_ai::provider::{
 };
 use fantastic_ai::record::{effort_of, Credentials, Effort};
 use fantastic_ai::think::ThinkWrap;
+use fantastic_ai::usage_file::Sidecar;
 use fantastic_ai::USAGE_KEYS;
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Item, Kernel, Status, TaskId};
 use futures_util::StreamExt;
 use schemars::JsonSchema;
-use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -65,9 +65,6 @@ pub const HANDLER_MODULE: &str = "anthropic_backend.tools";
 
 /// The name every refusal carries.
 const NAME: &str = "anthropic_backend";
-
-/// The agent's sidecar of persisted counts, in its own dir beside `agent.yaml`.
-const USAGE_FILE: &str = "usage.json";
 
 /// The API version every request names.
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -292,8 +289,6 @@ struct Usage {
     cur_long: bool,
     /// The last usage-log write error, reported in `usage`.
     log_error: Option<String>,
-    /// Why the sidecar's last write failed, reported the same way; none once a write succeeds.
-    file_error: Option<String>,
     /// The twelve counts of each model that spent them, keyed by the response's model.
     by_model: std::collections::BTreeMap<String, Usage>,
     /// The counts of each calling chat, keyed by its id, each with its own `by_model`
@@ -392,7 +387,6 @@ impl Usage {
         Usage {
             cur_long: other.cur_long,
             log_error: other.log_error.clone(),
-            file_error: other.file_error.clone(),
             by_model,
             by_agent,
             ..Usage::from_counters(sum)
@@ -596,7 +590,7 @@ impl Usage {
         out.insert("hit_rate".into(), hit_rate);
         out.insert("saved_tokens".into(), json!(saved));
         out.insert("long_context_requests".into(), json!(self.long_requests));
-        if let Some(e) = self.log_error.as_ref().or(self.file_error.as_ref()) {
+        if let Some(e) = self.log_error.as_ref() {
             out.insert("usage_log_error".into(), json!(e));
         }
         if let Some(cost) = self.cost_of(model, prices) {
@@ -662,8 +656,10 @@ fn base_of(agent_id: &AgentId, kernel: &Kernel) -> Arc<Mutex<Usage>> {
     if let Some(base) = table.get(agent_id.as_str()) {
         return Arc::clone(base);
     }
-    let loaded =
-        usage_file_of(agent_id, kernel).map_or_else(Usage::default, |p| read_usage_file(&p));
+    // a file that cannot be read is the file's own error: the base is then this process's
+    let loaded = Sidecar::of(agent_id, kernel)
+        .and_then(|f| f.read())
+        .map_or_else(Usage::default, |v| Usage::from_json(&v));
     let base = Arc::new(Mutex::new(loaded));
     table.insert(agent_id.as_str().to_string(), Arc::clone(&base));
     base
@@ -683,7 +679,7 @@ where
         .lock()
         .expect("usage base poisoned")
         .contains_key(agent_id.as_str())
-        || usage_file_of(agent_id, kernel).is_some_and(|p| p.is_file())
+        || Sidecar::of(agent_id, kernel).is_some_and(|f| f.path().is_file())
     {
         return next(rec).await;
     }
@@ -701,39 +697,6 @@ where
         next(rec).await;
     })
     .await;
-}
-
-/// The agent's sidecar file, in its own dir. None for an in-memory kernel, whose
-/// agents have no dir.
-fn usage_file_of(agent_id: &AgentId, kernel: &Kernel) -> Option<std::path::PathBuf> {
-    let agent = kernel.resolve_target(agent_id.as_str())?;
-    let root = &agent.root_path;
-    if root.as_os_str().is_empty() {
-        return None;
-    }
-    let dir = if root.is_absolute() {
-        root.clone()
-    } else {
-        std::env::current_dir().ok()?.join(root)
-    };
-    Some(dir.join(USAGE_FILE))
-}
-
-/// The counts a sidecar holds; a missing or unreadable file reads as zero.
-fn read_usage_file(path: &std::path::Path) -> Usage {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .map_or_else(Usage::default, |v| Usage::from_json(&v))
-}
-
-/// Rewrite the sidecar with `total`: a temp file, then a rename, so a crash leaves
-/// the old file or the new one, never half of one.
-fn write_usage_file(path: &std::path::Path, total: &Usage) -> Result<(), String> {
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, total.to_json().to_string())
-        .and_then(|()| std::fs::rename(&tmp, path))
-        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Forget an agent's counts on this kernel: the since-boot ones and the base.
@@ -776,7 +739,7 @@ struct AnthropicProvider {
     /// The counts from before this process, which the sidecar keeps.
     base: Arc<Mutex<Usage>>,
     /// The agent's sidecar file, where the running total is written.
-    usage_file: Option<std::path::PathBuf>,
+    usage_file: Option<Arc<Sidecar>>,
     /// The kernel the params store is reached through.
     kernel: Arc<Kernel>,
     report: ReportCell,
@@ -902,6 +865,11 @@ impl Provider for AnthropicProvider {
         })?;
         let status = resp.status().as_u16();
         if status >= 400 {
+            let stated = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let detail: String = resp
                 .text()
                 .await
@@ -926,7 +894,8 @@ impl Provider for AnthropicProvider {
                     ("detail", &detail),
                 ],
             ))
-            .for_status(status));
+            .for_status(status)
+            .stated_wait(stated.as_deref()));
         }
         Ok(consume_sse(
             resp,
@@ -972,6 +941,7 @@ fn consume_sse(
             billed_out: 0,
             stopped: false,
             stored: false,
+            ended: false,
             line_due: false,
             endpoint,
             main_pass_max,
@@ -986,6 +956,10 @@ fn consume_sse(
         init,
         move |(mut inner, mut st, mut pending, mut finished)| async move {
             loop {
+                if !st.ended && (st.stopped || finished) {
+                    st.ended = true;
+                    st.file_settled().await;
+                }
                 if st.store_due(finished) {
                     st.stored = true;
                     st.store_total().await;
@@ -1059,7 +1033,7 @@ struct StreamLog {
     /// since-boot counts.
     base: Arc<Mutex<Usage>>,
     /// The sidecar the running total is written to, when the agent has a dir.
-    persist_to: Option<std::path::PathBuf>,
+    persist_to: Option<Arc<Sidecar>>,
     /// The kernel the agent's params store is reached through: a running total the
     /// sidecar does not hold is written there, once a request ends.
     kernel: Arc<Kernel>,
@@ -1105,6 +1079,8 @@ struct SseState {
     /// The running total with this request's counts is kept: in the sidecar, or in the
     /// params store.
     stored: bool,
+    /// The request is over and its usage file was asked whether it holds the total.
+    ended: bool,
     /// This request is billed and its usage line is not yet appended to the log: it goes
     /// when the stream ends, or is dropped.
     line_due: bool,
@@ -1134,6 +1110,8 @@ impl SseState {
             message: e.to_string(),
             kind: "JSONDecodeError",
             class: fantastic_ai::provider::ErrorClass::Pass,
+            retry_after: None,
+            text: None,
         })?;
         match evt.get("type").and_then(Value::as_str).unwrap_or("") {
             "message_start" => {
@@ -1288,21 +1266,41 @@ impl SseState {
         Ok(())
     }
 
-    /// Rewrite the agent's sidecar with the running total: the base plus this
-    /// process's counts. Every count change is persisted by the event that makes it,
-    /// so a stream that dies mid-answer keeps what it had billed. A write error does
-    /// not fail the pass: it is kept in `Usage` and reported, as the usage log's is.
-    /// One stream of the agent at a time, its base held from the sum to the rename: they
-    /// share the temp file, and an older total must not land over a newer one.
+    /// The running total (the base plus this process's counts) is due in the agent's
+    /// usage file ([`fantastic_ai::usage_file`]): its one writer takes it, and the stream
+    /// goes on. Every count change marks it, so a stream that dies mid-answer keeps what
+    /// it had billed. A write error does not fail the pass: the file keeps it, `usage`
+    /// reports it, and the total then goes to the params store at the request's end.
     fn persist(&mut self) {
-        let Some(path) = &self.log.persist_to else {
+        let Some(file) = &self.log.persist_to else {
             return;
         };
-        let base = self.log.base.lock().expect("usage base poisoned");
-        let total = base.plus(&self.usage.lock().expect("usage poisoned"));
-        let written = write_usage_file(path, &total);
-        self.stored = written.is_ok();
-        self.usage.lock().expect("usage poisoned").file_error = written.err();
+        let (base, usage) = (Arc::clone(&self.log.base), Arc::clone(&self.usage));
+        file.changed(move || {
+            let base = base.lock().expect("usage base poisoned");
+            let total = base.plus(&usage.lock().expect("usage poisoned"));
+            total.to_json()
+        });
+        self.stored = file.error().is_none();
+    }
+
+    /// THE REQUEST IS OVER: a provider with a params store learns from its file's writer
+    /// whether the file holds the total (the one write in flight, no new one), so a total
+    /// the file cannot take is kept in the store by this same request. A provider with no
+    /// store has nowhere else to keep it and waits for nothing.
+    async fn file_settled(&mut self) {
+        let Some(file) = &self.log.persist_to else {
+            return;
+        };
+        let id = AgentId::from(self.log.agent_id.as_str());
+        let has_store = helpers::agent_meta(&id, &self.log.kernel)
+            .get("memory_store_id")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty());
+        if has_store {
+            file.written().await;
+            self.stored = file.error().is_none();
+        }
     }
 
     /// The base plus this process's counts.
@@ -1409,10 +1407,13 @@ impl SseState {
             .as_deref()
             == Some("max_tokens");
         if let (true, Some(bound)) = (cut, self.main_pass_max) {
+            // the error takes the text streamed before it with it: the chat runs its
+            // finished calls, or keeps it above the error
             out.push_back(Err(ProviderError::raised(REFUSALS.render(
                 "cut_at_max_tokens",
                 &[("name", NAME), ("bound", &bound.to_string())],
-            ))));
+            ))
+            .cut()));
         }
     }
 }
@@ -1473,7 +1474,7 @@ fn build_provider_with(
                 .map(String::from),
             usage: usage_of(kernel, agent_id),
             base: base_of(agent_id, kernel),
-            usage_file: usage_file_of(agent_id, kernel),
+            usage_file: Sidecar::of(agent_id, kernel),
             kernel: Arc::clone(kernel),
             report: ReportCell::default(),
             stream_idle: stream_idle_of(&meta),
@@ -1512,10 +1513,51 @@ fn total_counts(agent_id: &AgentId, kernel: &Kernel) -> Usage {
     base.plus(&boot)
 }
 
-/// The agent's counts since it was created, with the record's prices applied.
+/// The agent's counts since it was created, with the record's prices applied, and why
+/// its usage file does not hold them when it does not (unreadable, or a failed write).
 fn usage_now(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let meta = helpers::agent_meta(agent_id, kernel);
-    priced(&total_counts(agent_id, kernel), &meta)
+    let mut out = priced(&total_counts(agent_id, kernel), &meta);
+    let error = Sidecar::of(agent_id, kernel).and_then(|f| f.error());
+    if let (Some(m), Some(e)) = (out.as_object_mut(), error) {
+        m.entry("usage_log_error").or_insert_with(|| json!(e));
+    }
+    out
+}
+
+/// `usage` with `reset`: the counts go to zero, the ones the usage file holds too; a
+/// provider with no file zeroes what its params store keeps — a write, A STEP (#795):
+/// `next` runs once it settled, and a refusal is kept in `Usage` and reported.
+async fn reset_counts<R, F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
+where
+    R: Send + 'static,
+    F: FnOnce(R) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let (base, boot) = (base_of(agent_id, kernel), usage_of(kernel, agent_id));
+    {
+        let mut base = base.lock().expect("usage base poisoned");
+        *base = Usage::default();
+        *boot.lock().expect("usage poisoned") = Usage::default();
+    }
+    let zero = Usage::default().to_json();
+    if let Some(file) = Sidecar::of(agent_id, kernel) {
+        file.flush(&zero);
+        return next(rec).await;
+    }
+    fantastic_ai::remote_provider::keep_usage(
+        agent_id,
+        kernel,
+        &zero,
+        (rec, boot),
+        |(rec, boot), r| async move {
+            if let Err(e) = r {
+                boot.lock().expect("usage poisoned").log_error = Some(e);
+            }
+            next(rec).await;
+        },
+    )
+    .await;
 }
 
 /// The counts this kernel process has seen since it booted (`usage_since_boot`).
@@ -1707,15 +1749,10 @@ pub struct AnthropicRecord {
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; AnthropicRecord);
 
-/// The agent's token usage since it was created and over this process: requests, input,
-/// cache write and read, output, hit rate, saved tokens, cost by model and by calling chat.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UsageVerb {}
-
 mod declared {
-    use super::UsageVerb;
-    use fantastic_ai::declared::{Boot, Capabilities, Complete, Models, SetDefaultModel};
+    use fantastic_ai::declared::{
+        Boot, Capabilities, Complete, Models, SetDefaultModel, UsageVerb,
+    };
 
     fantastic_kernel::verbs! {
         texts: crate::SCHEMA_TEXTS;
@@ -1822,13 +1859,22 @@ impl Handler for AnthropicBundle {
         Ok((Handler::handle(self, agent_id, call, kernel).await?, None))
     }
 
+    /// A graceful stop writes the usage total its writer still owes (#1321).
+    async fn on_shutdown(
+        &self,
+        agent_id: &AgentId,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
+        if let Some(file) = Sidecar::of(agent_id, kernel) {
+            file.flush(&total_counts(agent_id, kernel).to_json());
+        }
+        Ok(())
+    }
+
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         // this agent's counts go with it: an id re-created later starts clean
-        let file = usage_file_of(agent_id, kernel);
         forget_counts(kernel, agent_id.as_str());
-        if let Some(file) = file {
-            let _ = std::fs::remove_file(file);
-        }
+        Sidecar::forget(agent_id, kernel);
         verbs::on_delete(agent_id, kernel).await;
         Ok(())
     }
@@ -1876,7 +1922,23 @@ async fn run_verb(
             )
             .await;
         }
-        Call::UsageVerb(_) => settle.reply(usage_reply(agent_id, kernel)),
+        Call::UsageVerb(a) => {
+            // `reset` returns the counts, then zeroes them
+            let out = usage_reply(agent_id, kernel);
+            if a.reset == Some(true) {
+                reset_counts(
+                    agent_id,
+                    kernel,
+                    (settle, out),
+                    |(settle, out)| async move {
+                        settle.reply(out);
+                    },
+                )
+                .await;
+            } else {
+                settle.reply(out);
+            }
+        }
         Call::Complete(a) => {
             // its request's images are taken by `complete_verb` before any path that can
             // refuse or fail it, so none keeps them (`fantastic_ai::image_bytes`)

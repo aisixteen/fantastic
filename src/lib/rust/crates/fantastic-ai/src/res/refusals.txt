@@ -136,6 +136,9 @@ complete: image ref {ref} of this request did not arrive on the binary path
 @@ remote.no_model
 complete: no model — the chat names none, this provider has no {default_field}, and its server names none ({why})
 
+@@ remote.no_model_own
+{refusal}; its `model` is not used for this: set `{default_field}`
+
 @@ remote.no_models
 models: this provider's record names no `models` and no `model`, and no default is set
 
@@ -231,7 +234,7 @@ fold rows after the primer; the primer and the rows before it stay as they are
 {verb}: the range crosses a fold or clear row
 
 @@ recall.crosses_fold_hint
-fold the rows on each side of it separately; a fold row is never folded again by a range
+take the whole fold into the range, or fold the rows on each side of it separately; a range never holds part of a fold or a clear row
 
 @@ recall.forget_running
 context_forget: a pass is running for {agent_id}
@@ -426,9 +429,6 @@ fold: member row {id} has no int id
 
 @@ folds.no_member
 fold: a fold needs at least one member
-
-@@ folds.elided
-{head} …[{count} chars elided]… {tail}
 
 @@ helper_unanswered
 a helper's task request was left unanswered

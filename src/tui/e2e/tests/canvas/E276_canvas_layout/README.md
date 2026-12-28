@@ -25,7 +25,7 @@ each by its own renderer; each column has its own show/hide control; the canvas 
 hidden column frees.
 
 It runs once in each Chrome run its registry tag (`layout`) lists (#926); each check name starts
-with its run (`wide: 3 …`). The WebKitGTK run is driven by its own probe (E88): an info note says so.
+with its run (`wide: 3 …`). The `webkit` run opens the page in a WebKitGTK window (Linux; a machine with none notes why in `info`) and holds checks 1-6 and 10 there, by the same driver: its reads, the window's own clicks. Check 9 needs a wheel (Chrome's input) and stays the wide run's; WebDriver reads no page console, so 8 is not judged there.
 
 **PASS** when every check holds:
 
@@ -42,7 +42,7 @@ with its run (`wide: 3 …`). The WebKitGTK run is driven by its own probe (E88)
 | wide | 10b | a click on its row says `select_kernel {guid}` on the page bus (#923), heard on the bus's cross-tab channel as the canvas's other tabs hear it; nothing on the page acts on it yet (a switch waits for the peer lines, #763) |
 | narrow | 7 | a tab narrower than 768px draws the canvas edge to edge (the tab's own width, read from the page's state: a browser window may not go as narrow as the registry asks): no sidebar |
 | narrow | 7b | #1288: its `lists` button (a real click) opens the sidebar over the column, its kernels and agents lists drawn and the canvas still edge to edge; a second click closes it |
-| narrow | 7c | #1288: with the lists open, a real click on a guest's row (`files`, no cell of this canvas) opens it as the column, edge to edge, and the lists close |
+| narrow | 7c | #1288: with the lists open, a real click on a guest's row (the chat `g276`, made on the garage sub-canvas: no cell of this canvas) opens it as the column, edge to edge, its view drawn, and the lists close |
 | each | 8 | no page error |
 
 In the narrow run checks 1-6, 9 and 10 do not apply: under 768px the page draws no sidebar beside

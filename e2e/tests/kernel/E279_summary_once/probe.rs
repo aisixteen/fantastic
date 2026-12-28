@@ -41,7 +41,6 @@ const PROV: &str = "ai_prov";
 const MODEL: &str = "mock-scripted";
 /// The message sent while the summary is written.
 const ARRIVED: &str = "ARRIVED-DURING-SUMMARY";
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let name = runtime(&ctx.runtime)?;
@@ -86,9 +85,9 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     m.task_answer("<think>The reply is long; I keep thinking about how to put it and the budget runs out.</think>");
     m.reply_all(vec![
         send_text(FILES, &json!({"type": "read", "path": "big.txt"})),
-        format!("Read it.\n{DONE}"),
-        format!("Noted.\n{DONE}"),
-        format!("Still here.\n{DONE}"),
+        "Read it.".to_string(),
+        "Noted.".to_string(),
+        "Still here.".to_string(),
     ]);
     let gate = m.hold_task();
     let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Read big.txt."})).await?;

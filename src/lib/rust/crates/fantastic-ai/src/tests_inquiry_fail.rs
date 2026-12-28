@@ -9,7 +9,7 @@
 
 use super::*;
 
-const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+const DONE: &str = r#"finished"#;
 
 /// The asker's `inquiry` to `target`, in the routing form.
 fn ask(target: &AgentId) -> String {
@@ -236,9 +236,13 @@ async fn a_fold_summary_that_never_fits_tells_the_asker() {
     let s = script(&a, Vec::new(), Duration::ZERO);
     // every summary the fold asks for is far over its budget
     *s.responder.lock().unwrap() = Some(Box::new(|msgs: &[Value]| {
-        msgs[0]["content"]
-            .as_str()
-            .is_some_and(|c| c.starts_with("Summarize the conversation excerpt"))
+        // the fold's ask stands at the end of the chat's own request (#1401)
+        msgs.iter()
+            .any(|m| {
+                m["content"]
+                    .as_str()
+                    .is_some_and(|c| c.starts_with("Write a summary of a part of our conversation"))
+            })
             .then(|| format!("TITLE\n\n{}", "far too long ".repeat(4000)))
     }));
     start(&kernel, &peer_of(&a)).await;

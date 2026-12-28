@@ -74,7 +74,7 @@ impl fantastic_kernel::Handler for Probe {
     }
 }
 
-/// A scripted model: one text part, then `done`, a few characters per token.
+/// A scripted model: one text part, then an answer with no call, a few characters per token.
 struct Canned;
 
 #[async_trait]
@@ -84,7 +84,7 @@ impl Provider for Canned {
             "Hel",
             "lo th",
             "ere ",
-            "{\"name\":\"done\",\"arguments\":{}}",
+            "finished",
         ];
         let evs: Vec<_> = toks
             .iter()
@@ -172,6 +172,10 @@ async fn kernel(guid: &str, held: &Arc<tokio::sync::Notify>) -> Arc<Kernel> {
         },
     );
     reg.register("canned_ai.tools", CannedAi);
+    reg.register(
+        fantastic_exec_bridge::HANDLER_MODULE,
+        fantastic_exec_bridge::ExecBridgeBundle,
+    );
     let k = bootstrap(reg, BootstrapOptions::in_memory())
         .expect("boot")
         .kernel;
@@ -787,6 +791,60 @@ async fn a_watch_from_b_is_gated_by_the_legs_watch_line() {
         assert!(!p.has_watchers("ai").await, "{wire:?}");
         assert_eq!(drain(&mut rx), Vec::<Value>::new(), "{wire:?}");
         p.stop().await;
+    }
+}
+
+// ─── a viewer on the other kernel leaves ─────────────────────────────────────
+
+/// A viewer on kernel B watches a terminal of kernel A through the bridge, acks once
+/// and falls behind, so the job pauses. It then leaves, by its `unwatch` or with the
+/// link itself: A's leg gives its watch back, and the job reads on to its end. A
+/// watcher on A that never acks stays the whole time (#1317).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_viewer_on_the_other_kernel_that_leaves_frees_the_terminal_job() {
+    use super::viewer_leaves::{ask, flood_until_paused, reads_on_to_its_end, start_flood, stays};
+    for wire in WIRES {
+        for way in ["unwatch", "link dropped"] {
+            let tmp = TempDir::new().unwrap();
+            let p = pair(wire, true).await;
+            let term = p.n("term");
+            let made = create(
+                &p.ka,
+                json!({"handler_module": fantastic_exec_bridge::HANDLER_MODULE, "id": term,
+                       "cwd": tmp.path().to_string_lossy(), "allowed": [".*"]}),
+            )
+            .await;
+            assert_eq!(made["id"], json!(term), "{made}");
+            p.line("term", json!({"call": ["*"]}));
+            let job = start_flood(&p.ka, &term).await;
+            // the viewer on B, then the watcher on A that stays
+            let w = AgentId::from("viewer");
+            let mut rx = p.kb.ensure_inbox(&w);
+            assert_eq!(
+                fantastic_kernel::send::as_operator(p.kb.watch(&p.remote("term"), w.clone())).await,
+                None,
+                "{wire:?}"
+            );
+            tokio::spawn(async move { while rx.recv().await.is_some() {} });
+            p.until_watched("term", true).await;
+            stays(&p.ka, &term).await;
+            // its first ack crosses the bridge: the grace ends
+            let acked = p
+                .call("term", json!({"type": "ack", "job_id": job, "chars": 0}))
+                .await
+                .result;
+            assert_eq!(acked["paused"], json!(false), "{wire:?}: {acked}");
+            flood_until_paused(&p.ka, &term, &job).await;
+            if way == "unwatch" {
+                fantastic_kernel::send::as_operator(p.kb.unwatch(&p.remote("term"), &w)).await;
+            } else {
+                p.cut().await;
+            }
+            reads_on_to_its_end(&p.ka, &term, &job, &format!("{wire:?}, {way}")).await;
+            let _ = ask(&p.ka, "kernel", json!({"type": "delete_agent", "id": term})).await;
+            p.stop().await;
+        }
     }
 }
 

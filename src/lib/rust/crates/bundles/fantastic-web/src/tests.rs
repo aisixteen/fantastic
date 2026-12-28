@@ -3468,6 +3468,11 @@ mod page_socket;
 #[path = "tests_binary_path.rs"]
 mod binary_path;
 
+/// A socket that goes frees the terminal job its backlog paused (#1317).
+#[cfg(unix)]
+#[path = "tests_viewer_leaves.rs"]
+mod viewer_leaves;
+
 /// The ws leg negotiates and speaks permessage-deflate
 #[path = "tests_ws_deflate.rs"]
 mod ws_deflate;
@@ -3941,6 +3946,10 @@ async fn shutdown_returns_with_the_listeners_port_free() {
 // the body is bounded by the one frame cap.
 #[path = "tests_rest_ingress_order.rs"]
 mod rest_ingress_order;
+
+/// A REST call's settle is never dropped from a client's socket (#1400).
+#[path = "tests_rest_settle.rs"]
+mod rest_settle;
 
 /// The listener's address is the record's `bind`, else its `host`, else loopback; the
 /// guard's identity (`host`) is not moved by a `bind`.

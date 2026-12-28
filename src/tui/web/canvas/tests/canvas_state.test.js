@@ -24,6 +24,7 @@ import {
   keyOf,
   layoutCamera,
   listTold,
+  dockShown,
   makeOf,
   mcpMake,
   menuAt,
@@ -513,6 +514,20 @@ test("fit with nothing to show: the list is told once to select its first agent;
   assert.deepEqual(listTold(EMPTY, null, true, ""), { selected: "", told: NOTHING });
   assert.deepEqual(listTold(EMPTY, null, true, NOTHING), { selected: null, told: NOTHING });
   assert.deepEqual(listTold(EMPTY, null, false, ""), { selected: null, told: "" });
+});
+
+// #1327: under 768px the page says what its column would show, so the list can start on its first chat
+test("under 768px, at the start, the list is told the dock's first cell; told once, and not in a wide tab or another mode", () => {
+  const plan = { mode: "col", dock: ["g", "h"] };
+  assert.equal(dockShown(plan, true, ""), "g");
+  assert.equal(dockShown(plan, true, "g"), null, "the list was told already");
+  assert.equal(dockShown(plan, false, ""), null, "a wide tab");
+  assert.equal(dockShown({ mode: "col", dock: [] }, true, ""), null, "no cell");
+  assert.equal(dockShown({ mode: "col", dock: null }, true, ""), null, "a guest is the column");
+  assert.equal(dockShown({ mode: "fit", dock: null }, true, ""), null);
+  // told as fit's cell is: once, and never over a pick
+  assert.deepEqual(listTold(model([cell("g")]), "g", true, ""), { selected: "g", told: "g" });
+  assert.deepEqual(listTold(model([cell("g")], { picked: "x" }), "g", true, ""), { selected: null, told: "" });
 });
 
 // ─── revealing an agent ───────────────────────────────────────────

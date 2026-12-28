@@ -52,7 +52,7 @@ fn send(target: &str, payload: &Value) -> String {
     send_text(target, payload)
 }
 
-/// The scripted model: pass `n` (0-based) answers `script[n]`, then `done`.
+/// The scripted model: pass `n` (0-based) answers `script[n]`, then an answer with no call.
 async fn model(script: Vec<String>) -> Result<Mock> {
     let m = Mock::start_with(Provider::Vllm, MODEL, Opts { pace: PACE, ..Opts::default() }).await?;
     let n = AtomicUsize::new(0);

@@ -59,7 +59,7 @@ impl Provider for Mock {
         self.served.requests.lock().unwrap().push(messages.to_vec());
         self.served.arrived.notify_one();
         let ev: Vec<Result<ProviderEvent, ProviderError>> = vec![Ok(ProviderEvent::Token(
-            "answer {\"name\":\"done\",\"arguments\":{}}".to_string(),
+            "answer".to_string(),
         ))];
         Ok(Box::pin(futures_util::stream::iter(ev)))
     }

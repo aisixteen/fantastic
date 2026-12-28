@@ -13,11 +13,12 @@ fake `claude` first on PATH and a HOME with no profile, a bare canvas) and runs 
 | case | body | budget |
 |---|---|---|
 | E68 | `case.rs` (a) above) | 150 s |
-| E61 | `../E61_canvas_cells/case.rs`, last: its card seed on the peer restarts the host | 20 s |
+| E61 | `../E61_canvas_cells/case.rs`: its card seed on the peer restarts the host | 20 s |
+| E62 | `../E62_mcp_server/case.rs`, last: it stops and starts the host to write its key as records | 20 s |
 
 Between cases the reset deletes the main canvas's children the last case placed (by the
 children before and after it); E68 closes its page with the page's storage cleared, so E61
-opens a fresh page. Every check is named
+opens a fresh page. The cases that restart the host (E61, E62) are the last ones. Every check is named
 `<case id>: <its name>` (`E68: created`).
 
-Run: `fantastic-e2e --id html_bundle` (or `--id E68`, `--id E61`: the whole group).
+Run: `fantastic-e2e --id html_bundle` (or `--id E68`, `--id E61`, `--id E62`: the whole group).

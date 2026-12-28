@@ -35,7 +35,7 @@ whose models write calls in the `xml` form and in a model family's own.
 | 7 | after a page reload the cell draws the same history (bubbles, the `2 tool calls` row first, the inquiry's rows after it, no raw `[reply to` text in a bubble) |
 | 8 | a message sent to the chat from outside the page (its `send`, another client) shows as a person bubble while the stub still holds its answer (#963) |
 | 9 | once the answer came, that message shows once, above the answer |
-| 10 | for each of the two chats: it answers words and a raw `done` call in its form twice (the first pass of a fresh view is redrawn anyway): each raw call is seen streaming live, and once the second pass has ended both bubbles are the words alone, no raw call text, with no reload (#951, #1313) |
+| 10 | for each of the two chats: it answers words and a raw call in its form twice (the first pass of a fresh view is redrawn anyway): each raw call is seen streaming live, and once the second pass has ended both bubbles are the words alone, no raw call text, with no reload (#951, #1313) |
 | 10b | two calls of one answer in that form are ONE row, `2 tool calls`, the words before and after them as written (#1313) |
 | 10c | an agent the chat makes on the canvas stands at the `x`, `y`, `w`, `h` its call gave (#1313) |
 | 11 | no page error |

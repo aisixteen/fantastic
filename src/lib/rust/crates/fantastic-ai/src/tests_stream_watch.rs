@@ -6,7 +6,7 @@ use crate::grammar::Grammar;
 use crate::repeat_check::Config;
 
 const MODEL: &str = "claude-sonnet-5-5";
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}\n";
+const STOP: &str = "{\"name\":\"stop\",\"arguments\":{\"reason\":\"why\"}}\n";
 
 fn open() -> &'static str {
     Grammar::shipped().think_open()
@@ -62,19 +62,19 @@ const SIZES: [usize; 5] = [1, 3, 7, 64, 1000];
 
 // ---- each check alone ----
 
-/// END: the first `done` ends the answer, cut right after it, whatever the token sizes.
+/// END: the first `stop` ends the answer, cut right after it, whatever the token sizes.
 #[test]
-fn end_alone_cuts_at_the_done_for_any_chunking() {
+fn end_alone_cuts_at_the_stop_for_any_chunking() {
     let before = prose(3);
-    let text = format!("{before}{DONE}{}", prose(40));
+    let text = format!("{before}{STOP}{}", prose(40));
     for n in SIZES {
         let (why, kept) = feed(watch(None, false), &text, n);
         assert_eq!(why, Some(Why::End), "chunk {n}");
-        assert_eq!(kept, format!("{before}{DONE}").trim_end(), "chunk {n}");
+        assert_eq!(kept, format!("{before}{STOP}").trim_end(), "chunk {n}");
     }
 }
 
-/// END: an answer with no done runs to its end.
+/// END: an answer with no `stop` runs to its end.
 #[test]
 fn end_alone_lets_a_clean_answer_run() {
     for n in SIZES {
@@ -144,7 +144,7 @@ fn repeat_leaves_a_long_call_alone() {
         .collect();
     let write = serde_json::json!({"type": "write", "path": "table.md", "bytes": table});
     let call = crate::dialect::written::send(crate::model_format::DEFAULT, "files", write);
-    let text = format!("{}{call}\n{DONE}{}", prose(2), prose(40));
+    let text = format!("{}{call}\n{STOP}{}", prose(2), prose(40));
     for n in SIZES {
         let (why, kept) = feed(watch(None, true), &text, n);
         assert_eq!(why, Some(Why::End), "chunk {n}");
@@ -155,10 +155,10 @@ fn repeat_leaves_a_long_call_alone() {
 
 // ---- the checks together ----
 
-/// A `done` before the loop: the answer ended there, the loop is never read.
+/// A `stop` before the loop: the answer ended there, the loop is never read.
 #[test]
 fn together_end_comes_before_repeat() {
-    let text = format!("{}{DONE}{}", prose(2), looping(2000));
+    let text = format!("{}{STOP}{}", prose(2), looping(2000));
     assert_eq!(feed(watch(Some(100_000), true), &text, 7).0, Some(Why::End));
 }
 
@@ -179,11 +179,11 @@ fn together_repeat_after_a_thought() {
     );
 }
 
-/// Code that repeats is not a loop, and a `done` after it still ends the answer.
+/// Code that repeats is not a loop, and a `stop` after it still ends the answer.
 #[test]
 fn together_code_is_not_a_loop_and_the_end_still_reads() {
     let code = format!("```\n{}```\n", "assert add(1, 2) == 3\n".repeat(200));
-    let text = format!("{}{code}{DONE}{}", prose(2), prose(40));
+    let text = format!("{}{code}{STOP}{}", prose(2), prose(40));
     assert_eq!(feed(watch(Some(100_000), true), &text, 7).0, Some(Why::End));
 }
 

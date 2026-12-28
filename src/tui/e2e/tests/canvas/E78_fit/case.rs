@@ -11,8 +11,9 @@
 //! which the agent keeps for its `last` verb. The probe asks through the page: the
 //! program's verbs `fit` and `last`, as the page calls them.
 //!
-//! It runs once in each Chrome run its registry entry's tag lists (#926), each check named by its run:
-//! wide fits frames on the free canvas. Narrow (under 768 px) forces col, which draws each panel as
+//! It runs once in each run its registry entry's tag lists (#926), each check named by its run:
+//! wide fits frames on the free canvas; webkit holds the wide run's checks in a WebKitGTK window
+//! (Linux), the free canvas picked on the view switch. Narrow (under 768 px) forces col, which draws each panel as
 //! a leaf of the dock, mounted as an embed (`renderers.js`): its `ctx.fit` measures the same and
 //! moves no cell. The narrow run puts the seeded rects back first (the canvas's `move`, as the
 //! page sends it), then holds the measured replies, the refusal, and that the layout keeps those
@@ -24,6 +25,7 @@ use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::webdriver::{self, WebKitGtk};
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
@@ -73,14 +75,14 @@ async fn send(rig: &Rig, target: &str, payload: Value) -> Value {
 
 /// Ask the panel to fit, then its report once the renderer sent it (`{}` when it never did):
 /// asked again at each change of the page, 10 s the guard.
-async fn fit(rig: &Rig, pg: &Page, cid: &str, payload: Value) -> Value {
+async fn fit(rig: &Rig, ui: &Ui<'_>, cid: &str, payload: Value) -> Value {
     let asked = send(rig, cid, payload).await;
     if asked.get("asked").is_none() {
         return asked;
     }
     let report = std::sync::Mutex::new(json!({}));
-    let _ = pg
-        .until_fn(10.0, || async {
+    let _ = ui
+        .until(10.0, || async {
             let got = send(rig, cid, json!({"type": "last"})).await;
             let done = got.get("width").is_some_and(|w| !w.is_null());
             if done {
@@ -104,7 +106,25 @@ fn held(rs: &Map<String, Value>, info: &Map<String, Value>) -> bool {
 
 /// The wide run: each panel fits its frame on the free canvas.
 async fn wide(rig: &Rig, pg: &Page, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
-    let ui = Ui::new(pg);
+    frames(rig, &Ui::new(pg), Some(pg), r, info).await
+}
+
+/// The webkit run (#926): the wide run's checks in a WebKitGTK window, by the same driver. The
+/// window opens in the page's own default view (fit); a click on the view switch makes it the
+/// free canvas, where every panel has its frame.
+async fn webkit(rig: &Rig, wk: &WebKitGtk, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::webkit(wk);
+    info.insert("ua".into(), json!(wk.ua));
+    let canvas = ui.canvas();
+    ui.until(30.0, || canvas.present()).await?;
+    canvas.switch("spatial").click().await?;
+    frames(rig, &ui, None, r, info).await
+}
+
+/// Each panel fits its frame on the free canvas under `ui`. `pg` is Chrome's page, whose settled
+/// frame ends each fit's wait; a WebKitGTK window (none) reads the frame until it is the size the
+/// fit answered.
+async fn frames(rig: &Rig, ui: &Ui<'_>, pg: Option<&Page>, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
     // each panel's renderer has drawn its content
     ui.until(20.0, || async {
         for cid in ["sb", "tb", "tx"] {
@@ -116,9 +136,14 @@ async fn wide(rig: &Rig, pg: &Page, r: &mut Vec<(String, bool)>, info: &mut Map<
     })
     .await?;
     for cid in ["sb", "tb"] {
-        let rep = fit(rig, pg, cid, json!({"type": "fit"})).await;
+        let rep = fit(rig, ui, cid, json!({"type": "fit"})).await;
         info.insert(format!("{cid}_reply"), rep.clone());
-        pg.settled().await?;
+        match pg {
+            Some(pg) => pg.settled().await?,
+            None => {
+                ui.until(10.0, || async { Ok(ui.cell(cid).size().await?.is_some_and(|s| near(s[0], num(&rep, "width", -99.0)) && near(s[1], num(&rep, "height", -99.0)))) }).await?;
+            }
+        }
         let fr = json!(ui.cell(cid).size().await?.unwrap_or([0.0, 0.0]));
         info.insert(format!("{cid}_frame"), fr.clone());
         let (w, h) = (num(&rep, "width", 0.0), num(&rep, "height", 0.0));
@@ -129,9 +154,14 @@ async fn wide(rig: &Rig, pg: &Page, r: &mut Vec<(String, bool)>, info: &mut Map<
     }
     info.insert("tb_overflow".into(), json!(ui.cell("tb").overflows().await?));
     r.push(("tb: its document no longer overflows".into(), info["tb_overflow"] == json!([false, false])));
-    let rep = fit(rig, pg, "tx", json!({"type": "fit", "max_width": 400})).await;
+    let rep = fit(rig, ui, "tx", json!({"type": "fit", "max_width": 400})).await;
     info.insert("tx_reply".into(), rep.clone());
-    pg.settled().await?;
+    match pg {
+        Some(pg) => pg.settled().await?,
+        None => {
+            ui.until(10.0, || async { Ok(ui.cell("tx").size().await?.is_some_and(|s| near(s[0], num(&rep, "width", -99.0)))) }).await?;
+        }
+    }
     info.insert("tx_overflow".into(), json!(ui.cell("tx").overflows().await?));
     r.push((
         "tx: the paragraph wraps at the max width, its height fitted".into(),
@@ -144,7 +174,7 @@ async fn wide(rig: &Rig, pg: &Page, r: &mut Vec<(String, bool)>, info: &mut Map<
     r.push(("fit refuses what is not its cell".into(), nope.get("reason") == Some(&json!("not_found"))));
     // the canvas state holds it (a reload keeps it)
     let rects_now = std::sync::Mutex::new(Map::new());
-    pg.until_fn(10.0, || async {
+    ui.until(10.0, || async {
         let now = places(rig).await?;
         let ok = held(&now, info);
         *rects_now.lock().expect("lock") = now;
@@ -173,12 +203,12 @@ async fn narrow(rig: &Rig, pg: &Page, r: &mut Vec<(String, bool)>, info: &mut Ma
     .await?;
     let before = places(rig).await?;
     for cid in ["sb", "tb"] {
-        let rep = fit(rig, pg, cid, json!({"type": "fit"})).await;
+        let rep = fit(rig, &ui, cid, json!({"type": "fit"})).await;
         info.insert(format!("{cid}_reply"), rep.clone());
         let (w, h) = (num(&rep, "width", 0.0), num(&rep, "height", 0.0));
         r.push((format!("{cid}: fitted to the 640×360 box"), near(w, 656.0) && near(h, 376.0) && rep.get("overflowed") == Some(&json!(false))));
     }
-    let rep = fit(rig, pg, "tx", json!({"type": "fit", "max_width": 400})).await;
+    let rep = fit(rig, &ui, "tx", json!({"type": "fit", "max_width": 400})).await;
     info.insert("tx_reply".into(), rep.clone());
     r.push((
         "tx: the paragraph wraps at the max width, its height fitted".into(),
@@ -205,17 +235,31 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     let last = runs.iter().rev().find(|x| cfg.driver(**x) == Driver::Chrome).copied();
     for run in runs {
         let tag = run.name();
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
-            continue;
+        if cfg.driver(run) == Driver::Webkitgtk {
+            if let Some(why) = webdriver::no_window() {
+                info.insert(format!("{tag} run"), json!(format!("not run: {why}")));
+                continue;
+            }
         }
-        if run == Run::Narrow {
-            // the seeded rects back (the wide run fitted them), so a move the narrow fits sent would show
+        if run != Run::Wide {
+            // the seeded rects back (an earlier run fitted them), so a move this run's fits send shows
             for (cid, _, [x, y, w, h]) in PANELS {
                 rig.move_cell("canvas_root", cid, &json!({"x": x, "y": y, "w": w, "h": h})).await?;
             }
         }
         let (mut rr, mut ri) = (Vec::new(), Map::new());
+        if cfg.driver(run) == Driver::Webkitgtk {
+            let (w, h) = cfg.viewport(run);
+            let mut wk = WebKitGtk::start(&rig.url, w, h, &rig.art).await?;
+            let res = webkit(rig, &wk, &mut rr, &mut ri).await;
+            wk.close().await;
+            res?;
+            for (k, v) in rr {
+                r.set(&format!("E78: {tag}: {k}"), v);
+            }
+            info.insert(tag.into(), Value::Object(ri));
+            continue;
+        }
         let rp = rig.run_page(&cfg, run, &[]).await?;
         let res = if run == Run::Narrow { narrow(rig, &rp, &mut rr, &mut ri).await } else { wide(rig, &rp, &mut rr, &mut ri).await };
         if Some(run) == last {

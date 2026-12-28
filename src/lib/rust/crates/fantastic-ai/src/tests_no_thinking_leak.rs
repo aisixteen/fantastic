@@ -9,7 +9,7 @@
 
 use super::*;
 
-const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+const DONE: &str = r#"finished"#;
 
 /// Every row of `agent`'s store, as one string.
 async fn stored(kernel: &Arc<Kernel>, agent: &AgentId) -> String {

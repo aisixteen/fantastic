@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Every switch is per mock and takes effect on the next request. A pass with no queued
-//! reply answers [`DONE`] (a `done` call), so an agent's loop always ends. What each
+//! reply answers [`DONE`] (a text with no call), so an agent's loop always ends. What each
 //! provider serves beyond its pass path (the probes a backend makes when its record leaves a
 //! field to the server): vLLM `GET /v1/models` and `/metrics`, ollama `GET /api/tags`,
 //! anthropic `GET /v1/models/<model>`, responses none. Any other path is recorded and
@@ -51,8 +51,8 @@ pub fn newest_message(req: &Value) -> String {
     }
 }
 
-/// What a pass with nothing queued answers: a `done` call.
-pub const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+/// What a pass with nothing queued answers: a text with no call, which ends the work.
+pub const DONE: &str = "finished";
 
 /// The provider a mock plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,9 +71,9 @@ pub enum Provider {
 
 /// The summariser's system text opening (ai-core `strategies::summarize`).
 pub const SUMMARY_TASK_HEAD: &str = "Summarize the conversation excerpt below concisely";
-/// The fold ask (ai-core `strategies::fold`), which rides the same summariser block: a fold
-/// is a scenario's own scripted answer, never a pre-send summary task.
-pub const FOLD_ASK_HEAD: &str = "FOLD this finished piece of work";
+/// The fold ask (ai-core `strategies::fold`), asked at the end of the chat's own request: a
+/// fold is a scenario's own scripted answer, never a pre-send summary task.
+pub const FOLD_ASK_HEAD: &str = "Write a summary of a part of our conversation";
 /// What the mock answers a summary task with.
 pub const TASK_SUMMARY: &str = "SUMMARY-BY-TASK";
 
@@ -114,6 +114,8 @@ pub struct Request {
     pub answered: u16,
     /// The text a pass answered.
     pub reply: Option<String>,
+    /// When it arrived.
+    pub at: std::time::Instant,
 }
 
 impl Request {
@@ -221,6 +223,8 @@ struct Fail {
     status: u16,
     body: Option<Value>,
     left: Option<u32>,
+    /// Headers the error answer carries beside the provider's own (`Retry-After`).
+    headers: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -359,6 +363,19 @@ impl Mock {
             status,
             body,
             left: times,
+            headers: Vec::new(),
+        });
+        self
+    }
+
+    /// [`Mock::error`] whose answer states when to ask again: it carries `Retry-After:
+    /// <secs>`, as a provider's 429 or 503 does.
+    pub fn error_retry_after(&self, status: u16, secs: u64, times: Option<u32>) -> &Self {
+        self.st().error = Some(Fail {
+            status,
+            body: None,
+            left: times,
+            headers: vec![("Retry-After".into(), secs.to_string())],
         });
         self
     }
@@ -691,10 +708,10 @@ fn usage(i: &Inner, text: &str) -> (u64, u64) {
     (st.prompt_tokens, out)
 }
 
-fn take_error(i: &Inner) -> Option<(u16, Option<Value>)> {
+fn take_error(i: &Inner) -> Option<(u16, Option<Value>, Vec<(String, String)>)> {
     let mut st = i.state.lock().expect("mock state");
     let e = st.error.as_mut()?;
-    let out = (e.status, e.body.clone());
+    let out = (e.status, e.body.clone(), e.headers.clone());
     if let Some(left) = e.left.as_mut() {
         *left = left.saturating_sub(1);
         if *left == 0 {
@@ -735,6 +752,7 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
             kind: Kind::Other,
             answered: 0,
             reply: None,
+            at: std::time::Instant::now(),
         });
         (st.requests.len() - 1, st.key.clone())
     };
@@ -808,16 +826,17 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     if !i.opts.pace.is_zero() {
         tokio::time::sleep(i.opts.pace).await;
     }
-    if let Some((status, ebody)) = take_error(i) {
+    if let Some((status, ebody, stated)) = take_error(i) {
         done(status, Kind::Pass);
         let b = ebody.unwrap_or_else(|| error_body(i, status, &format!("mock: HTTP {status}")));
-        let _ = conn.json(status, &b, &extra).await;
+        let headers: Vec<(String, String)> = extra.iter().cloned().chain(stated).collect();
+        let _ = conn.json(status, &b, &headers).await;
         return;
     }
     let reqbody = body.filter(Value::is_object).unwrap_or_else(|| json!({}));
     // A SUMMARY TASK (ai-core #868: a large reply is summarised before its first send) is
     // answered here: it takes no scripted reply and is no pass of the scenario. A fold's ask
-    // rides the same summariser block and stays the scenario's own pass.
+    // stays the scenario's own pass.
     let text_of_req = reqbody.to_string();
     let task = text_of_req.contains(SUMMARY_TASK_HEAD) && !text_of_req.contains(FOLD_ASK_HEAD);
     let script = i.state.lock().expect("mock state").script.clone();

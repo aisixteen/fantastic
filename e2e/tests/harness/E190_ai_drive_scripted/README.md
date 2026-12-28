@@ -7,7 +7,7 @@ model of an AI chat on the PACKAGED rust host; every call goes through `web_rest
 
 | case | what it proves |
 |---|---|
-| 1 | a `write` call then `done`: two passes counted from the agent's rows, two distinct calls, the file holds exactly the bytes, the chain's end is named (`CHAIN ENDED … the model called done`), no trip, and the server saw no `/models` or `/metrics` probe |
+| 1 | a `write` call then an answer with no call: two passes counted from the agent's rows, one distinct call, the file holds exactly the bytes, the chain's end is named (`CHAIN ENDED … the last answer held no call`), no trip, and the server saw no `/models` or `/metrics` probe |
 | 2 | `MAX_PASSES`: a model that reads a new file every pass is cut at the cap |
 | 3 | `NO_PROGRESS`: a model that repeats ONE call is cut after that many passes with no new distinct call |
 | 4 | a failed pass (HTTP 500, no retry budget) is seen off the agent's own status events and cuts the run though no pass landed |

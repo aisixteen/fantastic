@@ -17,7 +17,7 @@ use super::passes::Watch;
 use super::{ask, provider, py_dumps};
 use crate::host::{Faces, HostKernel, KernelSpec};
 use crate::lines;
-use crate::mocks::{Mock, Opts, Provider, DONE as MOCK_DONE};
+use crate::mocks::{Mock, Opts, Provider};
 use crate::value::{cut, short};
 use crate::verdict::Checks;
 use crate::Result;
@@ -32,10 +32,8 @@ pub const AI: &str = "ai";
 pub const PROV: &str = "prov_ai";
 /// The model name.
 pub const MODEL: &str = "mock-scripted";
-/// The answer that ends a chain.
-pub const DONE: &str = MOCK_DONE;
 /// The summariser's ask when the stretch has no line.
-pub const FOLD_ASK: &str = "FOLD this finished piece of work";
+pub const FOLD_ASK: &str = "Write a summary of a part of our conversation";
 /// The summariser's ask for the body alone (a line titles the fold).
 pub const BODY_ASK: &str = "Its title is written already";
 /// The summariser's ask for a title line first.
@@ -302,6 +300,26 @@ impl Rig {
         }
         if !self.idle(60.0).await {
             self.need(false, "the chain settles");
+        }
+        Ok(())
+    }
+
+    /// Set fields of the chat's record.
+    ///
+    /// # Errors
+    /// A transport failure.
+    pub async fn update(&mut self, fields: Value) -> Result<()> {
+        let root = self.hk.root_id.clone();
+        let mut call = json!({"type": "update_agent", "id": AI});
+        if let (Some(m), Some(f)) = (call.as_object_mut(), fields.as_object()) {
+            m.extend(f.clone());
+        }
+        let r = self.hk.send(&root, call).await?;
+        if r["updated"] != true {
+            self.need(
+                false,
+                format!("the chat's record takes {fields}: {}", short(&r, 200)),
+            );
         }
         Ok(())
     }

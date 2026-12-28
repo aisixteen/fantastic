@@ -45,6 +45,10 @@ pub const PROVIDER_FIELD: &str = "provider_id";
 /// The name of a provider's default-model setting (in its memory store).
 pub const DEFAULT_FIELD: &str = "default_model";
 
+/// The key of a failed `complete` reply that carries the wait its server stated, in
+/// seconds ([`ProviderError::retry_after`]).
+const RETRY_AFTER: &str = "retry_after";
+
 /// The name of a provider's usage setting (in its memory store).
 const USAGE_FIELD: &str = "usage";
 
@@ -601,12 +605,9 @@ where
                 }
                 None => {
                     if r.get("kind").and_then(Value::as_str) == Some("ValueError") {
-                        r["error"] = json!(crate::REFUSALS.render(
-                            "remote.no_model",
-                            &[
-                                ("default_field", DEFAULT_FIELD),
-                                ("why", r["error"].as_str().unwrap_or("")),
-                            ],
+                        r["error"] = json!(no_model(
+                            &crate::helpers::agent_meta(&me, &kernel),
+                            r["error"].as_str().unwrap_or(""),
                         ));
                     }
                     settle.reply(r);
@@ -842,11 +843,40 @@ fn harness_meter(
         .map(|budget| ThinkMeter::new(crate::grammar::Grammar::shipped(), budget))
 }
 
+/// Why a `complete` that names no model is refused (`why`: the backend's own words), for
+/// the provider whose record is `record`. A record that holds a `model` is also told that
+/// a pass does not use it, and which field to set (#1320).
+fn no_model(record: &Map<String, Value>, why: &str) -> String {
+    let refusal = crate::REFUSALS.render(
+        "remote.no_model",
+        &[("default_field", DEFAULT_FIELD), ("why", why)],
+    );
+    let own = record
+        .get("model")
+        .and_then(Value::as_str)
+        .is_some_and(|m| !m.is_empty());
+    if !own {
+        return refusal;
+    }
+    crate::REFUSALS.render(
+        "remote.no_model_own",
+        &[("refusal", &refusal), ("default_field", DEFAULT_FIELD)],
+    )
+}
+
 fn failed(rid: &str, e: &ProviderError) -> Value {
     let mut out = json!({"rid": rid, "error": e.message, "kind": e.kind});
     // the class rides the one machine field: the link, or a failure no retry mends
     if let Some(reason) = e.reason() {
         out["reason"] = json!(reason);
+    }
+    // the seconds the server asked the caller to hold off for, when it stated them
+    if let Some(secs) = e.retry_after {
+        out[RETRY_AFTER] = json!(secs);
+    }
+    // a pass cut at its output bound: what the model had written, as a reply names it
+    if let Some(text) = &e.text {
+        out["text"] = json!(text);
     }
     out
 }
@@ -1008,6 +1038,12 @@ fn settle(
             ProviderError::raised(err)
         };
         e.class = crate::provider::reason_class(result.get("reason").and_then(Value::as_str));
+        e.retry_after = result.get(RETRY_AFTER).and_then(Value::as_u64);
+        // a pass cut at its output bound hands over what the model had written
+        e.text = result.get("text").and_then(Value::as_str).map(String::from);
+        if e.text.is_some() {
+            r.stop_reason = Some("max_tokens".to_string());
+        }
         return Err(e);
     }
     r.stop_reason = result

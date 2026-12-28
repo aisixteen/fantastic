@@ -47,6 +47,7 @@ The rest (the column's switches, filter and file rows, 8 and 9) is the wide run'
 says so; the list the column view draws is the same renderer, and the chats' states and the job row
 do not depend on the page's width.
 
+0. the start (#1327), on a page of its own before the wide and the narrow run: the files and the two chats are hidden as cells, so the page would open on the exec agent, a tool the compact list has no row for; the list picks its first chat, as a click would: the page selects it, its row is marked and wide fit draws it with its text box (0a); a reload starts the same way, and a row the person clicks then stays the one selected (0b); under 768px the page selects the first chat too (0a);
 1. the tree cell is drawn at the canvas's left (not full screen) and the view's parts are drawn, in the mock's layout: the header, the Agents nav with the tree, the
    filter field and the Files switch (off); the "Waiting for you" box is hidden (nothing asks);
 2. agent rows are drawn: the root (depth 0), `canvas_root` and `files`; no file row yet;
@@ -76,15 +77,15 @@ do not depend on the page's width.
      outline is a ray running round the tile (the accent over the faint selected line);
    - Done: a call that completed: ✓ on ok, kept after the call;
    - Failed: the retried stream dies again: × on error, kept (#795: nothing re-runs it);
-   - an empty answer is no call: re-asked inside its pass (Working, `retrying`), every
-     attempt empty, then the harness stops the pass (Failed), read from the row's drawn
-     states (a MutationObserver);
-   - a hand-off: A sends B a slow message and ends its answer with `done` (#795): B thinking,
+   - an empty answer (no text, no call) fails its pass at once, nothing asked again (#1359):
+     Working, then Failed, read from the row's drawn states (a MutationObserver);
+   - a hand-off: A sends B a slow message and ends its answer there (#795): B thinking,
      A's own call done; B's answer wakes A: Working, then Done, read from the drawn states;
    - Asks you: A asks the person with its own inquiry: `?` on warn; a click on the Waiting for you
      row of A's question selects A, on the page and in the list (8j5, #923); answered in the chat (a message with its `re`), the badge goes;
    - a job (#1002): A (its record holds a `start` line on the seeded exec agent `c1002_exec`, which allows `sleep 15`) starts it; the exec agent's row in the list shows `1 job` while it runs and no job once it ended (9a-9c);
      A's head shows `1 job` too (#1290: from the reply to A's own `start`), and a press on it lists the job (`on c1002_exec · sleep 15`, its own row read on `c1002_exec`); once its end message is in A's rows, the head shows none (9d, 9e);
+   - a sender's picture (#1312): every sender line of A's chat has a picture before the name: B's line (its message of 8i) the one B's row has in the list; the page's link agent's lines (what the person sent) the placeholder, as it has no row in the short list, the same while the whole tree is on (where it has a tool's row) and off (9f);
 
 10. a chat that holds `update` of the files agent's `root` and `allow` changes what it serves
    (`update_agent`), as a lead does, with the page open: the list shows the folder it serves now

@@ -5,7 +5,7 @@
 use super::*;
 use crate::constants::{AUTOFOLD_AT, KEEP_SUMMARY_MAX};
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 /// The chat's own text arrives (a tool reply is delivered by the chat to itself): only
 /// what the chat wrote is read for a `[reply to …]` header (#1243).
@@ -147,7 +147,7 @@ async fn a_chat_that_folds_nothing_asks_for_no_summary() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pass_of_keep_calls_alone_is_a_pass_with_no_call() {
+async fn a_pass_of_keep_calls_alone_ends_the_work_and_is_not_asked_again() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "kp_alone").await;
     widen(&kernel, &agent).await;
@@ -157,16 +157,17 @@ async fn a_pass_of_keep_calls_alone_is_a_pass_with_no_call() {
         Duration::ZERO,
     );
     say(&kernel, &agent, &large_reply()).await;
-    assert!(until_passes(&s, 3).await);
+    assert!(until_passes(&s, 2).await);
     assert!(
-        last_message(&s, 2).contains("[no call was dispatched]"),
-        "{}",
-        last_message(&s, 2)
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
     );
+    // the summary task, then the one chat pass (#1359): its note is a call, nothing asks again
+    assert_eq!(s.passes_served(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_keep_beside_a_done_ends_the_chain() {
+async fn a_keep_beside_text_ends_the_chain() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "kp_done").await;
     widen(&kernel, &agent).await;
@@ -339,6 +340,52 @@ async fn a_chat_with_no_model_does_no_work_before_its_pass_not_even_a_summary() 
         !rows.iter().any(|r| r["kind"] == json!("keep")),
         "no summary was kept"
     );
+}
+
+/// A chat's `status` says `no_model` once a pass of it ended for want of a model, and
+/// stops saying it when the record names one: before any pass, and with a model, the key
+/// is absent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_says_no_model_after_a_pass_ended_for_want_of_one_until_one_is_set() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_kernel(&tmp, "kp_nomodel_status").await;
+    let set = |model: &'static str| {
+        let (kernel, agent) = (Arc::clone(&kernel), agent.clone());
+        async move {
+            let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+                AgentId::from("kernel_state"),
+                json!({"type": "update_agent", "id": agent.as_str(), "model": model, "provider_id": "prov"}),
+            )])
+            .await
+            .remove(0)
+            .result;
+            assert!(r.get("error").is_none(), "{r}");
+        }
+    };
+    let status = || crate::state::status_snapshot(&kernel, &agent, None);
+    set("").await;
+    assert!(
+        status().get("no_model").is_none(),
+        "nothing is known before a pass: {}",
+        status()
+    );
+    let s = script(&agent, vec![pass(DONE)], Duration::ZERO);
+    say(&kernel, &agent, "go").await;
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
+    assert_eq!(s.passes_served(), 0, "the pass ended for want of a model");
+    assert_eq!(status()["no_model"], json!(true), "{}", status());
+    set("some-model").await;
+    assert!(
+        status().get("no_model").is_none(),
+        "the record names a model now: {}",
+        status()
+    );
+    // the same record as the failed pass had: said again
+    set("").await;
+    assert_eq!(status()["no_model"], json!(true), "{}", status());
 }
 
 /// Each message of a request as JSON, the provider's moving cache flag aside.

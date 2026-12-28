@@ -63,7 +63,7 @@ async fn say(kernel: &Arc<Kernel>, backend: &AgentId, text: &str) {
 
 fn done_passes(n: usize) -> Vec<Vec<ScriptEvent>> {
     (0..n)
-        .map(|_| pass(r#"ok {"name":"done","arguments":{}}"#))
+        .map(|_| pass(r#"ok"#))
         .collect()
 }
 

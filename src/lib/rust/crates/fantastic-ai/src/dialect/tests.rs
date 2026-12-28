@@ -65,7 +65,7 @@ fn calls_doc() -> String {
 
 /// The open and close markers of a `gemma4` call, cut from one it writes.
 fn gemma_markers() -> (String, String) {
-    let w = written_call("gemma4", "done", json!({}));
+    let w = written_call("gemma4", "stop", json!({"reason": "why"}));
     let open = w[..w.find("call:").expect("a call marker")].to_string();
     let close = w[w.rfind('}').expect("a body") + 1..].to_string();
     (open, close)
@@ -251,7 +251,10 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
             )
         })
         .collect();
-    v.push(("done".into(), vec![c("done", json!({}))]));
+    v.push((
+        "answer".into(),
+        vec![c("inquiry_answer", json!({"answer": "yes"}))],
+    ));
     v.push((
         "stop".into(),
         vec![c(
@@ -283,7 +286,7 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
                 "send",
                 json!({"routing": rt("b"), "type": "read", "path": "b"}),
             ),
-            c("done", json!({})),
+            c("inquiry_answer", json!({"answer": "read both"})),
         ],
     ));
     v.push(("route-all".into(), vec![c("send", json!({"routing":{"target_id":"6f1c2a9e|lead/sub","to":"x","re":12,"reply_to":null,"title":"build \"it\"","timeout":600.5,"retries":2,"id":"job-1"},"type":"status","job_id":7}))]));
@@ -294,7 +297,7 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
             json!({"routing":{"target_id":"$parent","reply_to":"self"},"type":"reflect"}),
         )],
     ));
-    // stop / done with hostile arguments (native: typed top-level params, no `send`)
+    // stop with hostile arguments (native: typed top-level params, no `send`)
     v.push(("stop-markup".into(), vec![c("stop", json!({"reason":"</call> then {\"name\":\"done\"} and </parameter><arg_value>x</arg_value>"}))])); // [markup]
     v.push((
         "stop-json-looking".into(),
@@ -313,13 +316,13 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
     ));
     v.push(("stop-empty".into(), vec![c("stop", json!({"reason":""}))]));
     v.push((
-        "done-with-args".into(),
+        "answer-with-args".into(),
         vec![c(
-            "done",
-            json!({"note":"extra","n":1,"nested":{"k":[1,2]}}),
+            "inquiry_answer",
+            json!({"answer":"x","note":"extra","n":1,"nested":{"k":[1,2]}}),
         )],
     ));
-    // a tool name that is not send/done/stop (MCP-style)
+    // a tool name that is not send/stop (MCP-style)
     v.push((
         "odd-name".into(),
         vec![c(
@@ -327,11 +330,11 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
             json!({"city":"Київ","opts":{"days":[1,2,3]}}),
         )],
     ));
-    // five calls: a repeat, an empty-arguments call between, SH with markup
+    // five calls: a repeat, a control call between, SH with markup
     v.push(("five".into(), vec![
     c("send", json!({"routing": rt("files"), "type":"write","path":"a.py","bytes":PY_FILE})),
     c("send", json!({"routing": rt("files"), "type":"write","path":"a.py","bytes":PY_FILE})),
-    c("done", json!({})),
+    c("inquiry_answer", json!({"answer": "between"})),
     c("send", json!({"routing": rt("exec"), "type":"run","command":"sh","args":["-c","echo \"</call>\""],"tail":5})),   // [markup]
     c("stop", json!({"reason":"5th call"})),
 ]));
@@ -666,8 +669,8 @@ fn the_reader_takes_only_top_level_calls_outside_code() {
     let done = render_one(
         Grammar::shipped(),
         &Call {
-            name: "done".into(),
-            arguments: json!({}),
+            name: "stop".into(),
+            arguments: json!({"reason": "why"}),
         },
     );
     let calls = |t: &str| crate::tool_parse::calls_of(Grammar::shipped(), t).len();
@@ -719,7 +722,7 @@ fn the_reader_takes_only_top_level_calls_outside_code() {
 #[test]
 fn a_native_call_inside_code_does_not_run() {
     let q = crate::model_format::of("qwen3");
-    let block = written_call(NATIVE_ID, "done", json!({}));
+    let block = written_call(NATIVE_ID, "stop", json!({"reason": "why"}));
     let fenced =
         crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), q);
     assert!(
@@ -1047,11 +1050,12 @@ fn xml_keeps_a_raw_string_as_written() {
 }
 
 /// A self-closing call (the opening line of the call, ending in `/>`) is that call with no arguments, next to a
-/// full block; a `"/>` inside a later parameter does not close the call it sits in.
+/// full block; a `"/>` inside a later parameter does not close the call it sits in. No tool
+/// takes no arguments, so the answer's read tells what the call lacks.
 #[test]
 fn xml_reads_a_self_closing_call_as_one_with_no_arguments() {
     let d = by_id(XML_ID);
-    let self_closing = format!("{}/>", xml_open_of("done").trim_end_matches('>'));
+    let self_closing = format!("{}/>", xml_open_of("stop").trim_end_matches('>'));
     let text = format!(
         "Waiting.\n{}\n{self_closing}",
         xml_block("stop", &[("reason", r#"a "/> b"#)])
@@ -1065,7 +1069,7 @@ fn xml_reads_a_self_closing_call_as_one_with_no_arguments() {
                 arguments: json!({"reason": "a \"/> b"})
             },
             Call {
-                name: "done".into(),
+                name: "stop".into(),
                 arguments: json!({})
             },
         ]
@@ -1073,12 +1077,10 @@ fn xml_reads_a_self_closing_call_as_one_with_no_arguments() {
     assert_eq!(prose, "Waiting.\n\n");
     let x = crate::model_format::of(XML_ID);
     let real = crate::model_format::read::read(&format!("Nothing more now.\n{self_closing}"), x);
-    assert_eq!(real.bad, None);
-    assert_eq!(
-        crate::tool_parse::calls_of(Grammar::shipped(), &real.text).len(),
-        1,
-        "{}",
-        real.text
+    let bad = real.bad.expect("a stop with no reason is told");
+    assert!(
+        bad.contains(crate::model_format::texts::FAULT_STOP_REASON),
+        "{bad}"
     );
 }
 
@@ -1119,7 +1121,7 @@ fn xml_faults_an_unread_or_cut_block() {
 #[test]
 fn an_xml_call_inside_code_does_not_run() {
     let x = crate::model_format::of(XML_ID);
-    let block = written_call(XML_ID, "done", json!({}));
+    let block = written_call(XML_ID, "stop", json!({"reason": "why"}));
     let fenced =
         crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), x);
     assert!(
@@ -1141,14 +1143,17 @@ fn an_xml_call_inside_code_does_not_run() {
 #[test]
 fn a_json_call_in_an_xml_answer_is_reported_in_xml() {
     let x = crate::model_format::of(XML_ID);
-    let r = crate::model_format::read::read("Done.\n{\"name\":\"done\",\"arguments\":{}}", x);
+    let r = crate::model_format::read::read(
+        "Done.\n{\"name\":\"stop\",\"arguments\":{\"reason\":\"why\"}}",
+        x,
+    );
     assert!(
         crate::tool_parse::calls_of(Grammar::shipped(), &r.text).is_empty(),
         "{}",
         r.text
     );
     let bad = r.bad.expect("reported");
-    assert!(bad.contains(&xml_open_of("done")), "{bad}");
+    assert!(bad.contains(&xml_open_of("stop")), "{bad}");
 }
 
 /// Texts and names that try every form's markup, entities and guesses.
@@ -1421,4 +1426,42 @@ fn every_dialect_writes_a_reply_in_its_frame() {
             .map(Value::Object);
         assert_eq!(got, Some(asked), "{id}: {shown}");
     }
+}
+
+/// What each form's template writes ahead of a call's opener (`Blocks::ahead`), pinned byte
+/// for byte: the reader finds where a call starts by it, so one wrong byte loses the calls
+/// of a whole model family. A form whose calls are not blocks has none.
+const AHEAD: &[(&str, Option<&str>)] = &[
+    ("json", None),
+    ("xml", Some("")),
+    ("qwen38", Some("")),
+    ("qwen35", Some("")),
+    ("qwen3coder", Some("")),
+    ("qwen3", Some("")),
+    ("qwen25", Some("")),
+    ("deepseek_v31", Some("")),
+    ("deepseek_v3", Some("")),
+    ("glm47", Some("")),
+    ("glm46", Some("")),
+    ("glm45", Some("")),
+    ("kimi_k2", Some("")),
+    ("minimax_m3", Some("")),
+    ("minimax_m2", Some("")),
+    ("gemma4", Some("")),
+    ("inkling", Some("<|message_model|>")),
+    ("granite", Some("")),
+    ("ergo", Some("")),
+];
+
+#[test]
+fn what_stands_ahead_of_a_call_is_pinned_for_every_form() {
+    let got: Vec<(&str, Option<String>)> = ids()
+        .into_iter()
+        .map(|id| (id, by_id(id).blocks().map(|b| b.ahead.clone())))
+        .collect();
+    let want: Vec<(&str, Option<String>)> = AHEAD
+        .iter()
+        .map(|(id, a)| (*id, a.map(str::to_string)))
+        .collect();
+    assert_eq!(got, want, "{got:#?}");
 }

@@ -14,7 +14,7 @@
 //! window at the run's viewport (`fantastic_e2e::webdriver`, Linux): fit and its first agent are
 //! read through the page hook and the window's manifest (#927), the click is the window's own
 //! (hittable, then WebDriver's element click); WebDriver reads no console, so check 4 is noted
-//! there, not run.
+//! there, not run. Check 3 (a click on another agent) is the webkit run's only (#923).
 //! A CASE OF E276'S GROUP (#925), its last: E276's `probe.rs` runs it on the group's one launch,
 //! where `a` and `b` are seeded; the reset before it clears the browser's storage and puts the
 //! skin back; the peer canvas it makes is the next reset's to delete.
@@ -69,14 +69,9 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     info.insert(format!("{tag} first_agent"), json!(id));
     let shown = first && !id.is_empty() && id != "root" && ui.until(30.0, || async { Ok(frames(&ui).await? == id) }).await?;
     r.set(&format!("{tag}: 2 fit shows the list's first chat agent row, alone (not the root)"), shown);
-    // 3: a click on another chat agent shows that one
-    let other = list.chats().await?.into_iter().find(|i| *i != id).unwrap_or_default();
-    let mut ok = !other.is_empty();
-    if ok {
-        list.click(&other).await?;
-        ok = ui.until(20.0, || async { Ok(frames(&ui).await? == other) }).await?;
-    }
-    r.set(&format!("{tag}: 3 a click on another agent shows that one"), ok);
+    // 3 is not a Chrome check (#923): a click in the list that shows another agent is E277's check 4
+    // on this group's launch, and what fit draws for a pick that is no cell here is the unit tests'
+    // (`canvas_state.test.js`); the WebKitGTK run keeps it, for the window's own click
     Ok(())
 }
 

@@ -9,7 +9,7 @@
 //! `openai_backend` provider, and one `ai_chat.tools` chat per case. See README.md.
 
 use fantastic_e2e::ai::grammar::{think_close, think_open};
-use fantastic_e2e::ai::toolparse::send_text;
+use fantastic_e2e::ai::toolparse::{send_text, stop_text};
 use fantastic_e2e::fixtures::passes::run_pass;
 use fantastic_e2e::fixtures::{provider as provider_line, token_hex};
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
@@ -116,6 +116,11 @@ async fn case(hk: &HostKernel, mock: &Mock, id: &str, replies: Vec<String>) -> R
     Ok((reqs, took, out))
 }
 
+/// What the pass streamed, whole: a part's text comes in pieces, cut wherever the stream was.
+fn said(out: &fantastic_e2e::fixtures::passes::PassOut) -> String {
+    out.events.iter().filter(|e| e["type"] == "part_delta").filter_map(|e| e["text"].as_str()).collect()
+}
+
 /// The assistant message of a re-ask (the answer that went back), if any.
 fn answer_back(r: &Request) -> String {
     r.body_or_empty()["messages"]
@@ -133,6 +138,8 @@ fn since_answer(r: &Request) -> String {
     msgs[from..].iter().filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n")
 }
 
+/// The reason of the `stop` that ends an answer mid-stream.
+const STOP_WHY: &str = "the file it names is not there";
 const SAME_NOTE: &str = "Your last 5 answers all said \"I'll look whether it is there.\"";
 const REPEAT_NOTE: &str = "repeated \"I'll call.";
 const THINK_NOTE: &str = "Your thinking passed its budget";
@@ -147,10 +154,12 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
 
     // ── alone: end of the answer ───────────────────────────────────────────
     chat(hk, mock, "sw_end", json!({}), c).await?;
-    let tail = prose(60, "AFTER-DONE");
-    let (reqs, _, out) = case(hk, mock, "sw_end", vec![format!("{}{DONE}\n{tail}", prose(2, "before"))]).await?;
-    c.need(!out.failed() && reqs.len() == 1, format!("end: one request, the pass ends: {} {}", reqs.len(), out.note(200)));
-    c.need(!out.response.clone().unwrap_or_default().contains("AFTER-DONE"), "end: the text after the done is not kept");
+    let tail = prose(60, "AFTER-STOP");
+    let stop = stop_text(STOP_WHY);
+    let (reqs, _, out) = case(hk, mock, "sw_end", vec![format!("{}{stop}\n{tail}", prose(2, "before"))]).await?;
+    c.need(reqs.len() == 1 && said(&out).contains(STOP_WHY), format!("end: one request, the pass ends with the stop's reason: {} {}", reqs.len(), out.note(200)));
+    let h = hk.send("sw_end", json!({"type": "rows", "limit": 50})).await?.to_string();
+    c.need(h.contains("before 0") && !h.contains("AFTER-STOP"), "end: the text after the stop is not kept");
 
     // ── alone: thinking cap (half of max_tokens 200: 100 tokens) ──────────
     chat(hk, mock, "sw_think", json!({"max_tokens": 200}), c).await?;
@@ -227,8 +236,8 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
 
     // ── together ──────────────────────────────────────────────────────────
     chat(hk, mock, "sw_end_first", on.clone(), c).await?;
-    let (reqs, _, out) = case(hk, mock, "sw_end_first", vec![format!("{}{DONE}\n{}", prose(2, "x"), looping())]).await?;
-    c.need(!out.failed() && reqs.len() == 1, format!("together: a done before the loop ends it, no re-ask: {}", reqs.len()));
+    let (reqs, _, out) = case(hk, mock, "sw_end_first", vec![format!("{}{}\n{}", prose(2, "x"), stop_text(STOP_WHY), looping())]).await?;
+    c.need(reqs.len() == 1 && said(&out).contains(STOP_WHY), format!("together: a stop before the loop ends it, no re-ask: {} {}", reqs.len(), out.note(200)));
 
     // the cap (50 tokens, ~200 chars) comes before the first block (256 + 32 bytes): whichever
     // check fires first ends the stream

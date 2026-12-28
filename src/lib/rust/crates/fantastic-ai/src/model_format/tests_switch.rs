@@ -22,8 +22,6 @@ use crate::dialect::written::{opener, NATIVE_ID};
 
 /// A model id of the `qwen` type (Qwen 2.5).
 const QWEN25: &str = "Qwen/Qwen3-14B";
-/// The `done` call, as a `qwen` model writes it.
-use super::tests_trace::h_done;
 
 // ─── the history ─────────────────────────────────────────────────────────────
 
@@ -497,12 +495,12 @@ async fn custom_system_prompt_no_howto() {
     assert!(r.get("error").is_none(), "{r}");
     let p = Scripted::new(
         PLAIN,
-        vec![Step::says(&format!("ok\n{}", call("done", json!({}))))],
+        vec![Step::says("ok")],
     );
     answered(&kernel, &a, &p, "m18_a").await;
     set_model(&kernel, &a, QWEN).await;
     p.set_model(QWEN);
-    p.push(vec![Step::says(&format!("ok\n{}", h_done()))]);
+    p.push(vec![Step::says("ok")]);
     answered(&kernel, &a, &p, "m18_b").await;
     answered(&kernel, &a, &p, "m18_c").await;
     for (i, req) in p.asked().iter().enumerate() {
@@ -603,8 +601,23 @@ fn after_cut() {
 #[test]
 fn mixed_rows_uniform() {
     // rows are stored in the internal form whichever type wrote them
-    let h_written = read_back(QWEN_TYPE.decl(), &format!("Читаю.\n{}", h_done()));
-    assert_eq!(h_written, format!("Читаю.\n{}", call("done", json!({}))));
+    let h_written = read_back(
+        QWEN_TYPE.decl(),
+        &format!(
+            "Читаю.\n{}",
+            crate::dialect::written::send(NATIVE_ID, "notes", json!({"type": "read"}))
+        ),
+    );
+    assert_eq!(
+        h_written,
+        format!(
+            "Читаю.\n{}",
+            call(
+                "send",
+                json!({"target_id": "notes", "payload": {"type": "read"}})
+            )
+        )
+    );
     let rows: Vec<(i64, &str, String)> = vec![
         (1, "user", "a".into()),
         (

@@ -415,13 +415,32 @@ impl Pass {
         if let Some(n) = sizes.get(&key) {
             return *n;
         }
-        let content = match self.state.render_cache.kept(self.kind, &shown, &source) {
-            Some(text) => Value::String(text),
-            None => super::map::content(self.decl, &self.own, &shown),
-        };
+        let content = self.content(&shown, &source);
         let n = crate::context::estimate_one(&super::map::message_with(&shown, content));
         sizes.insert(key, n);
         n
+    }
+
+    /// The content this pass sends for `shown`, whose canonical bytes are `source`: its
+    /// text the render cache keeps, else mapped here ([`super::map::content`]). The bytes
+    /// [`Pass::view`] sends for it.
+    fn content(&self, shown: &Shown, source: &[u8]) -> Value {
+        match self.state.render_cache.kept(self.kind, shown, source) {
+            Some(text) => Value::String(text),
+            None => super::map::content(self.decl, &self.own, shown),
+        }
+    }
+
+    /// The text this pass sends for `message` in flight ([`Pass::content`]).
+    #[must_use]
+    pub(crate) fn text(&self, message: &Value) -> String {
+        let shown = Shown::of(message);
+        let source = super::map::canonical(&shown);
+        let (content, _) = super::map::capture(|| self.content(&shown, &source));
+        match content {
+            Value::String(s) => s,
+            other => other.to_string(),
+        }
     }
 
     /// [`Pass::tokens`] summed over `messages`.
@@ -445,6 +464,23 @@ impl Pass {
             .flatten()
             .fold(budget + THINK_ALLOWANCE, i64::min)
             .max(budget + THINK_ALLOWANCE_MIN)
+    }
+
+    /// The prompt tokens (in the estimate's units) a side call for a text of `budget`
+    /// tokens may hold inside the provider's window beside the least room its answer has
+    /// ([`Pass::side_bound`]); the estimate is read as the chat's own requests read it, by
+    /// what the endpoint last counted (`calib`). `None`: the window is not known.
+    #[must_use]
+    pub(crate) fn side_room(&self, budget: i64) -> Option<i64> {
+        let calib = self
+            .state
+            .calib
+            .lock()
+            .expect("calib poisoned")
+            .filter(|c| *c > 0.0)
+            .unwrap_or(1.0);
+        self.window
+            .map(|w| ((w - budget - crate::constants::THINK_ALLOWANCE_MIN) as f64 / calib) as i64)
     }
 
     /// A pass whose provider has the window `window` and writes `most` at a time (tests).
@@ -523,7 +559,51 @@ impl Pass {
                 super::map::PassFault::Render(f),
             )));
         }
-        let asked = Asked { sent, max_tokens };
+        self.read(Asked { sent, max_tokens })
+    }
+
+    /// A TASK ASKED INSIDE THE CHAT'S OWN CONVERSATION (#1401): `request`, the chat's
+    /// messages in flight, each sent as the pass's own request sends it (the text the
+    /// render cache keeps, else mapped here; its role, images and cache mark carried), so
+    /// every byte of them equals the chat's request; then `said`, the harness's ask and
+    /// what followed it, sent as they are. Read as [`Pass::task`] reads: the answer whole,
+    /// reasoning stripped, never parsed, so a call in it is text; no row is written and
+    /// nobody is told. [`Pending`]: this request has no answer yet.
+    pub(crate) fn aside(
+        &self,
+        request: &[Value],
+        said: &[Value],
+        max_tokens: Option<i64>,
+    ) -> Result<Result<Task, ProviderError>, Pending> {
+        if let Some(fault) = self.no_model() {
+            return Ok(Err(crate::agent_loop::fault_error(fault)));
+        }
+        let (mut sent, refused) = super::map::capture(|| {
+            request
+                .iter()
+                .map(|m| {
+                    let shown = Shown::of(m);
+                    let source = super::map::canonical(&shown);
+                    let content = self.content(&shown, &source);
+                    super::map::message_with(&shown, content)
+                })
+                .collect::<Vec<Value>>()
+        });
+        if let Some(f) = refused {
+            fantastic_kernel::elog!(
+                "  [ai] {}: a task prompt could not be written: {f}",
+                self.own
+            );
+            return Ok(Err(crate::agent_loop::fault_error(
+                super::map::PassFault::Render(f),
+            )));
+        }
+        sent.extend(said.iter().cloned());
+        self.read(Asked { sent, max_tokens })
+    }
+
+    /// The answer of the task request `asked`, read from the book in ask order.
+    fn read(&self, asked: Asked) -> Result<Result<Task, ProviderError>, Pending> {
         let mut b = self
             .book
             .lock()

@@ -10,7 +10,7 @@
 //! THE RING (everything async): A asks B, B asks C, C asks A, all kicked at once. A scripted
 //! peer reads its whole request, as a model does: a `KICK` makes it `send` its question to
 //! the next peer; every question it has not answered yet makes it answer the asker with its
-//! own `send`, `re` set to the question's `msg`; then `done`. The E37 deadlock was this ring:
+//! own `send`, `re` set to the question's `msg`; then an answer with no call. The E37 deadlock was this ring:
 //! each sender's call waited for the receiver's pass, which held the next question.
 //!
 //! Checks: each kick is acked at once (`accepted`, its `re` a row); every peer reads the

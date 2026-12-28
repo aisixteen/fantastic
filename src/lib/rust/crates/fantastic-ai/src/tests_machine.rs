@@ -13,7 +13,7 @@ use super::*;
 use crate::constants::AUTOFOLD_AT;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 const RECALL_TASK: &str = "You are rebuilding your own working context";
 
 // ─── the harness ────────────────────────────────────────────────────────────
@@ -40,7 +40,10 @@ fn text_of(m: &Value) -> &str {
 fn is_task(msgs: &[Value]) -> bool {
     let first = msgs.first().map_or("", text_of);
     first.starts_with("Summarize the conversation excerpt")
-        || first.contains("FOLD this finished piece of work")
+        // a fold's summary is asked at the end of the chat's own request (#1401)
+        || msgs
+            .iter()
+            .any(|m| text_of(m).starts_with("Write a summary of a part of our conversation"))
         || msgs
             .last()
             .map_or("", text_of)
@@ -412,19 +415,19 @@ async fn s4_thinking_rows_stay_as_they_were_sent() {
     );
 }
 
-/// S5 failed attempts and re-asks: a call-less answer is re-asked inside its pass; a pass
-/// that gives up leaves its attempts behind.
+/// S5 failed attempts and re-asks: an answer with a broken call is re-asked inside its
+/// pass; a pass that gives up leaves its attempts behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s5_failed_attempts_and_reasks_are_kept_as_sent() {
-    // turn 1: prose, re-asked once, then a call; turn 2: a call; turn 3: prose until the
-    // harness gives up; turn 4: a call
+    // turn 1: a broken call, re-asked once, then an answer; turn 2: an answer; turn 3:
+    // broken calls until the harness gives up; turn 4: an answer
     let give_up = 1 + crate::constants::CALL_RETRIES;
     let rig = Rig::new(
         "mc_attempt",
         None,
         Box::new(move |n, _| {
             if n == 0 || (3..3 + give_up).contains(&n) {
-                "just prose, no call".to_string()
+                foreign_call()
             } else {
                 done(n)
             }
@@ -764,6 +767,7 @@ async fn s5g_a_fold_and_a_recall_leave_the_corrected_answers_out() {
 fn a_corrected_answer_leaves_its_words_and_nothing_else() {
     type Row<'a> = (&'a str, &'a str, &'a str);
     const STOP: &str = r#"{"name":"stop","arguments":{"reason":"r"}}"#;
+    const OLD_DONE: &str = r#"{"name":"done","arguments":{}}"#;
     let bad = foreign_call();
     let looped = crate::model_format::fill(
         crate::model_format::texts::REPEAT_NOTICE,
@@ -773,6 +777,9 @@ fn a_corrected_answer_leaves_its_words_and_nothing_else() {
     let on_top = |said: &str| format!("{said}\n\n{DONE}");
     let (one, two, fence) = (broken("One."), broken("Two."), "```\ncode");
     let again = on_top("One.");
+    // an answer with a call, and the two rows that are no answer: a cut one and a stopped one
+    let send = r#"{"name":"send","arguments":{"routing":{"target_id":"notes"},"type":"read"}}"#;
+    let cut = format!("[{}]\nhalf a", crate::model_format::texts::CUT_WHY);
     let wrapped = format!("A <b> tag. One.<calls>{bad}");
     let (a, u) = ("assistant", "user");
     let (wrong, note) = ("attempt", "[malformed call]");
@@ -850,8 +857,8 @@ fn a_corrected_answer_leaves_its_words_and_nothing_else() {
         ),
         (
             "words that would hide the call of the answer stay a row of their own",
-            vec![(a, wrong, fence), (u, wrong, "[no call]"), (a, "", DONE)],
-            vec![(a, wrong, fence.into()), (a, "", DONE.into())],
+            vec![(a, wrong, fence), (u, wrong, note), (a, "", send)],
+            vec![(a, wrong, fence.into()), (a, "", send.into())],
         ),
         (
             "a stop corrects nothing",
@@ -869,18 +876,42 @@ fn a_corrected_answer_leaves_its_words_and_nothing_else() {
             ],
         ),
         (
-            "nor does a stopped answer, or prose",
+            "nor does what a stopped pass had said, or a cut answer",
             vec![
                 (a, wrong, &one),
                 (u, wrong, note),
-                (a, "", "[stopped by x]\nhalf a"),
-                (a, "", "prose"),
+                (a, "", "half a"),
+                (u, "stopped", "[your pass was stopped by x]"),
+                (a, wrong, &two),
+                (u, wrong, note),
+                (a, "", &cut),
             ],
             vec![
                 (a, wrong, one.clone()),
                 (u, wrong, note.into()),
-                (a, "", "[stopped by x]\nhalf a".into()),
-                (a, "", "prose".into()),
+                (a, "", "half a".into()),
+                (u, "stopped", "[your pass was stopped by x]".into()),
+                (a, wrong, two.clone()),
+                (u, wrong, note.into()),
+                (a, "", cut.clone()),
+            ],
+        ),
+        (
+            "an answer with a call corrects as one of text alone does",
+            vec![(a, wrong, &one), (u, wrong, note), (a, "", send)],
+            vec![(a, "", format!("One.\n\n{send}"))],
+        ),
+        (
+            "a stored answer of an old chat that ends in a `done` call keeps the view it had",
+            vec![
+                (a, wrong, &one),
+                (u, wrong, note),
+                (a, "", OLD_DONE),
+                (u, "", "next"),
+            ],
+            vec![
+                (a, "", format!("One.\n\n{OLD_DONE}")),
+                (u, "", "next".into()),
             ],
         ),
         (
@@ -958,7 +989,7 @@ async fn s6_a_mid_pass_arrival_follows_the_answer_of_the_pass() {
         None,
         Box::new(|n, _| {
             if n == 2 {
-                "prose with no call".to_string()
+                foreign_call()
             } else {
                 done(n)
             }
@@ -2501,4 +2532,344 @@ async fn a_message_too_large_for_the_window_is_refused_by_its_size() {
         .unwrap_or_else(|| panic!("no error row: {} rows", rows.len()));
     let said = text_of(error);
     assert!(said.contains(&format!("message ({tokens} tok)")), "{said}");
+}
+
+// ─── #1401: a fold's summary is asked by the chat itself; the fold settings ──
+
+/// A chat on the `fold` strategy with the window `window`, its summaries answered by
+/// `summary`.
+async fn fold_rig(tag: &str, window: i64, summary: Summary) -> Rig {
+    let rig = Rig::summarised(tag, Some(window), done_answer(), summary).await;
+    rig.update(json!({"context_strategy": "fold"})).await;
+    rig
+}
+
+/// One turn of about 340 tokens.
+fn turn(n: usize) -> String {
+    format!("turn {n}: {}", "padding words go here ".repeat(60))
+}
+
+/// Every request the chat's provider served, tasks included, in order.
+fn every_request(s: &MockScript) -> Vec<Vec<Value>> {
+    s.requests.lock().unwrap().clone()
+}
+
+/// The fold's summary requests.
+fn fold_asks(s: &MockScript) -> Vec<Vec<Value>> {
+    every_request(s)
+        .into_iter()
+        .filter(|m| {
+            m.iter()
+                .any(|x| text_of(x).starts_with("Write a summary of a part of our conversation"))
+        })
+        .collect()
+}
+
+/// Turns until the chat folds; how many it took.
+async fn turns_until_a_fold(rig: &Rig) -> usize {
+    let mut n = 0;
+    while fold_asks(&rig.s).is_empty() {
+        assert!(n < 300, "no fold in 300 turns");
+        rig.say(&turn(n)).await;
+        n += 1;
+    }
+    n
+}
+
+/// Every row the chat's store holds.
+async fn stored_rows(rig: &Rig) -> Vec<Value> {
+    let res = fantastic_kernel::test_support::as_agent(
+        rig.agent.clone(),
+        crate::memory::store_call(&rig.agent, &rig.kernel, json!({"type": "read"})),
+    )
+    .await
+    .expect("store read");
+    res["rows"].as_array().cloned().unwrap_or_default()
+}
+
+/// THE CHAT ITSELF IS ASKED (#1401): the summary's request is the chat's last request, the
+/// rows since, and one ask; the ask and its answer are no rows and are in no later
+/// request; a call the answer writes is text of the fold and never runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s20_a_folds_summary_is_asked_at_the_end_of_the_chats_own_request() {
+    let own = Arc::new(std::sync::Mutex::new(String::new()));
+    let me = Arc::clone(&own);
+    let rig = fold_rig(
+        "fs_own",
+        20_000,
+        Box::new(move |_| {
+            let call = call_envelope(
+                &me.lock().unwrap(),
+                json!({"type": "send", "text": "PLANTED-CALL-RAN", "client_id": "probe"}),
+                None,
+            );
+            format!("THE TITLE\n\nASKED: a.\nDONE: b.\n{call}")
+        }),
+    )
+    .await;
+    *own.lock().unwrap() = rig.agent.as_str().to_string();
+    // room in the window for the ask and its answer beside the whole request
+    rig.update(json!({"output_reserve": 3000})).await;
+    turns_until_a_fold(&rig).await;
+    rig.say("after the fold").await;
+    let all = every_request(&rig.s);
+    let at = all.iter().position(|m| is_task(m)).expect("a fold's ask");
+    assert!(
+        at > 0 && !is_task(&all[at - 1]),
+        "a chat request precedes it"
+    );
+    let (ask, before) = all[at].split_last().unwrap();
+    // every byte before the ask: the chat's last request, then the rows since
+    assert_eq!(first_difference(&bare(&all[at - 1]), &bare(before)), None);
+    assert!(before.len() > all[at - 1].len(), "the rows since are in it");
+    assert_eq!(ask["role"], json!("user"));
+    assert!(text_of(ask).starts_with("Write a summary of a part of our conversation"));
+    // every turn so far is in it whole
+    let text = serde_json::to_string(before).unwrap();
+    let whole = "padding words go here ".repeat(60);
+    assert_eq!(
+        text.matches(whole.trim_end()).count(),
+        before
+            .iter()
+            .filter(|m| text_of(m).contains("turn "))
+            .count(),
+        "a turn is cut"
+    );
+    // the ask and its answer are no rows, and no later request carries them
+    let rows = stored_rows(&rig).await;
+    assert!(of_kind(&rows, "fold") >= 1, "the fold row is stored");
+    assert!(
+        !serde_json::to_string(&rows)
+            .unwrap()
+            .contains("Write a summary of a part of our conversation"),
+        "the ask is a row"
+    );
+    for (k, r) in rig.chats().iter().enumerate() {
+        assert!(
+            !serde_json::to_string(r)
+                .unwrap()
+                .contains("Write a summary of a part of our conversation"),
+            "chat request {k} carries the ask"
+        );
+    }
+    // the call in the answer is text of the fold; it never ran
+    assert!(
+        rows.iter()
+            .any(|r| r["kind"] == json!("fold") && text_of(r).contains("PLANTED-CALL-RAN")),
+        "the fold keeps the answer's text"
+    );
+    assert!(
+        rows.iter()
+            .filter(|r| r["kind"] != json!("fold"))
+            .all(|r| !serde_json::to_string(r)
+                .unwrap()
+                .contains("PLANTED-CALL-RAN")),
+        "the call in the summary's answer ran"
+    );
+    // the pass after the fold shows it
+    let last = rig.chats().pop().unwrap();
+    assert!(serde_json::to_string(&last).unwrap().contains("THE TITLE"));
+}
+
+/// `fold_threshold` (#1401): the default is today's trigger; a chat's own value is the
+/// trigger its context reply shows, and one out of range is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s21_the_fold_threshold_is_the_chats_own_and_a_value_out_of_range_is_refused() {
+    let rig = Rig::new("ft_range", Some(20_000), done_answer()).await;
+    rig.say("one").await;
+    let status = rig.verb(json!({"type": "context_status"})).await;
+    assert_eq!(status["trigger"], json!(0.8), "{status}");
+    assert_eq!(status["last_projection"]["trigger"], json!(0.8), "{status}");
+    rig.update(json!({"fold_threshold": 50})).await;
+    rig.say("two").await;
+    let status = rig.verb(json!({"type": "context_status"})).await;
+    assert_eq!(status["trigger"], json!(0.5), "{status}");
+    assert_eq!(status["last_projection"]["trigger"], json!(0.5), "{status}");
+    // a chat's record refuses a value out of range at the write, naming the field
+    for (field, bad) in [
+        ("fold_threshold", json!(0)),
+        ("fold_threshold", json!(101)),
+        ("fold_threshold", json!(49.5)),
+        ("summary_tokens", json!(63)),
+        ("summary_retries", json!(-1)),
+    ] {
+        let mut meta = Map::new();
+        meta.insert(field.to_string(), bad.clone());
+        let said = crate::tests_decl::refused_at_the_write(&meta)
+            .unwrap_or_else(|| panic!("{field}={bad} was taken"));
+        assert!(said.contains(field), "{said}");
+        println!("REFUSED {field}={bad}: {said}");
+    }
+    for (field, good) in [
+        ("fold_threshold", json!(1)),
+        ("fold_threshold", json!(100)),
+        ("summary_tokens", json!(64)),
+        ("summary_retries", json!(0)),
+    ] {
+        let mut meta = Map::new();
+        meta.insert(field.to_string(), good.clone());
+        assert_eq!(
+            crate::tests_decl::refused_at_the_write(&meta),
+            None,
+            "{field}={good}"
+        );
+    }
+}
+
+/// The whole prompt's share of the budget (the window less the reserve, as the chat's
+/// calibration reads it) in the last pass that folded nothing, and in the pass that
+/// folded: the chat's last request before the first summary's ask, and that ask's own
+/// request without the ask.
+async fn shares_around_the_fold(rig: &Rig, budget: i64) -> (f64, f64) {
+    let status = rig.verb(json!({"type": "context_status"})).await;
+    let calib = status["last_projection"]["calibration"]
+        .as_f64()
+        .unwrap_or(1.0);
+    let all = every_request(&rig.s);
+    let at = all.iter().position(|m| is_task(m)).expect("a fold's ask");
+    let share =
+        |m: &[Value]| crate::context::estimate_tokens(&bare(m)) as f64 * calib / budget as f64;
+    (share(&all[at - 1]), share(&all[at][..all[at].len() - 1]))
+}
+
+/// THE FOLD HAPPENS AT THE THRESHOLD (#1401): the last pass under `percent` of the budget
+/// folds nothing, the first one over it folds, and the passes after it fold nothing. The
+/// shares it happened between.
+async fn folds_at_its_threshold(tag: &str, percent: Option<i64>) -> (f64, f64) {
+    let window = 20_000;
+    let rig = fold_rig(
+        tag,
+        window,
+        Box::new(|_| "THE TITLE\n\nASKED: a.\nDONE: b.".to_string()),
+    )
+    .await;
+    if let Some(p) = percent {
+        rig.update(json!({"fold_threshold": p})).await;
+    }
+    let turns = turns_until_a_fold(&rig).await;
+    let (under, over) = shares_around_the_fold(&rig, window).await;
+    println!("THRESHOLD {percent:?}: {turns} turns, no fold at {under:.4}, a fold at {over:.4}");
+    let mark = percent.unwrap_or(80) as f64 / 100.0;
+    assert!(
+        under <= mark,
+        "a pass at {under} was let by: it was over {mark}"
+    );
+    assert!(over > mark, "a pass at {over} folded under {mark}");
+    // one turn is under 3 % of this window: the fold came with the first pass over the mark
+    assert!(
+        over < mark + 0.03,
+        "the fold waited until {over}, past {mark}"
+    );
+    let (asks, folds) = (
+        fold_asks(&rig.s).len(),
+        of_kind(&stored_rows(&rig).await, "fold"),
+    );
+    assert_eq!(folds, 1, "one fold");
+    // the next passes fold nothing
+    for n in 0..3 {
+        rig.say(&format!("short {n}")).await;
+    }
+    assert_eq!(fold_asks(&rig.s).len(), asks, "it folded again");
+    assert_eq!(of_kind(&stored_rows(&rig).await, "fold"), folds);
+    (under, over)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s22_a_chat_folds_at_its_threshold_once_and_not_again_on_the_next_pass() {
+    folds_at_its_threshold("ft_plain", None).await;
+    folds_at_its_threshold("ft_half", Some(50)).await;
+}
+
+/// `fold_threshold: 100`: the chat folds only once its prompt is over the whole budget,
+/// and the pass that folds still sends a request the window holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s24_a_threshold_of_100_still_leaves_the_pass_a_request_that_fits() {
+    let window = 20_000;
+    let rig = fold_rig(
+        "ft_whole",
+        window,
+        Box::new(|_| "THE TITLE\n\nASKED: a.\nDONE: b.".to_string()),
+    )
+    .await;
+    rig.update(json!({"fold_threshold": 100, "output_reserve": 3000}))
+        .await;
+    turns_until_a_fold(&rig).await;
+    rig.say("after the fold").await;
+    let status = rig.verb(json!({"type": "context_status"})).await;
+    let calib = status["last_projection"]["calibration"]
+        .as_f64()
+        .unwrap_or(1.0);
+    for (k, r) in every_request(&rig.s).iter().enumerate() {
+        let tokens = crate::context::estimate_tokens(&bare(r)) as f64 * calib;
+        assert!(
+            tokens <= window as f64,
+            "request {k} is {tokens} tokens: over the window"
+        );
+    }
+    let last = rig.chats().pop().unwrap();
+    let tokens = crate::context::estimate_tokens(&bare(&last)) as f64 * calib;
+    assert!(
+        tokens <= (window - 3000) as f64,
+        "the request after the fold is {tokens} tokens: over the budget"
+    );
+}
+
+/// THE MEASURE (#1401) of one long chat's first fold: the summary request's size, how
+/// much of it is the chat's last request again (the part a provider's cache holds), and
+/// what the digest it replaces held of the stretch (24000 characters at most, each of
+/// its rows cut to its share of them).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s23_the_summary_request_of_a_long_chat_is_mostly_its_last_request_again() {
+    let window = 40_000;
+    let rig = fold_rig(
+        "fs_measure",
+        window,
+        Box::new(|_| "THE TITLE\n\nASKED: a.\nDONE: b.".to_string()),
+    )
+    .await;
+    rig.update(json!({"output_reserve": 3000})).await;
+    let turns = turns_until_a_fold(&rig).await;
+    let all = every_request(&rig.s);
+    let at = all.iter().position(|m| is_task(m)).expect("a fold's ask");
+    let (ask, before) = all[at].split_last().unwrap();
+    assert_eq!(first_difference(&bare(&all[at - 1]), &bare(before)), None);
+    let tokens = |m: &[Value]| crate::context::estimate_tokens(&bare(m));
+    let (request, again, ask_tokens) = (
+        tokens(&all[at]),
+        tokens(&all[at - 1]),
+        tokens(std::slice::from_ref(ask)),
+    );
+    // the stretch, and what the digest held of it
+    let rows = stored_rows(&rig).await;
+    let fold = rows.iter().find(|r| r["kind"] == json!("fold")).unwrap();
+    let refs: Vec<i64> = fold["refs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_i64)
+        .collect();
+    let members: Vec<usize> = rows
+        .iter()
+        .filter(|r| r["id"].as_i64().is_some_and(|id| refs.contains(&id)))
+        .map(|r| text_of(r).chars().count())
+        .collect();
+    let per = (24_000 / members.len().max(1)).max(400);
+    let whole: usize = members.iter().sum();
+    let digest: usize = members
+        .iter()
+        .map(|c| (*c).min(per))
+        .sum::<usize>()
+        .min(24_000);
+    println!(
+        "MEASURE turns={turns} stretch_rows={} stretch_chars={whole} digest_chars={digest} \
+         old_request_tokens~{} new_request_tokens={request} repeated_prefix_tokens={again} \
+         ask_tokens={ask_tokens} new_tokens_not_in_prefix={}",
+        members.len(),
+        digest as i64 / 4 + ask_tokens + 40,
+        request - again,
+    );
+    assert!(
+        again * 10 >= request * 9,
+        "the last request is {again} of {request} tokens"
+    );
 }

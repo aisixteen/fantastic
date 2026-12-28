@@ -9,7 +9,8 @@ import { markdownCss } from "@fantastic/markdown/styles.js";
 // context_clear, context_fold (back to a message, #1355), and the questions it asked the person (inquiries, #1260: the chat's own
 // `inquiry`, held in its history). The person answers in the chat: a `send` whose `re` is the
 // question's. It hears the chat's events with `ctx.agent.on`. An embedded agent's card is
-// that agent's own renderer, mounted by the page (`ctx.page.mount`).
+// that agent's own renderer, mounted by the page (`ctx.page.mount`); the card's ✕ takes it out with the
+// chat's `unembed` (#339).
 //
 // MVVM (#1100): `ChatVM` holds everything shown and takes every reply and event; `render` draws
 // it and its handlers call the VM's commands. What outlives the view (queued sends, phase,
@@ -56,6 +57,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .who.user{align-self:flex-end;align-items:flex-end}
 .who.assistant{align-self:flex-start;align-items:flex-start}
 .meta{font:11px/1.4 var(--fc-font-family-mono);color:var(--fc-color-text-subtle)}
+.meta .pic{display:inline-block;width:14px;height:14px;margin-right:4px;vertical-align:-3px}
+.meta .pic>*{display:block;width:14px;height:14px;object-fit:contain}
 .earlier{align-self:center;height:28px;padding:0 12px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:12px}
 .earlier[hidden]{display:none}
 .earlier:disabled{opacity:.5;cursor:default}
@@ -118,6 +121,8 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .card .cb{max-height:1200px;overflow:auto}
 .card .k{font:600 10.5px var(--fc-font-family-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--fc-color-text-subtle)}
 .card .id{font:12px var(--fc-font-family-mono)}
+.card .x{flex:none;margin-left:auto;width:24px;height:24px;padding:0;border:0;border-radius:var(--fc-radius-control);background:transparent;color:var(--fc-color-text-subtle);font-size:12px}
+.card .x:hover,.card .x:focus-visible{background:var(--fc-color-surface-button);color:var(--fc-color-text-primary)}
 .inq{align-self:stretch;display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:var(--fc-radius-bubble);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
 .inq .k{font:600 11px var(--fc-font-family-mono);letter-spacing:.5px;text-transform:uppercase;color:var(--fc-color-status-warn)}
 .inq .q{font-size:15px;line-height:1.4;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -187,9 +192,16 @@ details.tools>summary,details.think>summary{min-height:40px}
 // A path in an agent's finished answer that the page's file list names has `file-open`, its Open button (`data-path`: the
 // project path); an answer that names two files or more has `files-card` under it, each file a `files-file`, a picture
 // file its small picture `files-thumb` while the card is in view (#1374).
+// A message's sender line is `sender`; it holds `sender-face`, that agent's picture as the page's short agents list
+// draws it (#1312), a placeholder for a sender that list has no row for.
 // A stored message carries `rewind`, its "back to here" (#1355); pressed, `rewind-ask` asks with `rewind-yes` and
 // `rewind-no`. The rows a rewind set aside are one `aside`: its line `aside-line`, the rows it shows `aside-rows`.
-var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
+// An embedded agent's card is `card` (`data-agent`); `card-remove` is its ✕, which takes the card out (#339).
+var PARTS = ["card", "card-remove", "dialog", "msg:", "sender", "sender-face", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
+// a sender the page's agents list has no row for (#1312): a plain head and shoulders, in the line's own colour
+var NOBODY = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.6" r="2.7"/><path d="M2.9 13.6a5.1 5.1 0 0 1 10.2 0"/></svg>';
+// What the ✕ of an embedded agent's card says it does (#339).
+var CARD_REMOVE = "take this card out of the chat";
 // The pictures one card of files shows small at most; the files past them show their names (#1374).
 var CARD_PICTURES = 8;
 var MARKUP = `
@@ -234,7 +246,7 @@ export function jsonEnd(t, j) {
 // the kernel's reading of a call (dialect/mod.rs): a TOP-LEVEL JSON object whose first key is
 // "name" or "arguments", naming one of our tools or carrying arguments; one inside code
 // (a fence, a backtick span) or thinking is a mention; one cut off runs to the end
-var TOOLS = ["send", "done", "inquiry_answer", "keep", "line_summary", "stop"];
+var TOOLS = ["send", "inquiry_answer", "keep", "line_summary", "stop"];
 export function isCall(o) {
   if (!o || typeof o !== "object" || Array.isArray(o)) return false;
   var k = Object.keys(o)[0];
@@ -388,7 +400,7 @@ function objectOf(v) {
   return v !== null && typeof v === "object" ? v : {};
 }
 // the calls a text makes: one entry each (a cut-off call head still counts one); `waits`: its reply
-// comes to the chat (`own`), so a `send` that hands it to nobody else, never `done`, `keep` and the like
+// comes to the chat (`own`), so a `send` that hands it to nobody else, never `keep` and the like
 export function callsOf(text, own) {
   var calls = [];
   callSpans(text).forEach(function (sp) {
@@ -825,6 +837,11 @@ export class ChatVM extends ViewModel {
   // streamed: the running call drew text live; settling: that call ended, its answer row not read yet
   #streamed = false;
   #settling = false;
+  // an answer's row was read while an answer still streamed: it may be that one's own, drawn live too
+  #early = false;
+  // the drawings from the stored rows, in the order they began, and the newest one drawn
+  #drawings = 0;
+  #drawn = 0;
   #following = false;
   #followAgain = false;
   #timer = null;
@@ -967,7 +984,7 @@ export class ChatVM extends ViewModel {
     if (it.kind === "report") return { kind: "notice", text: it.text, cls: "report warn" };
     if (it.kind === "aside") return { kind: "aside", fold: it.id, n: it.n };
     if (it.kind === "monitor") return { kind: "msg", role: "assistant", text: it.text, meta: it.tag, muted: false, cost: "" };
-    return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), muted: it.muted === true, cost: it.cost || "", row: it.id };
+    return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), sender: it.sender, muted: it.muted === true, cost: it.cost || "", row: it.id };
   }
   // the line of a rewind's rows: closed, its rows not read yet
   #asideNew(e) {
@@ -1035,6 +1052,8 @@ export class ChatVM extends ViewModel {
     this.#live = [];
     this.#streamed = false;
     if (text) this.#settling = true;
+    if (this.#early) this.model.stale = true;
+    this.#early = false;
     return text;
   }
 
@@ -1301,8 +1320,12 @@ export class ChatVM extends ViewModel {
     // the answer row of a call that streamed is stored: its live text (a call form's raw text
     // among it) gives way to the row as drawn. A pass that broke or was stopped ends in a row of its
     // own kind, and no event comes after it (#1327)
-    // a fold may be a rewind's (another view's, an agent's): the rows it set aside leave the transcript (#1355)
-    if (fresh.some((r) => r.kind === "error" || r.kind === "stopped" || r.kind === "fold" || (this.#settling && r.role === "assistant"))) {
+    // a fold may be a rewind's (another view's, an agent's): the rows it set aside leave the transcript (#1355).
+    // Every answer's row is drawn, whichever passes ended meanwhile: one read may hold the row of an
+    // earlier answer only, the next one the last's
+    const answers = fresh.some((r) => r.role === "assistant");
+    if (answers && this.#streamed) this.#early = true;
+    if (answers || fresh.some((r) => r.kind === "error" || r.kind === "stopped" || r.kind === "fold")) {
       this.#settling = false;
       m.stale = true;
     }
@@ -1584,6 +1607,21 @@ export class ChatVM extends ViewModel {
     if (open) this.#readRuns();
   }
 
+  /** The ✕ of embedded agent `agent`'s card (#339): the chat's own `unembed` takes the card out, whether
+   *  the agent lives or was deleted; the agent is never touched. The card goes when the stored row is read;
+   *  a refusal is said. */
+  removeCard(agent) {
+    const no = (why) => {
+      if (!this.disposed) this.#notice("✕ " + why, "error");
+    };
+    this.#call({ type: "unembed", id: agent })
+      .then((r) => {
+        if (r && typeof r.error === "string") no(r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : ""));
+        else if (!this.disposed) this.#rowsSoon();
+      })
+      .catch((e) => no(e && e.message ? e.message : e));
+  }
+
   /** Mount embedded agent `agent`'s own renderer in `el` (the page's); returns its unmount. */
   mountCard(agent, el) {
     return this.page.mount(agent, el);
@@ -1625,7 +1663,7 @@ export class ChatVM extends ViewModel {
 
   // the transcript from the stored rows: the newest `keep`, their kept thoughts and whole texts
   async #drawHistory(keep) {
-    const m = this.model, st = this.st;
+    const m = this.model, st = this.st, my = ++this.#drawings;
     this.#keepRows = keep;
     m.stale = false;
     // the sends the socket cut before this read: its rows say whether they came
@@ -1647,6 +1685,9 @@ export class ChatVM extends ViewModel {
         ? await readHead((p) => this.#call(p).catch(() => null), 200, firstId(tl.rows))
         : [];
     if (this.disposed) return false;
+    // a drawing that began later is done: these rows are the older ones
+    if (my < this.#drawn) return true;
+    this.#drawn = my;
     const texts = textsOf(head);
     // the rows read settle the queued sends they hold (their stored rows are drawn below), and say
     // what the chat's own calls run, from their whole texts where read
@@ -1951,7 +1992,32 @@ export function render(root, vm) {
       else ask.remove();
     });
   };
+  // the sender's picture before its name (#1312): the one the page's short agents list draws for that agent; a
+  // sender that list has no row for (a person through the page's link agent, a deleted agent, another machine's, the
+  // app) and every sender on a page with no list has the placeholder. While the page does not know yet (its list is
+  // not up, or has not read its rows) the picture's box stays as it is, empty at first: no placeholder comes and goes
+  const senderFace = (w, e) => {
+    if (!e.sender || !e.meta) return null;
+    const meta = w.children[0], pic = el("span", "pic");
+    meta.dataset.part = "sender";
+    pic.dataset.part = "sender-face";
+    pic.setAttribute("aria-hidden", "true");
+    meta.textContent = "";
+    meta.append(pic, e.meta);
+    if (typeof vm.page.face !== "function") {
+      pic.innerHTML = NOBODY;
+      return null;
+    }
+    return effect(() => {
+      const f = vm.page.face(e.sender);
+      if (f !== undefined) pic.innerHTML = typeof f === "string" ? f : NOBODY;
+    });
+  };
   const msgNode = (e) => {
+    const r = sentNode(e), off = senderFace(r.node, e);
+    return off === null ? r : { node: r.node, off: () => (off(), r.off()) };
+  };
+  const sentNode = (e) => {
     const w = bubble(e.role, e.live ? "" : e.text, e.meta, e.muted === true, e.cost, !e.live && !e.partial);
     // a finished answer's card of files: its watch and its pictures end with the node
     const card = () => {
@@ -2031,7 +2097,13 @@ export function render(root, vm) {
     const c = el("div", "card"), head = el("div", "ch"), cb = el("div", "cb");
     c.dataset.agent = e.agent;
     c.dataset.part = "card";
-    head.append(el("span", "k", "embedded"), el("span", "id", e.agent));
+    const x = el("button", "x", "✕");
+    x.type = "button";
+    x.dataset.part = "card-remove";
+    x.title = CARD_REMOVE;
+    x.setAttribute("aria-label", CARD_REMOVE);
+    x.onclick = () => vm.removeCard(e.agent);
+    head.append(el("span", "k", "embedded"), el("span", "id", e.agent), x);
     c.append(head, cb);
     let unmount = null;
     try {

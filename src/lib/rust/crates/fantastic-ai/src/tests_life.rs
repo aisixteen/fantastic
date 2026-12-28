@@ -9,7 +9,7 @@
 use super::*;
 use crate::grammar::Grammar;
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 /// A `send` of `text` to `target`, with `re` when it answers a message.
 fn send_call(target: &str, text: &str, re: Option<&str>) -> String {
@@ -65,7 +65,7 @@ async fn peers(tmp: &TempDir, tag: &str, n: usize) -> (Arc<Kernel>, Vec<AgentId>
 
 /// A peer's model in a ring: a `KICK` makes it ask `next` (once); every question it
 /// has not answered yet makes it answer the asker with its own `send`, `re` the
-/// question's `msg`; then `done`. It reads its whole request, as a model does: a
+/// question's `msg`; then an answer with no call. It reads its whole request, as a model does: a
 /// message that arrived while its last pass worked lies above that pass's answer.
 fn ring_model(me: &str, next: &str) -> Responder {
     let (me, next) = (me.to_string(), next.to_string());
@@ -472,7 +472,7 @@ async fn a_pass_ends_when_it_sends_complete() {
     assert!(settle(&kernel).await);
     assert_eq!(
         last_answer(&kernel, &chat).await,
-        "released {\"name\":\"done\",\"arguments\":{}}"
+        "released"
     );
 }
 
@@ -563,7 +563,7 @@ async fn a_reask_is_a_second_complete() {
         .collect();
     assert_eq!(
         answers,
-        vec!["fixed {\"name\":\"done\",\"arguments\":{}}".to_string()]
+        vec!["fixed".to_string()]
     );
 }
 

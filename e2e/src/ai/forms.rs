@@ -225,10 +225,10 @@ impl Form {
         self.write("send", &args)
     }
 
-    /// The `done` call.
+    /// The `stop` call with `reason`.
     #[must_use]
-    pub fn done(self) -> String {
-        self.write("done", &json!({}))
+    pub fn stop(self, reason: &str) -> String {
+        self.write("stop", &json!({"reason": reason}))
     }
 
     /// The first bytes of any call: what no text of ours may hold in a chat of another form.
@@ -295,14 +295,14 @@ mod tests {
     #[test]
     fn every_form_opens_a_call_with_its_opener() {
         for f in FORMS {
-            assert!(f.done().starts_with(f.opener()), "{}: {}", f.id, f.done());
+            assert!(f.stop("why").starts_with(f.opener()), "{}: {}", f.id, f.stop("why"));
             // `minimax_m3` writes a plain tag behind its mark
             for other in FORMS
                 .iter()
                 .filter(|o| o.id != f.id && (f.id, o.id) != ("minimax_m3", "xml"))
             {
                 assert!(
-                    !f.done().contains(other.opener()),
+                    !f.stop("why").contains(other.opener()),
                     "{} holds {}",
                     f.id,
                     other.id

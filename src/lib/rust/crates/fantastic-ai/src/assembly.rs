@@ -3,7 +3,7 @@
 //!
 //! The default system block states the MECHANISM (how to call, grants, replies,
 //! the state lines) and a few short working rules (act early, batch, read
-//! narrowly, verify before `done`, a retry cap). NO agent menu and no tree: the
+//! narrowly, verify before the end, a retry cap). NO agent menu and no tree: the
 //! model reflects what it needs, and the block stays the same as the tree changes. It never
 //! dictates a loop or a fixed procedure. A caller that wants a different role
 //! supplies its own `system_prompt`, which REPLACES this block whole.
@@ -566,6 +566,77 @@ pub(crate) fn assemble_read(
             }
         }
     };
+    let (messages, source) = view_messages(self_id, kernel, caching, store, pieces);
+    *state.view_source.lock().expect("view_source poisoned") = Some(source);
+    Ok((messages, store_len, read))
+}
+
+/// The system message a request opens with: the block the run fixed at its first request,
+/// else the one built now (as [`system_content`] reads it), piece by piece.
+///
+/// # Errors
+/// A set `system_prompt_file` is unusable.
+pub(crate) fn system_message(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    me: &Value,
+    store: &[Row],
+) -> Result<Value, BlockFail> {
+    let fixed = crate::state::state_for(kernel, self_id)
+        .system_block
+        .lock()
+        .expect("system_block poisoned")
+        .clone();
+    let pieces = match fixed {
+        Some(p) => p,
+        None => system_pieces(self_id, kernel, store.first().and_then(|r| Env::of(r)), me)?,
+    };
+    Ok(json!({"role": "system", "sys": pieces}))
+}
+
+/// THE REQUEST A PASS WOULD SEND over `store` now, nothing kept of it (#1401): the system
+/// block the run fixed (else the one it would fix) and the model view, as
+/// [`assemble_read`] builds them. A verb that asks inside the chat's conversation
+/// (`context_fold`'s summary) sends these messages.
+///
+/// # Errors
+/// A set `system_prompt_file` is unusable.
+pub(crate) fn request_over(
+    self_id: &AgentId,
+    state: &Arc<BackendState>,
+    kernel: &Arc<Kernel>,
+    caching: Caching,
+    store: Vec<Row>,
+    me: &Value,
+) -> Result<Vec<Value>, BlockFail> {
+    let fixed = state
+        .system_block
+        .lock()
+        .expect("system_block poisoned")
+        .clone();
+    let pieces = match fixed {
+        Some(p) => p,
+        None => {
+            let env = if store.is_empty() {
+                crate::row_attrs::Stamp::now().env()
+            } else {
+                store.first().and_then(|r| Env::of(r))
+            };
+            system_pieces(self_id, kernel, env, me)?
+        }
+    };
+    Ok(view_messages(self_id, kernel, caching, store, pieces).0)
+}
+
+/// The messages of a request over `store` whose system block is `pieces`, and where the
+/// view was read from (the context reply's `view_source`).
+fn view_messages(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    caching: Caching,
+    store: Vec<Row>,
+    pieces: Vec<SysPiece>,
+) -> (Vec<Value>, String) {
     let mut messages = vec![json!({"role": "system", "sys": pieces})];
     // THE VIEW ARRAY IS THE STATE. When a projection (or a recall) has written
     // one, the body is exactly what it chose — each listed row at its recorded
@@ -589,7 +660,6 @@ pub(crate) fn assemble_read(
             }
         }
     };
-    *state.view_source.lock().expect("view_source poisoned") = Some(source.to_string());
     let rendered = render_history(&store, listed.as_deref());
     let pics = Pictures::of(self_id, kernel, &store, &rendered);
     // the thought markers waiting for the next user-side message
@@ -632,7 +702,7 @@ pub(crate) fn assemble_read(
         }
         messages.push(msg);
     }
-    Ok((messages, store_len, read))
+    (messages, source.to_string())
 }
 
 /// `message` with `markers` at the top of what it shows.
@@ -844,7 +914,7 @@ mod tests_worknote {
     }
 
     #[test]
-    fn the_send_howto_says_act_early_batch_and_verify_before_done() {
+    fn the_send_howto_says_act_early_batch_and_verify_before_the_end() {
         // (the text wraps lines; compare on single spaces)
         let h = format!(
             "{} {}",
@@ -860,13 +930,10 @@ mod tests_worknote {
         assert!(h.contains("One answer may hold many calls; they run at once."));
         assert!(h.contains("a call that does goes in a later answer, after that reply arrives"));
         assert!(h.contains(
-            "Before `done`: for each check that shows the task is done, the reply that proves it."
+            "Before you end the work: for each check that shows the task is done, the reply that proves it."
         ));
         assert!(h.contains("Checks are run, not re-read"));
-        assert!(
-            h.contains("`done` (the work is done, checked as under Working)")
-                || h.contains("checked as under Working")
-        );
+        assert!(h.contains("only when the task is finished and checked"));
         assert!(h.contains("three times: stop"));
         assert!(h.contains("send whoever asked you an `inquiry`"));
         assert!(h.contains("Other text outside calls: only your last message."));

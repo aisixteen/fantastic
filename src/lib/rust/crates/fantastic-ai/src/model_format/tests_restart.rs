@@ -62,7 +62,7 @@ use super::tests_cache::{
 };
 use super::tests_determinism::{fingerprint, recorded, rendered_history};
 use super::tests_trace::{
-    answered, assembled, booted, chat_on, foreign, generate, h_bad, h_done, names, operator,
+    answered, assembled, booted, chat_on, foreign, generate, h_bad, names, operator,
     restart, set_model, store, store_agent, traces, traces_of, verb, Scripted, Step, DONE, PLAIN,
     QWEN,
 };
@@ -437,11 +437,8 @@ async fn clean_restart_cold_then_warm() {
 /// BEFORE the restart (the bundle reads its script when the pass starts): the summary
 /// of the recall the boot owes (`recall_due`, a task pass), then `kind`'s `done`.
 fn boot_script(chat: &str, kind: &str) -> Arc<crate::tests::MockScript> {
-    let done = if kind == "qwen3" {
-        h_done()
-    } else {
-        DONE.to_string()
-    };
+    let _ = kind;
+    let done = DONE.to_string();
     crate::tests::script(
         &AgentId::from(chat),
         vec![
@@ -1168,8 +1165,8 @@ async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
         p.set_model(QWEN);
     }
     p.push(vec![
-        Step::says(&format!("ok\n{}", h_done())),
-        Step::says(&format!("ok\n{}", h_done())),
+        Step::says("ok"),
+        Step::says("ok"),
     ]);
     answered(&s.kernel, &s.agent, &p, &format!("{tag}_1")).await;
     answered(&s.kernel, &s.agent, &p, &format!("{tag}_2")).await;

@@ -214,15 +214,6 @@ pub(crate) fn told(decl: &Decl, text: &str) -> String {
     written(decl, text, Whose::Told)
 }
 
-/// A text WE write that shows a call (a report's form, its hint), in the dialect `d`. A
-/// refusal is recorded as the pass's fault, as for any render (no fallback).
-pub(crate) fn in_dialect(d: &crate::dialect::Dialect, text: &str) -> String {
-    d.render_text(text).unwrap_or_else(|e| {
-        record_fault(format!("{}: {e}", d.id));
-        text.to_string()
-    })
-}
-
 /// The pieces' skeleton: their stored texts and tag lines, a blank line between.
 #[must_use]
 pub(crate) fn skeleton(pieces: &[Piece]) -> String {

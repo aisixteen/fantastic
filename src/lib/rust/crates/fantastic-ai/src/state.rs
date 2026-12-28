@@ -153,6 +153,10 @@ pub struct BackendState {
     pub(crate) model_seen: Mutex<Option<String>>,
     /// The record's `(provider_id, model)` pair the model id was last resolved for (#766).
     pub(crate) model_key: Mutex<Option<crate::model_format::model_id::ModelKey>>,
+    /// The record's `(provider_id, model)` pair the chat's last pass ended for want of a
+    /// model with ([`crate::model_format::model_id::note_no_model`]): its `status` says
+    /// `no_model` while the pair is the same and no source names a model. RAM only.
+    pub(crate) no_model: Mutex<Option<(String, String)>>,
     /// The chat's own RENDER CACHE (#766): its rows rendered for the model type, RAM
     /// only, bounded by its record's `render_cache_bytes`. It goes with this state.
     pub(crate) render_cache: Arc<crate::model_format::cache::RenderCache>,
@@ -274,6 +278,7 @@ impl BackendState {
             line_summary: Mutex::new(None),
             asked: Mutex::new(std::collections::BTreeMap::new()),
             model_seen: Mutex::new(None),
+            no_model: Mutex::new(None),
             model_key: Mutex::new(None),
             render_cache: Arc::new(crate::model_format::cache::RenderCache::new()),
             used_running: Mutex::new(None),
@@ -469,12 +474,19 @@ pub fn status_snapshot(kernel: &Kernel, agent_id: &AgentId, client_id: Option<&s
         .map(|c| current_out(c, requesting.as_deref()))
         .unwrap_or(Value::Null);
 
-    json!({
+    let mut out = json!({
         "source": agent_id.as_str(),
         "client_id": echoed_client,
         // A PASS IN FLIGHT, from its first step (#795): its reads, its request, its row
         "generating": state.life.lock().expect("life poisoned").running,
         "current": current,
         "inquiry_from": crate::route::inquiry_askers(kernel, agent_id.as_str()),
-    })
+    });
+    // NO MODEL FOR A PASS: said only when the chat's last pass ended for want of one and
+    // nothing has named one since; absent, a pass has a model or nothing is known yet
+    let meta = crate::helpers::agent_meta(agent_id, kernel);
+    if crate::model_format::model_id::lacks_model(&meta, &state) {
+        out["no_model"] = json!(true);
+    }
+    out
 }

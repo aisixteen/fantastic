@@ -7,8 +7,9 @@
 //!
 //! Why whole product: every animation frame of a real browser is read for the order of the background draw and the cells' visibility on Esc back to the canvas.
 //!
-//! It runs once in each Chrome run its registry tag lists (#926), each check named by its run:
-//! wide is the full view and its way back above; narrow (under 768 px) forces col, which draws
+//! It runs once in each run its registry tag lists (#926), each check named by its run:
+//! wide is the full view and its way back above; webkit views a cell full and leaves it by Esc in a
+//! WebKitGTK window (Linux) and holds what each round ends on (the frames' order is wide's); narrow (under 768 px) forces col, which draws
 //! the cells as the dock's leaves with no frame, no ⤢ and no view switch: there is no full view to
 //! leave, so the narrow run holds that both cells are leaves, and says why the rest is not there.
 //!
@@ -21,6 +22,7 @@ use fantastic_e2e::browser::rig::{with, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::{term, Ui};
 use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::webdriver::{self, WebKitGtk};
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
@@ -70,6 +72,9 @@ async fn wide(rig: &Rig, pg: &Page, info: &mut Map<String, Value>, throttle: f64
     pg.js("window.__stale = true; location.reload()").await?;
     ui.expect("the reloaded page", 20.0, || async { Ok(pg.js("!window.__stale && window.__draws > 0").await? == json!(true) && ui.canvas().cells().await?.len() == 2) }).await?;
     ui.canvas().set_view_mode("spatial").await?;
+    // the lists beside the canvas come after it and move it: they are there before a cell is pressed
+    ui.expect("the lists", 20.0, || async { ui.agents_list().shown().await }).await?;
+    pg.settled().await?;
     // a slow machine: the CPU throttled (the order must hold however long each step takes)
     pg.cdp("Emulation.setCPUThrottlingRate", json!({"rate": throttle})).await?;
     for round in 0..3 {
@@ -77,7 +82,10 @@ async fn wide(rig: &Rig, pg: &Page, info: &mut Map<String, Value>, throttle: f64
         // the pointer comes onto the button first: an unhovered head takes none
         ui.cell("a").part("max").hover().await?;
         ui.cell("a").control("max").await?;
-        ui.expect("the full view", 10.0, || async { ui.canvas().full_view().await }).await?;
+        if let Err(e) = ui.expect("the full view", 10.0, || async { ui.canvas().full_view().await }).await {
+            let state = rig.canvas_state(CANVAS).await?;
+            return Err(format!("{e}; round {round}; the canvas holds {}; the button at {:?}", state["cells"], ui.cell("a").part("max").rect().await?).into());
+        }
         pg.settled().await?;
         // the draws counted over a window of the page's own frames are the quantity (`full_view_bg_draws_per_300ms`)
         let drawn0 = pg.js("window.__draws").await?.as_i64().unwrap_or(0);
@@ -91,6 +99,32 @@ async fn wide(rig: &Rig, pg: &Page, info: &mut Map<String, Value>, throttle: f64
         info.insert(format!("round{round}"), round_facts(&full_draws, d0, s.as_array().map_or(&[][..], Vec::as_slice)));
         pg.settled().await?;
     }
+    Ok(())
+}
+
+/// The webkit run (#926): the free canvas in a WebKitGTK window (picked on the view switch: the
+/// window opens in the page's own default view), a cell viewed full by its ⤢ and left by Esc, three
+/// rounds, by the same driver: the window's own pointer, click and key. What each round ends on is
+/// read; the order of the frames on the way back is the wide run's measurement.
+async fn webkit(rig: &Rig, wk: &WebKitGtk, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::webkit(wk);
+    info.insert("ua".into(), json!(wk.ua));
+    let canvas = ui.canvas();
+    ui.until(30.0, || canvas.present()).await?;
+    canvas.switch("spatial").click().await?;
+    ui.expect("two cells", 20.0, || async { Ok(ui.canvas().cells().await?.len() == 2) }).await?;
+    let bg = rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": "background", "background": BG})).await?;
+    info.insert("bg_set".into(), json!(bg.get("updated") == Some(&json!(true))));
+    for round in 0..3 {
+        // the pointer comes onto the button first: an unhovered head takes none
+        ui.cell("a").part("max").hover().await?;
+        ui.cell("a").control("max").await?;
+        ui.expect("the full view", 10.0, || async { ui.canvas().full_view().await }).await?;
+        wk.key(webdriver::ESCAPE).await?;
+        ui.until(10.0, || async { Ok(!ui.canvas().full_view().await? && ui.canvas().cells().await?.len() == 2) }).await?;
+        info.insert(format!("round{round}"), json!({"cells_at_end": ui.canvas().cells().await?.len(), "full_at_end": ui.canvas().full_view().await?}));
+    }
+    info.insert("no_cell_before_bg".into(), json!("not here: the frames are read by a script Chrome adds to the new document (CDP), under a throttled CPU: the wide run's"));
     Ok(())
 }
 
@@ -114,14 +148,19 @@ fn checks(run: Run, info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
         return vec![("col_draws_both_cells_as_leaves_and_no_frame", frames && col && info.get("leaves_ok") == Some(&json!(true)))];
     }
     let rounds: Vec<Value> = (0..3).map(|i| info.get(&format!("round{i}")).cloned().unwrap_or_else(|| json!({}))).collect();
-    vec![
+    let mut all = vec![
         ("bg_set", info.get("bg_set").and_then(Value::as_bool).unwrap_or(false)),
         ("cells_back", rounds.iter().all(|x| x["cells_at_end"] == 2 && x["full_at_end"] == false)),
         (
             "no_cell_before_bg",
             rounds.iter().all(|x| x.get("cells_before_bg_frames").map_or(1, |v| v.as_i64().unwrap_or(1)) == 0 && !x["first_bg_draw_frame"].is_null()),
         ),
-    ]
+    ];
+    if run == Run::Webkit {
+        // the frames' order is the wide run's measurement (`webkit`)
+        all.retain(|(k, _)| *k != "no_cell_before_bg");
+    }
+    all
 }
 
 /// Each run its registry tag lists (#926): a Chrome run opens the page at the run's viewport; a
@@ -130,11 +169,21 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     for run in ui_registry::runs_of(&cfg, &all, test)? {
         let tag = run.name();
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+        let mut ri = Map::new();
+        if cfg.driver(run) == Driver::Webkitgtk {
+            if let Some(why) = webdriver::no_window() {
+                info.insert(format!("{tag} run"), json!(format!("not run: {why}")));
+                continue;
+            }
+            let (w, h) = cfg.viewport(run);
+            let mut wk = WebKitGtk::start(&rig.url, w, h, &rig.art).await?;
+            let res = webkit(rig, &wk, &mut ri).await;
+            wk.close().await;
+            res?;
+            r.extend(checks(run, &ri).into_iter().map(|(k, v)| (format!("{tag}: {k}"), v)));
+            info.insert(tag.into(), Value::Object(ri));
             continue;
         }
-        let mut ri = Map::new();
         let rp = rig.run_page(&cfg, run, &[]).await?;
         let res = if run == Run::Narrow { narrow(&rp, &mut ri).await } else { wide(rig, &rp, &mut ri, throttle).await };
         // closed with its origin's localStorage cleared: the next page is a fresh one (#925)

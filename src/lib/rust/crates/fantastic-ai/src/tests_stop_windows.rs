@@ -8,7 +8,7 @@ use fantastic_ram_store::verbs::Call as StoreCall;
 use fantastic_ram_store::RamStoreBundle;
 use std::sync::Mutex;
 
-const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+const DONE: &str = r#"finished"#;
 
 type Wanted = fn(&StoreCall) -> bool;
 
@@ -711,6 +711,7 @@ async fn a_message_during_a_cut_is_read_with_the_forced_one() {
 /// a cancel of its request, a stop, a forced message (#1318).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pass_that_ends_early_keeps_its_wrong_answers() {
+    const WRONG: &str = r#"{"name":"nope","arguments":{}}"#;
     let tmp = TempDir::new().unwrap();
     let hang = || vec![ScriptEvent::Hang];
     for (how, then, end) in [
@@ -724,7 +725,7 @@ async fn a_pass_that_ends_early_keeps_its_wrong_answers() {
         ("force", vec![hang(), pass(DONE)], ""),
     ] {
         let (kernel, a, _) = world(&tmp, &format!("sw_wrong_{how}")).await;
-        let passes = std::iter::once(pass("Only prose.")).chain(then).collect();
+        let passes = std::iter::once(pass(WRONG)).chain(then).collect();
         let s = script(&a, passes, Duration::ZERO);
         say(&kernel, &a, "go").await;
         assert!(until_passes(&s, 2).await, "{how}: never asked again");
@@ -764,7 +765,7 @@ async fn a_pass_that_ends_early_keeps_its_wrong_answers() {
             .collect();
         let at = kinds.iter().position(|k| *k == "attempt");
         let at = at.unwrap_or_else(|| panic!("{how}: the wrong answer is gone: {rows:?}"));
-        assert_eq!(rows[at]["content"], "Only prose.", "{how}");
+        assert_eq!(rows[at]["content"], WRONG, "{how}");
         let after = &kinds[at + 1..];
         assert_eq!(
             after.iter().filter(|k| **k == "attempt").count(),

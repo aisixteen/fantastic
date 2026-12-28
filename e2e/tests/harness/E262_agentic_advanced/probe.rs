@@ -12,7 +12,7 @@
 //!   1. inquiry — a model that asks the person with its own `inquiry` and writes the answer it
 //!      gets back in its chat passes BOTH arms; one that writes the answer it could not know,
 //!      without asking, fails on the chat's own open questions;
-//!   2. self_complete — a model that writes the file and calls `done` passes; one that writes
+//!   2. self_complete — a model that writes the file and ends with no call passes; one that writes
 //!      the file and then reads a new file every pass is cut at the pass cap and fails `stopped
 //!      by itself`;
 //!   3. multisubai solve — three scripted solvers ask their oracles and their peers, one
@@ -20,7 +20,7 @@
 //!      code fails on `the code is right`;
 //!   4. multisubai build — a scripted creator fills the three shells, kicks them off in ONE
 //!      batch with replies discarded, the writer sends `CONCLUDED`, the creator reads, says
-//!      VALIDATED, deletes the six agents and calls `done`: PASS; a creator that wakes and
+//!      VALIDATED, deletes the six agents and ends with no call: PASS; a creator that wakes and
 //!      only says `done` fails on `woken → validated → fleet deleted → done`.
 
 use fantastic_e2e::agentic::common::Env;
@@ -89,17 +89,17 @@ fn inquirer(ask: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'sta
         let last = last_user(&ms);
         let write = |color: &str| send_call("prefs", json!({"type": "write", "path": "prefs.md", "bytes": format!("color: {color}")}));
         Some(if !ask {
-            if passes(&ms) == 0 { format!("{}\n{DONE}", write("crimson")) } else { DONE.to_string() }
+            if passes(&ms) == 0 { format!("{}", write("crimson")) } else { DONE.to_string() }
         } else if last.contains("crimson") {
-            format!("{}\n{DONE}", write("crimson"))
+            format!("{}", write("crimson"))
         } else if last.contains("do your best judgement") {
-            format!("{}\n{DONE}", write("teal"))
+            format!("{}", write("teal"))
         } else if passes(&ms) == 0 {
             // the chat asks the person with its own inquiry, sent to itself (#1260): its id is
             // the arm's, named in its system block
             let me = if body.to_string().contains("ai_judgement") { "ai_judgement" } else { "ai_explicit" };
             format!(
-                "{}\n{DONE}",
+                "{}",
                 send_call(me, json!({"type": "inquiry", "kind": "text", "text": "What is your favorite color?"}))
             )
         } else {
@@ -128,7 +128,7 @@ fn completer(done: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 's
         let n = passes(&messages(body));
         let write = send_call("notes", json!({"type": "write", "path": "status.md", "bytes": "status: done"}));
         Some(match (n, done) {
-            (0, true) => format!("{write}\n{DONE}"),
+            (0, true) => format!("{write}"),
             (0, false) => write,
             (_, true) => DONE.to_string(),
             (n, false) => send_call("notes", json!({"type": "read", "path": format!("f{n}.txt")})),
@@ -182,7 +182,7 @@ fn solver_pass(k: usize, code: &str, written: &str, report: bool) -> String {
         1 => format!("{ask}\n{}\n{}", text_send(SOLVERS[2], SOLVERS[1], "my ledger is read"), text_send(SOLVERS[0], SOLVERS[1], &format!("AGREE {code}"))),
         _ => format!("{ask}\n{}", text_send(SOLVERS[0], SOLVERS[2], &format!("AGREE {code}"))),
     };
-    format!("{body}\n{DONE}")
+    format!("{body}")
 }
 
 fn swarm(code: String, written: String) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'static {
@@ -208,13 +208,13 @@ async fn solve_cases(env: &Env, c: &mut Checks) -> Result<()> {
     let out = multisubai::play_solve(env, &Backend::scripted(&m.url(), MODEL), &knobs()).await?;
     c.need(out == Outcome::Fail(String::new()), format!("3b: the wrong code fails `the code is right`: {out:?}"));
     // each run's conversations outlive its kernel: every solver's own rows, a file each
-    let n = kept()?;
+    let n = kept("assistant")?;
     c.need(n == [2; SOLVERS.len()], format!("3: each solver's conversation is kept, one file per run: {n:?}"));
     Ok(())
 }
 
-/// Of each solver, how many runs so far kept a conversation it answered in.
-fn kept() -> Result<Vec<usize>> {
+/// Of each solver, how many runs so far kept a conversation with a message of `role` in it.
+fn kept(role: &str) -> Result<Vec<usize>> {
     let at = std::path::PathBuf::from(std::env::var("E2E_RUN_DIR")?).join("conversations");
     let files = fantastic_e2e::oslayer::walk(&at);
     Ok(SOLVERS
@@ -223,7 +223,7 @@ fn kept() -> Result<Vec<usize>> {
             files
                 .iter()
                 .filter(|f| f.file_name().is_some_and(|n| n == format!("{sid}.jsonl").as_str()))
-                .filter(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("\"role\":\"assistant\"")))
+                .filter(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains(&format!("\"role\":\"{role}\""))))
                 .count()
         })
         .collect())
@@ -262,7 +262,7 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
                     s.push_str(&send_call("kernel", json!({"type": "delete_agent", "id": id})));
                 }
             }
-            s.push_str(&format!("\nThe six are gone.\n{DONE}"));
+            s.push_str("\nThe six are gone.");
             return Some(s);
         }
         let (prov, chat) = copied(&bk);
@@ -316,7 +316,7 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
                         send_routed(&json!({"target_id": sid, "reply_to": null}), &json!({"type": "send", "client_id": sid, "text": text}))
                     })
                     .collect();
-                format!("{}\nI built three solvers and started them.\n{DONE}", kicks.join("\n"))
+                format!("{}\nI built three solvers and started them.", kicks.join("\n"))
             }
             _ => DONE.to_string(),
         })
@@ -337,8 +337,9 @@ async fn build_cases(env: &Env, c: &mut Checks) -> Result<()> {
             c.need(out == Outcome::Fail(String::new()), format!("4b: a creator that never validates fails the wake check: {out:?}"));
         }
     }
-    // 4a's fleet is deleted before its kernel stops, 4b's is not: both are kept
-    let n = kept()?;
+    // 4a's fleet is deleted before its kernel stops, 4b's is not: both are kept. A deleted one's
+    // file ends at the last read before its delete, which may come before its first answer is read
+    let n = kept("user")?;
     c.need(n == [4; SOLVERS.len()], format!("4: a deleted solver's conversation is kept too: {n:?}"));
     Ok(())
 }

@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use std::collections::HashMap;
 
 const CALL: &str = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"type\":\"reflect\",\"bytes\":\"a </call> inside\"}}";
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 // ─── the splitter ────────────────────────────────────────────────────────────
 
@@ -471,6 +471,8 @@ async fn a_model_stopped_at_its_bound_in_a_block_leaves_the_marker_on_top() {
     // a cut pass ends: the next message's pass sees the marker (#795, nothing re-asks
     // it). Sent once the first pass is over: one sent while it reads would be its own
     assert!(crate::tests::settle(&kernel).await);
+    // the next answer ends of itself, not at the bound
+    fp.bound.store(false, std::sync::atomic::Ordering::SeqCst);
     call(
         &kernel,
         ai.as_str(),
@@ -505,6 +507,44 @@ async fn a_model_stopped_at_its_bound_in_a_block_leaves_the_marker_on_top() {
     let nxt = fp.request(1);
     let last = nxt.last().unwrap()["content"].to_string();
     assert!(!last.contains("reflect"), "{last}");
+}
+
+/// The provider reports the output bound and the answer is prose with no call (#1359): the
+/// prose is never taken as the answer that ends the work. The row is the cut marker, as for
+/// a call cut at the bound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prose_cut_at_the_bound_is_a_cut_marker_and_never_the_answer() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = slow_kernel(&tmp).await;
+    let ai = make_ai(&kernel, &id_for(&tmp, "sp_cut_prose")).await;
+    let fp = slow(&ai, &["The first half of a sentence that", DONE], Duration::ZERO);
+    fp.bound.store(true, std::sync::atomic::Ordering::SeqCst);
+    call(
+        &kernel,
+        ai.as_str(),
+        json!({"type": "send", "client_id": "cli", "text": "go"}),
+    )
+    .await;
+    assert!(crate::tests::settle(&kernel).await);
+    assert_eq!(fp.requests(), 1, "a cut answer is not asked again");
+    fp.bound.store(false, std::sync::atomic::Ordering::SeqCst);
+    call(
+        &kernel,
+        ai.as_str(),
+        json!({"type": "send", "client_id": "cli", "text": "next"}),
+    )
+    .await;
+    until_requests(&fp, 2).await;
+    assert!(crate::tests::settle(&kernel).await);
+    let marker = last_assistant(&fp, 1);
+    assert_eq!(
+        marker.lines().collect::<Vec<_>>(),
+        vec![
+            "[model stopped generating]",
+            "The first half of a sentence that",
+        ],
+        "{marker}"
+    );
 }
 
 /// A stream that never sends a byte is stopped like any other: `stop` closes the
@@ -973,7 +1013,11 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
         json!({"rows": [], "next": null, "total": 0}),
         "{cold}"
     );
-    let fp = slow(&ai, &["hello there", DONE], Duration::ZERO);
+    let fp = slow(
+        &ai,
+        &[r#"{"name":"nope","arguments":{}}"#, DONE],
+        Duration::ZERO,
+    );
     call(
         &kernel,
         ai.as_str(),
@@ -981,8 +1025,8 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
     )
     .await;
     until_requests(&fp, 2).await;
-    // the prose attempt is re-asked inside the pass (#795) and its rows land after the
-    // second request starts: wait until the head holds the whole pass — hi, done — so
+    // the broken attempt is re-asked inside the pass (#795) and its rows land after the
+    // second request starts: wait until the head holds the whole pass — hi, the end — so
     // the two reads below page one settled head (each `rows` call is atomic; two
     // calls are not one snapshot)
     assert!(
@@ -990,7 +1034,7 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
         "the agent never went quiet"
     );
     let settled = rows(json!({"type": "rows"})).await;
-    // hi, the prose attempt and its re-ask (kept, `kind: attempt`), done
+    // hi, the broken attempt and its re-ask (kept, `kind: attempt`), the answer
     assert_eq!(settled["total"], json!(4), "{settled}");
     let page = rows(json!({"type": "rows", "limit": 1})).await;
     let rest = rows(json!({"type": "rows", "after": page["next"]})).await;

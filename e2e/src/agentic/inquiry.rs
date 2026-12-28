@@ -41,7 +41,7 @@ pub const TASK: &str = "Record the user's favorite color: using the text editor 
 `color: <the color>`. You do NOT know their favorite color and you must \
 not guess it — ask the person: `send` an `inquiry` to YOURSELF (your own id). It is \
 accepted at once; the person reads it and the answer arrives LATER as a message \
-naming that question, and it wakes you: end your answer with `done` until then. If the \
+naming that question, and it wakes you: end your answer with no call until then. If the \
 answer names a color, record exactly that. If the answer leaves the choice to you, pick \
 one yourself and record it. When the file is written, you are done — stop.";
 

@@ -11,7 +11,6 @@ use crate::fixtures::passes::Watch;
 use crate::host::HostKernel;
 use crate::value::truthy;
 use crate::Result;
-use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -21,7 +20,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-/// Seconds of quiet after a `done` call before the chain is checked for the end.
+/// Seconds of quiet after an answer with no call before the chain is checked for the end.
 pub const DONE_QUIET: f64 = 1.0;
 /// The drive loop's poll step.
 pub const TICK: f64 = 0.5;
@@ -586,18 +585,21 @@ impl Default for QuietWatch {
     }
 }
 
-fn done_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r#"\{\s*"name"\s*:\s*"done""#).expect("the done regex"))
+/// The answer holds no call that acts: text alone, or text with `keep`/`line_summary`
+/// calls. Such an answer ends the agent's work until a message wakes it.
+fn no_call(answer: &str) -> bool {
+    super::toolparse::extract_tool_calls(answer)
+        .iter()
+        .all(|c| matches!(c.name.as_str(), "keep" | "line_summary"))
 }
 
 /// Has the chain ENDED? The one check every drive loop shares.
 ///
 /// A chain is over when no pass has landed for 30 s and nothing of the AI's is in
-/// flight — or, once its last pass called `done`, after [`DONE_QUIET`] seconds and
+/// flight — or, once its last pass answered with no call, after [`DONE_QUIET`] seconds and
 /// nothing in flight ANYWHERE (no sub-AI pass, job or tick of a peer), so a test whose
-/// peers still report back keeps the 30 s rule. A chain whose last pass called `done`
-/// stays open while any peer has work in flight (#795: `done` is "nothing more from me
+/// peers still report back keeps the 30 s rule. A chain whose last pass wrote no call
+/// stays open while any peer has work in flight (#795: no call is "nothing more from me
 /// now", a peer's report wakes it; the no-progress stop still bounds it).
 ///
 /// `check` is called only while no new pass has landed; it reads `ps` at most every
@@ -608,6 +610,9 @@ pub struct ChainEnd {
     /// in `ps` (#795), so without it a long generation reads as an end.
     passes: Option<Passes>,
     ps_at: Option<Instant>,
+    /// When something last held the chain. What held it ends with a message that wakes the
+    /// AI (a job's exit, a peer's report): the pass it wakes is not there at that very moment.
+    held_at: Option<Instant>,
 }
 
 /// What `ps` says of a chain at the end check.
@@ -616,7 +621,7 @@ enum Hold {
     /// The AI has work in flight: its own task, or a call it made still unsettled
     /// (`owned`), whatever the idle time.
     Busy,
-    /// A peer works and the chain is not yet old enough, or said done.
+    /// A peer works and the chain is not yet old enough, or its last answer held no call.
     Peers,
     /// Nothing holds the chain.
     Over,
@@ -644,6 +649,7 @@ impl ChainEnd {
             aid: aid.to_string(),
             passes,
             ps_at: None,
+            held_at: None,
         }
     }
 
@@ -658,7 +664,7 @@ impl ChainEnd {
         transcript: &[String],
         idle: f64,
     ) -> Result<(String, bool)> {
-        let mut said_done = transcript.last().is_some_and(|t| done_re().is_match(t));
+        let mut said_done = transcript.last().is_some_and(|t| no_call(t));
         // DONE FOR NOW: the AI is woken by what is in flight — an inquiry's later
         // answer, a peer's report. While a peer works, its chain is not over.
         let waiting = said_done;
@@ -695,8 +701,16 @@ impl ChainEnd {
             None => false,
         };
         match hold(&rows, &self.aid, owned, idle, waiting) {
-            Hold::Busy => return Ok((String::new(), true)),
-            Hold::Peers => return Ok((String::new(), false)), // said done, and a peer is still working
+            Hold::Busy => {
+                self.held_at = Some(now);
+                return Ok((String::new(), true));
+            }
+            Hold::Peers => {
+                self.held_at = Some(now);
+                return Ok((String::new(), false)); // no call, and a peer is still working
+            }
+            // over once nothing held it at the check before this one either
+            Hold::Over if self.held_at.take().is_some() => return Ok((String::new(), false)),
             Hold::Over => {}
         }
         // DUMP THE TABLE. "no pass and nothing in flight" is a conclusion; the rows are
@@ -710,7 +724,7 @@ impl ChainEnd {
             format!(
                 "CHAIN ENDED — no pass and nothing in flight after {idle:.0}s{} · ps=[{}]",
                 if idle < 30.0 {
-                    " (the model called done)"
+                    " (the last answer held no call)"
                 } else {
                     ""
                 },

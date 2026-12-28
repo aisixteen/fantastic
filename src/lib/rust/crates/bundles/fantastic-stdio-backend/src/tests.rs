@@ -505,10 +505,10 @@ async fn last_answer(kernel: &Arc<Kernel>, chat: &AgentId) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_chat_completes_through_the_engine_and_reads_its_native_call() {
     let tmp = TempDir::new().unwrap();
-    // qwen3's own call form: the pass ends on the model's `done`
+    // qwen3's own call form: the pass ends on the model's `stop`
     let call = fantastic_ai::dialect::Call {
-        name: "done".into(),
-        arguments: json!({}),
+        name: "stop".into(),
+        arguments: json!({"reason": "nothing to do"}),
     };
     let answer = format!(
         "Hello{}",
@@ -536,7 +536,7 @@ async fn a_chat_completes_through_the_engine_and_reads_its_native_call() {
     );
     let last = last_answer(&kernel, &chat).await;
     assert!(last.starts_with("Hello"), "{last:?}");
-    assert_eq!(requests(&f).len(), 1, "one pass: the done call ends it");
+    assert_eq!(requests(&f).len(), 1, "one pass: the stop call ends it");
 }
 
 #[tokio::test]

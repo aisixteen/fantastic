@@ -9,7 +9,7 @@
 use super::*;
 use fantastic_kernel::test_support::as_agent;
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 /// One verb sent to the agent; its result.
 async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
@@ -835,4 +835,231 @@ async fn a_message_that_arrives_during_the_summary_is_read_over_the_fold() {
     let read = s.request(2);
     assert!(read.contains("Summarised title"), "{read}");
     assert!(!read.contains(SIX[1]), "{read}");
+}
+
+// ── a way back and the questions asked after the chosen message (#1260, #1355) ──
+
+/// The row the chat's own `inquiry` leaves: its reply to itself, the question in it.
+fn asked_row(own: &str, re: i64, text: &str) -> Value {
+    let tag = crate::route::header::reply_head(
+        crate::grammar::Grammar::shipped(),
+        &re.to_string(),
+        (own, "inquiry"),
+        None,
+        None,
+        None,
+    );
+    json!({"role": "user", "parent": null,
+           "content": format!("{tag}\n{}", json!({"accepted": true, "re": re, "text": text, "kind": "text", "request_id": null})),
+           "attributes": {"source": own, "ts": 100.0}})
+}
+
+/// A question the chat asked, stored as its row; its `re`.
+async fn asks(kernel: &Arc<Kernel>, chat: &AgentId, text: &str) -> i64 {
+    let re = kernel.mint_id();
+    put_row(kernel, chat, asked_row(chat.as_str(), re, text)).await;
+    re
+}
+
+/// The chat as a restarted kernel finds it: its state dropped, booted again.
+async fn restart(kernel: &Arc<Kernel>, chat: &AgentId) {
+    crate::state::drop_state(kernel, chat);
+    let r = verb(kernel, chat, json!({"type": "boot"})).await;
+    assert!(r.is_null(), "{r}");
+}
+
+/// The `re` of every question the chat holds open, oldest first, as `inquiries` lists them.
+async fn open(kernel: &Arc<Kernel>, chat: &AgentId) -> Vec<i64> {
+    let listed = verb(kernel, chat, json!({"type": "inquiries"})).await;
+    listed["inquiries"]
+        .as_array()
+        .expect("inquiries")
+        .iter()
+        .filter_map(|q| q["re"].as_i64())
+        .collect()
+}
+
+/// The `re` of every `inquiry_closed` the chat published since the last read.
+fn closed(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<i64> {
+    let mut out = Vec::new();
+    while let Some(v) = rx.try_recv() {
+        let p = v.into_payload();
+        if p["type"] == json!(crate::asked::CLOSED) {
+            out.push(p["re"].as_i64().unwrap_or_default());
+        }
+    }
+    out
+}
+
+/// A message to the chat from `page` with `re`; its ack.
+async fn answer(kernel: &Arc<Kernel>, page: &AgentId, chat: &AgentId, re: i64) -> Value {
+    let a = as_agent(
+        page.clone(),
+        fantastic_kernel::test_support::settled(
+            kernel,
+            vec![Item::new(
+                chat.clone(),
+                json!({"type": "send", "text": "blue", "client_id": "tab", "re": re}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(settle(kernel).await, "the agents never went quiet");
+    a
+}
+
+/// A chat with a question asked before the message the person goes back to, and one after.
+/// Returns the ids of its three messages and the two `re`.
+async fn asked_twice(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId, Vec<i64>, i64, i64) {
+    let (kernel, chat) = mk_kernel(tmp, tag).await;
+    let mut ids = send_all(&kernel, &chat, &["the task", "a first answer"]).await;
+    let early = asks(&kernel, &chat, "which folder?").await;
+    ids.push(put_row(&kernel, &chat, json!({"role": "user", "content": "go on"})).await);
+    put_row(&kernel, &chat, json!({"role": "assistant", "content": "asking"})).await;
+    let late = asks(&kernel, &chat, "which colour?").await;
+    put_row(&kernel, &chat, json!({"role": "assistant", "content": "waiting for the colour"})).await;
+    restart(&kernel, &chat).await;
+    assert_eq!(open(&kernel, &chat).await, vec![early, late]);
+    (kernel, chat, ids, early, late)
+}
+
+/// The way back closes the question asked after the chosen message, as an answer closes one
+/// (its `inquiry_closed`), and leaves the one asked before it; so after a restart; an
+/// answer sent late with its `re` is a message like one to any closed question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_way_back_closes_the_questions_asked_after_the_chosen_message() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, chat, ids, early, late) = asked_twice(&tmp, "cf_back_q").await;
+    let mut rx = kernel.ensure_inbox(&chat);
+    let out = verb(
+        &kernel,
+        &chat,
+        json!({"type": "context_fold", "from": ids[2], "summary": "went back"}),
+    )
+    .await;
+    assert!(out["folded"].is_i64(), "{out}");
+    assert_eq!(open(&kernel, &chat).await, vec![early], "asked before: open");
+    assert_eq!(closed(&mut rx), vec![late]);
+    // the answer that comes late: what an answer to a question closed by its answer gets
+    let page = add_peer(&kernel, &tmp, &chat).await;
+    let to_set_aside = answer(&kernel, &page, &chat, late).await;
+    assert_eq!(open(&kernel, &chat).await, vec![early]);
+    let first = answer(&kernel, &page, &chat, early).await;
+    assert_eq!(closed(&mut rx), vec![early]);
+    let again = answer(&kernel, &page, &chat, early).await;
+    let keys = |v: &Value| v.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>());
+    assert_eq!(keys(&to_set_aside), keys(&again), "{to_set_aside} / {again}");
+    assert_eq!(keys(&to_set_aside), keys(&first), "an ack either way");
+    assert_eq!(closed(&mut rx), Vec::<i64>::new());
+    restart(&kernel, &chat).await;
+    assert_eq!(open(&kernel, &chat).await, Vec::<i64>::new());
+}
+
+/// After a restart the stored rows say it: the question a way back set aside is closed, the
+/// one asked before the chosen message is open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_set_aside_by_a_way_back_stays_closed_after_a_restart() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, chat, ids, early, _late) = asked_twice(&tmp, "cf_back_boot").await;
+    verb(
+        &kernel,
+        &chat,
+        json!({"type": "context_fold", "from": ids[2], "summary": "went back"}),
+    )
+    .await;
+    restart(&kernel, &chat).await;
+    assert_eq!(open(&kernel, &chat).await, vec![early]);
+}
+
+/// A second way back over the first: the question asked between the two is closed too, the
+/// one asked before the earlier message stays; and a way back to before every question
+/// closes them all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_way_back_over_the_first_closes_what_was_asked_between() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, chat, ids, early, late) = asked_twice(&tmp, "cf_back_two").await;
+    let mut rx = kernel.ensure_inbox(&chat);
+    verb(
+        &kernel,
+        &chat,
+        json!({"type": "context_fold", "from": ids[2], "summary": "went back"}),
+    )
+    .await;
+    assert_eq!(closed(&mut rx), vec![late]);
+    // the chat goes on and asks again
+    put_row(&kernel, &chat, json!({"role": "user", "content": "another way"})).await;
+    let between = asks(&kernel, &chat, "which size?").await;
+    restart(&kernel, &chat).await;
+    let mut rx = kernel.ensure_inbox(&chat);
+    assert_eq!(open(&kernel, &chat).await, vec![early, between]);
+    // back to the first answer: the first way back's fold and the new rows are set aside
+    let out = verb(
+        &kernel,
+        &chat,
+        json!({"type": "context_fold", "from": ids[1], "summary": "went back further"}),
+    )
+    .await;
+    assert!(out["folded"].is_i64(), "{out}");
+    let mut gone = closed(&mut rx);
+    gone.sort_unstable();
+    assert_eq!(gone, vec![early, between], "both were asked after that message");
+    assert_eq!(open(&kernel, &chat).await, Vec::<i64>::new());
+    restart(&kernel, &chat).await;
+    assert_eq!(open(&kernel, &chat).await, Vec::<i64>::new());
+}
+
+/// The question is answered, then the chat goes back over it: closed once, by its answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_way_back_over_an_answered_question_closes_nothing_twice() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, chat, ids, early, late) = asked_twice(&tmp, "cf_back_ans").await;
+    let script = script(&chat, vec![pass(DONE)], Duration::ZERO);
+    let page = add_peer(&kernel, &tmp, &chat).await;
+    let mut rx = kernel.ensure_inbox(&chat);
+    answer(&kernel, &page, &chat, late).await;
+    assert!(script.passes_served() >= 1, "the answer woke the chat");
+    assert_eq!(closed(&mut rx), vec![late]);
+    let out = verb(
+        &kernel,
+        &chat,
+        json!({"type": "context_fold", "from": ids[2], "summary": "went back"}),
+    )
+    .await;
+    assert!(out["folded"].is_i64(), "{out}");
+    assert_eq!(closed(&mut rx), Vec::<i64>::new());
+    assert_eq!(open(&kernel, &chat).await, vec![early]);
+}
+
+/// Not decided, so as it was: a fold of a middle range over the row of an open question
+/// leaves the question open, also after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_middle_fold_over_an_open_question_leaves_it_open() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, chat) = mk_kernel(&tmp, "cf_mid_q").await;
+    let ids = send_all(&kernel, &chat, &["the task", "a first answer", "go on"]).await;
+    let q = asks(&kernel, &chat, "which colour?").await;
+    let after = send_all(&kernel, &chat, &["still here", "yes"]).await;
+    restart(&kernel, &chat).await;
+    let rows = store(&kernel, &chat).await;
+    let q_row = rows
+        .iter()
+        .find(|r| r["content"].as_str().is_some_and(|c| c.contains("which colour?")))
+        .and_then(|r| r["id"].as_i64())
+        .expect("the question's row");
+    let out = verb(
+        &kernel,
+        &chat,
+        json!({"type": "context_fold", "from": ids[2], "to": q_row, "summary": "the middle"}),
+    )
+    .await;
+    let fid = out["folded"].as_i64().unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(
+        view_ids(&kernel, &chat).await,
+        vec![ids[0], ids[1], fid, after[0], after[1]]
+    );
+    assert_eq!(open(&kernel, &chat).await, vec![q]);
+    restart(&kernel, &chat).await;
+    assert_eq!(open(&kernel, &chat).await, vec![q]);
 }

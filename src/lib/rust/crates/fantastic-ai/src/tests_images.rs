@@ -6,7 +6,7 @@ use super::*;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use std::io::Cursor;
 
-const GO: &str = r#"ok {"name":"done","arguments":{}}"#;
+const GO: &str = r#"ok"#;
 
 /// A png of `w`x`h` with some detail in it.
 fn png(w: u32, h: u32) -> Vec<u8> {

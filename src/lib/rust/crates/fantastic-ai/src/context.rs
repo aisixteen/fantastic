@@ -60,6 +60,69 @@ pub fn budget(meta: &Map<String, Value>, model_window: i64) -> i64 {
     (resolve_context_window(meta, model_window) - output_reserve(meta)).max(BUDGET_FLOOR)
 }
 
+/// A fold summary's budget, in tokens: the record's `summary_tokens` (its declared
+/// minimum and default are the record's, see [`crate::record::AiRecord`]). Read at every
+/// fold, so an edit applies to a living chat.
+pub fn summary_tokens(meta: &Map<String, Value>) -> i64 {
+    crate::record::ai::RECORD
+        .get(meta, "summary_tokens")
+        .and_then(|v| v.as_i64())
+        .expect("summary_tokens declares its default")
+}
+
+/// How many times a fold summary over its budget is asked again: the record's
+/// `summary_retries` (its declared range and default are the record's).
+pub fn summary_retries(meta: &Map<String, Value>) -> usize {
+    crate::record::ai::RECORD
+        .get(meta, "summary_retries")
+        .and_then(|v| v.as_i64())
+        .expect("summary_retries declares its default") as usize
+}
+
+/// THE MARKS A COMPACTION RUNS ON, as shares: the trigger is the record's
+/// `fold_threshold` (percent of the budget); the others are the constants written for the
+/// default threshold ([`crate::constants::FOLD_THRESHOLD`]) in the same ratio to the
+/// chat's own, so a compaction always lands under its trigger. At the default every share
+/// is the constant itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Marks {
+    /// The projection fires once the whole prompt passes this share of the budget; the
+    /// fold strategy folds in that same pass.
+    pub trigger: f64,
+    /// A compaction lands at this share ([`crate::constants::LOW`] at the default).
+    pub low: f64,
+    /// The strip strategy strips once the view passes this share of the body budget (the
+    /// whole of it at the default); never over the whole of it.
+    pub strip_at: f64,
+}
+
+impl Marks {
+    /// The marks of the threshold `percent`.
+    #[must_use]
+    pub fn of(percent: i64) -> Self {
+        let scale = percent as f64 / crate::constants::FOLD_THRESHOLD as f64;
+        Self {
+            trigger: percent as f64 / 100.0,
+            low: crate::constants::LOW * scale,
+            strip_at: scale.min(1.0),
+        }
+    }
+}
+
+/// The record's `fold_threshold`, in percent (its declared range and default are the
+/// record's). Read at every pass, so an edit applies to a living chat.
+pub fn fold_threshold(meta: &Map<String, Value>) -> i64 {
+    crate::record::ai::RECORD
+        .get(meta, "fold_threshold")
+        .and_then(|v| v.as_i64())
+        .expect("fold_threshold declares its default")
+}
+
+/// The chat's compaction marks ([`Marks::of`] its `fold_threshold`).
+pub fn marks(meta: &Map<String, Value>) -> Marks {
+    Marks::of(fold_threshold(meta))
+}
+
 /// Tokens a chat template adds around one message (role markers, separators) — a
 /// generous bound (Qwen's ChatML adds ~5).
 pub const MESSAGE_OVERHEAD: i64 = 16;

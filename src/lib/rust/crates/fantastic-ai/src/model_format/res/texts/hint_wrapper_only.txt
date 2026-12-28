@@ -1,5 +1,5 @@
 {head} {reason}. {shape}
-If it is finished, end the chain explicitly: {done}
+If the work is finished, write no call and no marker: an answer with no call ends it.
 {form}
 
 your block:

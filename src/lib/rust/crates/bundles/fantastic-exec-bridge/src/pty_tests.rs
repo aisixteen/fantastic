@@ -14,12 +14,13 @@ use fantastic_exec::sys::ENTER;
 
 /// A tiny program that proves it sits on a terminal: its stdin is a tty, TERM is
 /// set, the window size is the one asked for, and a typed line reaches it. A
-/// resize is announced where the OS signals one (SIGWINCH).
+/// resize is announced where the OS signals one (SIGWINCH), by a plain write: the signal may
+/// come inside a `print`, which cannot be entered twice.
 const CHILD: &str = "import os,sys,signal
 def size():
     return tuple(os.get_terminal_size(1))
 if hasattr(signal, 'SIGWINCH'):
-    signal.signal(signal.SIGWINCH, lambda *a: print('WINCH %d %d' % size(), flush=True))
+    signal.signal(signal.SIGWINCH, lambda *a: os.write(1, b'WINCH %d %d\\n' % size()))
 print('TTY', os.isatty(0), os.environ.get('TERM'), flush=True)
 print('SIZE %d %d' % size(), flush=True)
 line = sys.stdin.readline()
@@ -1040,7 +1041,7 @@ async fn stop_ends_a_job_whose_reader_is_paused() {
 /// the job must still reach its end with all it printed.
 async fn leaves_a_paused_reader(id: &str, another_stays: bool) {
     let Some(py) = python() else { return };
-    let program = "import sys\nsys.stdout.write('x' * 500000 + '\\nLAST\\n')";
+    let program = "import sys\ninput()\nsys.stdout.write('x' * 500000 + '\\nLAST\\n')";
     let tmp = TempDir::new().unwrap();
     let k = kernel_with(&tmp, id, json!({})).await;
     let viewer = AgentId::from("viewer_v");
@@ -1050,6 +1051,7 @@ async fn leaves_a_paused_reader(id: &str, another_stays: bool) {
         unacked_viewer(&k, id).await;
     }
     let jid = start_program(&k, id, &py, program).await;
+    acked_then_go(&k, id, jid).await;
     paused(&k, id, jid).await;
     k.unwatch(&AgentId::from(id), &viewer).await;
     assert_ne!(ended(&k, id, jid).await, "stopped");
@@ -1068,6 +1070,42 @@ async fn a_viewer_that_leaves_frees_the_reader_it_paused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_viewer_that_leaves_frees_the_reader_while_another_watches() {
     leaves_a_paused_reader("term_v2", true).await;
+}
+
+/// The viewer is an agent, and it is deleted: it watches no more, and the reader its
+/// backlog paused reads on, while another watcher of the agent stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_viewer_frees_the_reader_it_paused() {
+    let Some(py) = python() else { return };
+    let program = "import sys\ninput()\nsys.stdout.write('x' * 500000 + '\\nLAST\\n')";
+    let tmp = TempDir::new().unwrap();
+    let k = kernel_with(&tmp, "term_v3", json!({})).await;
+    let made = call(
+        &k,
+        "kernel_state",
+        json!({"type": "create_agent", "parent_id": "kernel", "id": "viewer_agent",
+               "handler_module": HANDLER_MODULE}),
+    )
+    .await;
+    assert_eq!(made["id"], json!("viewer_agent"), "{made}");
+    let mut rx = watch_as_viewer(&k, "term_v3", "viewer_agent").await;
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    unacked_viewer(&k, "term_v3").await;
+    let jid = start_program(&k, "term_v3", &py, program).await;
+    acked_then_go(&k, "term_v3", jid).await;
+    paused(&k, "term_v3", jid).await;
+    let gone = call(
+        &k,
+        "kernel_state",
+        json!({"type": "delete_agent", "id": "viewer_agent"}),
+    )
+    .await;
+    assert!(
+        fantastic_kernel::refusal::error_text(&gone).is_none(),
+        "{gone}"
+    );
+    assert_ne!(ended(&k, "term_v3", jid).await, "stopped");
+    assert!(printed(&k, "term_v3", jid).await.contains("LAST"));
 }
 
 /// A terminal job ends when its command exits, though a process it left behind still
@@ -1094,6 +1132,17 @@ async fn a_terminal_job_ends_at_its_exit_whatever_it_left_running() {
         json!({"type": "delete_agent", "id": "term_l"}),
     )
     .await;
+}
+
+/// The viewer acks the job before it prints: the program waits for a line first. A job
+/// that printed all it had before the first ack was never paused.
+async fn acked_then_go(kernel: &Arc<Kernel>, id: &str, jid: i64) {
+    let ack = json!({"type": "ack", "job_id": jid, "chars": 0});
+    let acked = call(kernel, id, ack).await;
+    assert!(acked.get("error").is_none(), "{acked}");
+    let line = json!({"type": "write", "job_id": jid, "bytes": "\n"});
+    let wrote = call(kernel, id, line).await;
+    assert!(wrote.get("error").is_none(), "{wrote}");
 }
 
 /// Until the reader is paused past HIGH, and its `ack` reply.

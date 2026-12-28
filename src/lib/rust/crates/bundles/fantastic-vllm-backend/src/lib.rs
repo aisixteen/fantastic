@@ -180,6 +180,8 @@ impl SessionTable {
                     // raise renders as `<class name>: <message>`.
                     kind: "KvSlotsFull",
                     class: fantastic_ai::provider::ErrorClass::Pass,
+                    retry_after: None,
+                    text: None,
                 });
             }
             if !self.live.is_empty() {
@@ -640,6 +642,11 @@ impl Provider for VllmProvider {
         let resp = req.send().await.map_err(|e| self.connection_error(&e))?;
         let status = resp.status();
         if status.as_u16() >= 400 {
+            let stated = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let detail: String = resp
                 .text()
                 .await
@@ -663,7 +670,8 @@ impl Provider for VllmProvider {
                     ("detail", &detail),
                 ],
             ))
-            .for_status(status.as_u16()));
+            .for_status(status.as_u16())
+            .stated_wait(stated.as_deref()));
         }
         self.usage.request();
         Ok(consume_sse(
@@ -873,6 +881,8 @@ impl SseState {
             message: e.to_string(),
             kind: "JSONDecodeError",
             class: fantastic_ai::provider::ErrorClass::Pass,
+            retry_after: None,
+            text: None,
         })?;
         // An `{"error": {..}}` chunk after the 200 is a failed pass, with its own message (issue #945).
         if let Some(err) = obj.get("error").filter(|e| e.is_object()) {
@@ -946,10 +956,13 @@ impl SseState {
             .as_deref()
             == Some("max_tokens");
         if let (true, Some(bound)) = (cut, self.main_pass_max) {
+            // the error takes the text streamed before it with it: the chat runs its
+            // finished calls, or keeps it above the error
             out.push_back(Err(ProviderError::raised(REFUSALS.render(
                 "cut_at_max_tokens",
                 &[("name", NAME), ("bound", &bound.to_string())],
-            ))));
+            ))
+            .cut()));
         }
     }
 }
@@ -1389,6 +1402,16 @@ impl Handler for VllmBundle {
             }
         }
         Ok((Handler::handle(self, agent_id, call, kernel).await?, None))
+    }
+
+    /// A graceful stop writes the usage total its writer still owes (#1321).
+    async fn on_shutdown(
+        &self,
+        agent_id: &AgentId,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
+        fantastic_ai::usage::flush(kernel, agent_id.as_str());
+        Ok(())
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {

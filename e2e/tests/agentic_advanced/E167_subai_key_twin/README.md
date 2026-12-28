@@ -12,7 +12,7 @@ caps its `creds` call, so `hour_ai` needs the line too. The operator writes no l
 a model-made agent: a `can` the builder writes replaces the whole field.
 
 1. the builder creates `hour_ai` with `can` `{memory, creds: get}`, then
-   `hour_ai_prov` under it (keyed), then `done`; a tick to `hour_ai` completes on `H`
+   `hour_ai_prov` under it (keyed), then an answer with no call; a tick to `hour_ai` completes on `H`
    with the key, no request refused;
 2. the builder rewrites `hour_ai`'s `can` without the key line; a tick fails
    `no agent 'creds'` and never reaches `H`;

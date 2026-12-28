@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as chatState from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_state.js";
 import { attach } from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js";
+import { signal } from "../src/client/vm.js";
 
 // THE CHAT VIEW, LIVE (#994): the whole renderer mounted on a small DOM stand-in, its calls
 // answered by the test, its timers fired by the test. A view mounted again on the same shadow
@@ -772,6 +773,39 @@ test("the live status row: thinking, calling a target's verb while its reply is 
   v.unmount();
 });
 
+test("an answer of text alone ends the pass: working while a reply is still out, done with none out (#1359)", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hi");
+  const v = pg.mount(st.answer);
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
+  const fire = async () => {
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const state = () => pg.root.getElementById("state").dataset["state"];
+  const ended = async (id, answer) => {
+    ev({ type: "status", phase: "thinking", detail: { send_id: id } });
+    ev({ type: "status", phase: "done", detail: { send_id: id, reason: "ok" } });
+    st.add("assistant", answer);
+    await fire();
+  };
+  // a call goes out; the next answer is text alone while its reply is on its way
+  await ended("a", JSON.stringify({ name: "send", arguments: { routing: { target_id: "shell" }, type: "run" } }));
+  assert.equal(state(), "working");
+  await ended("b", "Waiting for the job.");
+  assert.equal(state(), "working", "a reply is still out");
+  assert.ok(bubbles(pg.root).includes("Waiting for the job."), "the text is a message");
+  // the reply lands; the answer to it is text alone
+  st.add("user", "[reply to 5 \u00b7 shell run \u00b7 \u21912 \u00b7 1 of 1 in batch 2]\nok", "lead");
+  await ended("c", "All finished.");
+  assert.equal(state(), "done", "nothing it called is out");
+  assert.equal(bubbles(pg.root).at(-1), "All finished.", "the last row is the answer, as a message");
+  v.unmount();
+});
+
 test("the live status row says 'asks you' while a question is open, and 'waiting on job N' while a started job runs (#1250)", async () => {
   const pg = page();
   const st = store();
@@ -1279,6 +1313,44 @@ test("a redraw while the agent works keeps an opened call and thought, and an em
   v.unmount();
 });
 
+// #339, #1327: the person takes a card out from the card, a deleted agent's too
+test("a card's ✕ calls the chat's unembed for its agent; the card goes when the stored row is read, and a refusal is said and keeps it", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "show it");
+  st.rows.push({ id: 2, role: null, kind: "embed", head: "panel" });
+  let refuse = true, mounts = 0;
+  const v = pg.mount(
+    (p) => {
+      if (p["type"] !== "unembed") return st.answer(p);
+      if (refuse) return { error: "unembed: not allowed", hint: "ask the lead" };
+      st.rows.push({ id: st.rows.length + 1, role: null, kind: "unembed", head: p["id"] });
+      return { unembedded: p["id"] };
+    },
+    undefined,
+    { mount: () => (mounts++, () => void mounts--) },
+  );
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  const x = () => dialog.querySelector('[data-part="card-remove"]');
+  assert.deepEqual([dialog.querySelectorAll(".card").length, mounts, x().textContent, x().title], [1, 1, "✕", "take this card out of the chat"]);
+  const settle = async () => {
+    await drain();
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  x().onclick();
+  await settle();
+  assert.deepEqual(pg.calls.filter((c) => c["type"] === "unembed"), [{ type: "unembed", id: "panel" }]);
+  assert.equal(dialog.querySelectorAll(".card").length, 1, "a refused removal keeps the card");
+  assert.match(dialogText(pg.root), /✕ unembed: not allowed — ask the lead/);
+  refuse = false;
+  x().onclick();
+  await settle();
+  assert.deepEqual([dialog.querySelectorAll(".card").length, mounts], [0, 0], "the card is out and its view was taken down");
+  v.unmount();
+});
+
 test("scrolled up, the oldest rows drawn stay when newer ones come", async () => {
   const pg = page();
   const st = store();
@@ -1301,6 +1373,74 @@ test("scrolled up, the oldest rows drawn stay when newer ones come", async () =>
   await drain();
   const shown = bubbles(pg.root);
   assert.deepEqual([shown[0], shown[shown.length - 1]], ["m1", "m301"]);
+  v.unmount();
+});
+
+// two answers close together: the read asked for by the first one's end answers after the second one ended too, without its
+// row, which is stored a moment later (#1327)
+test("two answers that end close together are both drawn, though the read between them holds only the first", async () => {
+  const pg = page();
+  const st = store();
+  let hold = null;
+  const v = pg.mount((p) => (hold && p["type"] === "history" && p["after"] !== undefined ? hold.promise.then(() => hold.rows) : st.answer(p)));
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
+  const says = (sid, text) => {
+    ev({ type: "status", phase: "thinking", detail: { send_id: sid } });
+    ev({ type: "part_start", kind: "text", stream_id: `${sid}1` });
+    ev({ type: "part_delta", stream_id: `${sid}1`, text });
+    ev({ type: "part_end", stream_id: `${sid}1` });
+    ev({ type: "status", phase: "done", detail: { send_id: sid, reason: "ok" } });
+  };
+  st.add("user", "list twice");
+  while (pg.t.fire() > 0) await drain();
+  says("a", "Listing now.");
+  st.add("assistant", "Listing now.");
+  // the read after the first answer: what is stored then, told once the second answer ended
+  hold = { ...deferred(), rows: st.answer({ type: "history", after: 0 }) };
+  pg.t.fire();
+  await drain();
+  says("b", "Both calls are back.");
+  hold.resolve();
+  await drain();
+  hold = null;
+  st.add("assistant", "Both calls are back.");
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.deepEqual(bubbles(pg.root).slice(-2), ["Listing now.", "Both calls are back."]);
+  v.unmount();
+});
+
+// an older read of the stored rows that answers after a newer one draws nothing: its rows are the older ones
+test("a read of the stored rows that answers late never takes a newer drawing away", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  let late = null;
+  const v = pg.mount((p) => {
+    // (the read for new rows asks once with no `after`, then the drawing does)
+    if (late !== null && !late.taken && p["type"] === "history" && p["after"] === undefined && ++late.asked === 2) {
+      late.taken = true;
+      const was = st.answer(p);
+      return late.promise.then(() => was);
+    }
+    return st.answer(p);
+  });
+  await drain();
+  while (pg.t.fire() > 0) await drain();
+  late = { ...deferred(), taken: false, asked: 0 };
+  // the first redraw reads now and is answered last
+  pg.emit({ source: "lead", type: "send" });
+  while (pg.t.fire() > 0) await drain();
+  assert.equal(late.taken, true, "a redraw waits for its rows");
+  st.add("user", "[from timer · msg 1] go on", "timer");
+  pg.emit({ source: "lead", type: "send" });
+  while (pg.t.fire() > 0) await drain();
+  assert.deepEqual(bubbles(pg.root), ["hello", "go on"]);
+  late.resolve();
+  await drain();
+  assert.deepEqual(bubbles(pg.root), ["hello", "go on"], "the older read took nothing away");
   v.unmount();
 });
 
@@ -1983,4 +2123,37 @@ test("a message the model reads only inside a summary is refused on the page, wi
   await drain();
   assert.deepEqual(c.folds.map((f) => f.from), [4]);
   c.v.unmount();
+});
+
+// #1312: the sender's picture is the one the page's agents list draws for that agent
+test("every sender line has a picture: the page's list's for that agent, the placeholder for a sender it has no row for and on a page with no list; none comes and goes while the page does not know yet", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "[from planner · msg 4] the plan is ready", "planner");
+  st.add("user", "[from stranger · msg 5] hello", "stranger");
+  st.add("user", "typed here");
+  // undefined: not known yet; null: no row; a string: the row's picture
+  const faces = signal(undefined);
+  const v = pg.mount(st.answer, undefined, { face: (id) => (faces.value === undefined ? undefined : faces.value[id] ?? null) });
+  await drain();
+  const of = (root) => [...root.getElementById("dialog").querySelectorAll('[data-part="sender-face"]')];
+  const pics = (root) => of(root).map((p) => p.children.map((c) => c.className || c.tagName.toLowerCase()).join());
+  assert.deepEqual(pics(pg.root), ["", ""], "not known yet: each sender line holds its picture's box, empty; a message with no sender line has none");
+  assert.deepEqual(of(pg.root).map((p) => [p.hidden, p.attrs["aria-hidden"]]), [[false, "true"], [false, "true"]]);
+  faces.value = { planner: '<i class="robot"></i>' };
+  assert.deepEqual(pics(pg.root), ["robot", "svg"], "the known sender's picture; the placeholder for the one with no row");
+  assert.match(dialogText(pg.root), /planner to /, "the name stays as it is");
+  assert.deepEqual([...pg.root.getElementById("dialog").querySelectorAll('[data-part="sender"]')].map((s) => s.textContent.split(" to ")[0]), ["planner", "stranger"]);
+  faces.value = undefined;
+  assert.deepEqual(pics(pg.root), ["robot", "svg"], "the list drawn again: what is shown stays until it answers");
+  faces.value = { stranger: '<i class="tool"></i>' };
+  assert.deepEqual(pics(pg.root), ["svg", "tool"], "the list's answer changed: so do the pictures");
+  v.unmount();
+  // a page that cannot say (it has no list): the placeholder at once
+  const bare = page();
+  const w = bare.mount(st.answer);
+  await drain();
+  assert.deepEqual(pics(bare.root), ["svg", "svg"]);
+  assert.match(dialogText(bare.root), /planner to /);
+  w.unmount();
 });

@@ -196,6 +196,11 @@ impl Provider for OpenAiProvider {
         })?;
         if !resp.status().is_success() {
             let code = resp.status().as_u16();
+            let stated = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let text = resp.text().await.unwrap_or_default();
             let error = serde_json::from_str::<Value>(&text)
                 .ok()
@@ -215,7 +220,10 @@ impl Provider for OpenAiProvider {
                 kind: "ResponseError",
                 // the shared classifier: a 5xx is the link, a 401 or 404 no retry mends
                 class: fantastic_ai::provider::http_class(code),
-            });
+                retry_after: None,
+                text: None,
+            }
+            .stated_wait(stated.as_deref()));
         }
         self.usage.request();
         let st = SseState {
@@ -325,7 +333,8 @@ struct SseState {
 /// A CUT: a bounded side call (a fold summary) that stopped at its bound got what it
 /// asked for, and its caller reads the stop reason. A MAIN pass that stopped at the
 /// record's `max_tokens` did not finish: it fails, naming the cut — the contract every
-/// backend keeps.
+/// backend keeps. The error takes the text streamed before it with it
+/// ([`ProviderError::cut`]): the chat runs its finished calls, or keeps it above the error.
 fn main_pass_cut(st: &SseState) -> Option<ProviderError> {
     let cut = st
         .report
@@ -335,10 +344,13 @@ fn main_pass_cut(st: &SseState) -> Option<ProviderError> {
         .as_deref()
         == Some("max_tokens");
     let bound = st.main_pass_max.filter(|_| cut)?;
-    Some(ProviderError::raised(REFUSALS.render(
-        "cut_at_max_tokens",
-        &[("backend", BACKEND), ("bound", &bound.to_string())],
-    )))
+    Some(
+        ProviderError::raised(REFUSALS.render(
+            "cut_at_max_tokens",
+            &[("backend", BACKEND), ("bound", &bound.to_string())],
+        ))
+        .cut(),
+    )
 }
 
 /// One SSE line: `data: {json}` (or `data: [DONE]`); anything else is skipped.
@@ -533,6 +545,16 @@ impl Handler for OpenAiBackendBundle {
             }
         }
         Ok((Handler::handle(self, agent_id, call, kernel).await?, None))
+    }
+
+    /// A graceful stop writes the usage total its writer still owes (#1321).
+    async fn on_shutdown(
+        &self,
+        agent_id: &AgentId,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
+        fantastic_ai::usage::flush(kernel, agent_id.as_str());
+        Ok(())
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {

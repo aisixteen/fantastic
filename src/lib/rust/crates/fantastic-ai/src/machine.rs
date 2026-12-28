@@ -202,9 +202,9 @@ pub(crate) fn history_of(
 /// said it: a report written with no call is one, and it is never written again. A pure
 /// function of the rows, so a restart shows the same view.
 ///
-/// A RIGHT ANSWER is an answer row with a call that went out. A `stop` (the harness writes one
-/// when it gives up), a cut answer and a stopped one hold no such call: what is not corrected
-/// stays as it is.
+/// A RIGHT ANSWER is an accepted answer row, with or without a call (#1359: an answer with no
+/// call ends the work). A `stop` alone (the harness writes one when it gives up), a cut answer
+/// and what a stopped pass had said are none: what is not corrected stays as it is.
 ///
 /// THE CACHE: a pass's wrong answers end its requests, so without them the next request begins
 /// with the pass's first one, byte for byte, which the server has cached.
@@ -216,12 +216,22 @@ pub(crate) fn without_corrected(rows: Vec<Row>, d: &Dialect) -> (Vec<Row>, HashS
         let of = crate::tool_parse::calls_of(g, text).into_iter();
         of.map(|c| (c.name, c.arguments)).collect()
     };
-    let right = rows.iter().rposition(|r| {
+    // what a stopped pass had said stands before its `stopped` notice
+    let stopped = |i: usize| {
+        let next = rows.get(i + 1).and_then(|n| n.get("kind"));
+        next.and_then(Value::as_str) == Some("stopped")
+    };
+    let right = (0..rows.len()).rev().find(|&i| {
+        let r = &rows[i];
+        let text = row_content(r);
+        let calls = calls(text);
         answer(r)
             && !wrong(r)
-            && calls(row_content(r))
-                .iter()
-                .any(|(name, _)| name != g.tool("stop"))
+            && if calls.is_empty() {
+                !crate::stream_parts::is_cut(text) && !stopped(i)
+            } else {
+                calls.iter().any(|(name, _)| name != g.tool("stop"))
+            }
     });
     let mut gone: HashSet<i64> = HashSet::new();
     let mut out: Vec<Row> = Vec::with_capacity(rows.len());

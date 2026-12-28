@@ -6,7 +6,7 @@ use super::*;
 use crate::grammar::Grammar;
 use fantastic_kernel::test_support::as_agent;
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 async fn rows(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
     as_agent(

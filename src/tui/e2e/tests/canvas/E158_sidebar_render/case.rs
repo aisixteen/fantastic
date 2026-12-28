@@ -19,7 +19,7 @@ use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{Rig, FOLDER, TREE_CELL};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::lines::{call, ROOT};
-use fantastic_e2e::mocks::{newest_message, Plan, DONE};
+use fantastic_e2e::mocks::{newest_message, Plan};
 use fantastic_e2e::ui::{Ui, Q};
 use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::value::truthy;
@@ -40,44 +40,46 @@ pub const EXEC: &str = "c1002_exec";
 const SET_FILES: &str = "S_FILES ";
 /// The canvas: the agent that heads the two chats' group in the compact list.
 const CANVAS: &str = "canvas_root";
+/// The page's link agent: what the person sends from the page is stored as sent by it.
+const WS: &str = "canvas_ws";
 /// The one line it allows, and the seconds that job runs (long enough for the chat's head to be
 /// read while it runs, #1290).
 const JOB_SECS: u32 = 15;
-/// A hands B a slow message and ends its answer (#795: `done`); B's answer to it is a message to A,
+/// A hands B a slow message and ends its answer there (#795); B's answer to it is a message to A,
 /// which wakes A (an ack of a message to another AI wakes nothing, so B hands its answer back).
 fn handoff() -> String {
-    format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{B}"}},"type":"send","text":"S_SLOWB"}}}}{{"name":"done","arguments":{{}}}}"#)
+    format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{B}"}},"type":"send","text":"S_SLOWB"}}}}"#)
 }
 
 /// The scripted model: the newest message's marker picks the answer.
 pub fn responder(req: &Value) -> (String, Plan) {
     let last = newest_message(req);
     if last.starts_with("[reply to") {
-        return (format!("noted {DONE}"), Plan::default());
+        return ("noted".to_string(), Plan::default());
     }
     if last.contains("S_SLOWB") {
-        return (format!(r#"slow b {{"name":"send","arguments":{{"routing":{{"target_id":"{A}"}},"type":"send","text":"S_BACK"}}}}{DONE}"#), Plan::stalled(8.0));
+        return (format!(r#"slow b {{"name":"send","arguments":{{"routing":{{"target_id":"{A}"}},"type":"send","text":"S_BACK"}}}}"#), Plan::stalled(8.0));
     }
     if last.contains("S_SLOW") {
-        return (format!("slow {DONE}"), Plan::stalled(6.0));
+        return ("slow".to_string(), Plan::stalled(6.0));
     }
     if last.contains("S_WRITE") {
-        return (format!("line one\nthe rest {DONE}"), Plan::stalled_mid(6.0));
+        return ("line one\nthe rest".to_string(), Plan::stalled_mid(6.0));
     }
     // the link retry asks again with the harness's own `[retry n/m]` note after the message: it dies again
     if last.contains("S_RETRY") || last.starts_with("[retry ") {
         return ("a stream that dies".to_string(), Plan::cut());
     }
-    // an empty answer is re-asked inside its pass (#795): it stays empty
-    if last.contains("S_DEAD") || last.starts_with("[no call was dispatched]") {
+    // an empty answer fails its pass at once (#1359)
+    if last.contains("S_DEAD") {
         return ("".to_string(), Plan::default());
     }
     if last.contains("S_JOB") {
-        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"type":"start","command":"sleep","args":["{JOB_SECS}"]}}}}{DONE}"#), Plan::default());
+        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"type":"start","command":"sleep","args":["{JOB_SECS}"]}}}}"#), Plan::default());
     }
     if let Some((_, fields)) = last.split_once(SET_FILES) {
         let fields = fields.lines().next().unwrap_or_default().trim_start_matches('{');
-        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{ROOT}"}},"type":"update_agent","id":"files",{fields}}}{DONE}"#), Plan::default());
+        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{ROOT}"}},"type":"update_agent","id":"files",{fields}}}"#), Plan::default());
     }
     if last.contains("S_HANDOFF") {
         return (handoff().to_string(), Plan::default());
@@ -85,7 +87,7 @@ pub fn responder(req: &Value) -> (String, Plan) {
     if last.contains("S_ASK") {
         return (ASK.to_string(), Plan::default());
     }
-    (format!("ok {DONE}"), Plan::default())
+    ("ok".to_string(), Plan::default())
 }
 
 fn starts(v: &Value, p: &str) -> bool {
@@ -276,17 +278,17 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String
     let x = p8.now("failed", info).await?;
     r.set(&format!("{tag}: 8g2 kept after the call: the cross on error, the word failed"), look(&x, "failed", "\u{d7}", "error", "accent_on", "failed"));
 
-    // An empty answer is no call: re-asked inside its pass (Working, retrying), then the
-    // harness stops the pass (Failed, #795)
+    // An empty answer (no text, no call) fails its pass at once, with nothing asked again
+    // (#1359)
     let n = p8.seen().await?.len();
     let dead = spawn_send(port, "S_DEAD");
     r.set(
-        &format!("{tag}: 8h an empty answer is re-asked (Working, retrying), then the pass is stopped (Failed)"),
-        p8.ends(n, &["active:thinking", "active:retrying", "failed:failed"], 30.0).await?,
+        &format!("{tag}: 8h an empty answer fails its pass at once (Working, then Failed)"),
+        p8.ends(n, &["active:thinking", "failed:failed"], 30.0).await?,
     );
     info.insert("dead".into(), joined(dead).await);
 
-    // A hands B a slow message and ends its answer with `done` (#795): B thinks meanwhile,
+    // A hands B a slow message and ends its answer there (#795): B thinks meanwhile,
     // A's own call has ended (Done); B's answer wakes A: Working, then Done
     let n = p8.seen().await?.len();
     let wait = spawn_send(port, "S_HANDOFF");
@@ -367,6 +369,24 @@ async fn job_row(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, V
     info.insert("job_status".into(), status.clone());
     let running = status["jobs"].as_array().map_or(0, |j| j.iter().filter(|x| x["status"] == "running").count());
     r.set(&format!("{tag}: 9c the row drops the job once it ended (and the exec agent holds none running)"), gone && running == 0);
+    // #1312: every sender line of A's chat has a picture before the name. B's line (its message of 8i) has the one
+    // B's row has in the list. The page's link agent (what the person sent) has no row in the short list: its lines
+    // show the placeholder, also here where the whole tree is on and it has a tool's row, and the same with it off
+    let lines = |all: &[(String, String)], id: &str| all.iter().filter(|(who, _)| who.starts_with(&format!("{id} to "))).map(|(_, pic)| pic.clone()).collect::<Vec<_>>();
+    let senders = chat.senders().await?;
+    let (b_row, ws_row) = (list.face_of(B).await?.unwrap_or_default(), list.face_of(WS).await?.unwrap_or_default());
+    let (b_lines, ws_lines) = (lines(&senders, B), lines(&senders, WS));
+    let holder = ws_lines.first().cloned().unwrap_or_default();
+    let whole = !b_row.is_empty() && !ws_row.is_empty() && !b_lines.is_empty() && b_lines.iter().all(|p| *p == b_row)
+        && !holder.is_empty() && holder != b_row && holder != ws_row && ws_lines.iter().all(|p| *p == holder)
+        && senders.iter().all(|(_, pic)| !pic.is_empty());
+    list.set_full(false).await?;
+    let short = pg.until_fn(10.0, || async { Ok(!list.row(WS).present().await?) }).await?;
+    pg.frames(6).await?;
+    let same = short && chat.senders().await? == senders;
+    list.set_full(true).await?;
+    info.insert("senders".into(), json!({"b": [b_lines.len(), b_row.len()], "ws": [ws_lines.len(), ws_row.len(), holder.len()], "lines": senders.len(), "whole": whole, "same": same}));
+    r.set(&format!("{tag}: 9f every sender line has a picture beside the name: the one that sender's row has in the short list (another chat's), the placeholder for a sender with no row there (the page's link agent), the same with the whole tree on and off"), whole && same);
     Ok(())
 }
 
@@ -732,6 +752,66 @@ pub async fn launch(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>
     make_chats(rig, stub_url, info).await
 }
 
+/// #1327, THE START: the page opens on a cell the compact list has no row for (the exec agent, a tool under
+/// the canvas: the files and the two chats are hidden for this page), so the list picks its first chat, as a
+/// click would: the page selects it, and wide fit draws it, its text box there. A reload starts the same
+/// way; a row the person clicks then stays the one selected. The cells are shown again after it.
+async fn start(rig: &mut Rig, cfg: &ui_registry::Config, run: Run, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+    let hidden = ["files", A, B];
+    for id in hidden {
+        rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": id})).await?;
+    }
+    let rp = rig.run_page(cfg, run, &[]).await?;
+    let res = started(rig, &rp, r, info, tag, run == Run::Narrow).await;
+    rig.close_page(rp).await?;
+    for id in hidden {
+        rig.page_call(CANVAS, CANVAS, json!({"type": "show", "id": id})).await?;
+    }
+    res
+}
+
+async fn started(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: &str, narrow: bool) -> Result<()> {
+    let ui = Ui::new(pg);
+    ui.until(30.0, || async { ui.canvas().present().await }).await?;
+    ui.hooked(30.0).await?;
+    // the start is fit's (a view this browser chose before stands): fit chosen, then the page opened again
+    if !narrow && ui.state().await?.view_mode.chosen != "fit" {
+        ui.canvas().set_view_mode("fit").await?;
+        pg.open(&rig.url).await?;
+        ui.until(30.0, || async { ui.canvas().present().await }).await?;
+        ui.hooked(30.0).await?;
+    }
+    let chat = |id: &str| id == A || id == B;
+    let on_chat = || async { Ok(ui.state().await?.selected.as_deref().is_some_and(chat)) };
+    let first = if ui.until(30.0, on_chat).await? { ui.state().await?.selected.unwrap_or_default() } else { String::new() };
+    let other = if first == A { B } else { A };
+    info.insert(format!("{tag} start"), json!({"selected": ui.state().await?.selected, "frames": ui.state().await?.frames, "mode": ui.state().await?.view_mode.shown}));
+    if narrow {
+        r.set(&format!("{tag}: 0a under 768px the page starts on the list's first chat when the list has no row for its first column"), !first.is_empty());
+        return Ok(());
+    }
+    let list = ui.agents_list();
+    let marked = !first.is_empty() && ui.until(20.0, || async { Ok(list.selected().await?.as_deref() == Some(first.as_str())) }).await?;
+    let text = ui.chat_of(&first).part("text")?;
+    let drawn = marked && ui.until(20.0, || async { Ok(ui.state().await?.frames == [first.clone()] && text.shown().await?) }).await?;
+    r.set(&format!("{tag}: 0a the page starts on the list's first chat when the list has no row for the cell fit would show: its row marked, its chat drawn with its text box"), marked && drawn);
+    // a reload starts the same way
+    pg.open(&rig.url).await?;
+    ui.hooked(30.0).await?;
+    let again = !first.is_empty() && ui.until(30.0, || async { Ok(ui.state().await?.selected.as_deref() == Some(first.as_str()) && list.selected().await?.as_deref() == Some(first.as_str())) }).await?;
+    // the person's click wins and stays
+    let mut kept = again && ui.until(20.0, || async { list.row(other).shown().await }).await?;
+    if kept {
+        list.click(other).await?;
+        kept = ui.until(20.0, || async { Ok(ui.state().await?.selected.as_deref() == Some(other)) }).await?;
+        pg.frames(12).await?;
+        kept &= ui.state().await?.selected.as_deref() == Some(other) && list.selected().await?.as_deref() == Some(other);
+    }
+    info.insert(format!("{tag} start_after"), json!({"selected": ui.state().await?.selected, "list": list.selected().await?}));
+    r.set(&format!("{tag}: 0b a reload starts the same way, and a row the person clicks then stays the one selected"), again && kept);
+    Ok(())
+}
+
 /// THE CASE (#925): the project's files written (`docs/a.md` is this case's own), then the list in
 /// each Chrome run on the launch [`launch`] made. Its last page (a failed run's too) clears the
 /// page's storage as it closes: the next case opens a fresh page.
@@ -747,6 +827,7 @@ pub async fn case(on: On<'_>) -> Result<()> {
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     let runs = ui_registry::runs_of(&cfg, &all, TEST)?;
     let last = runs.iter().rposition(|run| cfg.driver(*run) == Driver::Chrome);
+    let mut started = false;
     for (i, run) in runs.into_iter().enumerate() {
         let tag = run.name();
         if cfg.driver(run) != Driver::Chrome {
@@ -757,6 +838,10 @@ pub async fn case(on: On<'_>) -> Result<()> {
         // column's, and the tree cell's (drawn first, with the same rows) stays hidden
         let shown = if run == Run::Narrow { "show" } else { "hide" };
         rig.page_call(CANVAS, CANVAS, json!({"type": shown, "id": TREE_CELL.0})).await?;
+        // #1327: the start, on a page of its own (the first wide run, where no view was chosen yet, and the narrow one)
+        if run == Run::Narrow || !std::mem::replace(&mut started, true) {
+            start(rig, &cfg, run, r, info, tag).await?;
+        }
         let rp = rig.run_page(&cfg, run, &[]).await?;
         let res = if run == Run::Narrow { narrow(&rp, r, info, tag).await } else { drive(rig, &rp, r, info, tag).await };
         let errs = page_errors(&rp.logs());
@@ -789,13 +874,12 @@ mod tests {
         assert!(pick("S_RETRY").1.cut);
         assert!(pick("[retry 1/1] the link dropped").1.cut);
         assert_eq!(pick("S_DEAD").0, "");
-        assert_eq!(pick("[no call was dispatched]\nx").0, "");
-        assert_eq!(pick("[reply to 1]").0, format!("noted {DONE}"));
+        assert_eq!(pick("[reply to 1]").0, "noted".to_string());
         assert!(pick("S_HANDOFF").0.contains(B) && pick("S_HANDOFF").0.contains("S_SLOWB"));
         assert_eq!(pick("S_ASK").0, ASK);
         assert!(pick("S_JOB").0.contains(EXEC) && pick("S_JOB").0.contains(r#""start""#));
         assert!(pick(r#"S_FILES {"root":"docs"}"#).0.contains(r#""id":"files","root":"docs"}}"#));
-        assert_eq!(pick("anything").0, format!("ok {DONE}"));
+        assert_eq!(pick("anything").0, "ok".to_string());
     }
 
     #[test]

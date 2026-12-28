@@ -13,10 +13,10 @@ use super::*;
 use crate::agent_loop::{run_generation, GenFailure, Generation};
 use crate::model_format::pass::Pass;
 use crate::provider::ProviderReport;
-use crate::tests::{h_bad, h_done};
+use crate::tests::h_bad;
 use futures_util::StreamExt;
 
-const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+const DONE: &str = r#"finished"#;
 /// A foreign call tag: the `default` reader fails the attempt at it.
 use crate::dialect::written::foreign;
 /// A model id of the `default` type.
@@ -576,7 +576,7 @@ async fn running_survives_restart() {
 }
 
 // U8
-/// A thinking-only attempt, a link failure after a reported attempt and a cancelled pass store no
+/// A broken attempt, a link failure after a reported attempt and a cancelled pass store no
 /// assistant row: their counts are `pass.rejected` of the next row's pass, and the sum
 /// over the rows is still the running sum.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -585,8 +585,8 @@ async fn pending_lands_on_next_row() {
     let (kernel, a) = mk_kernel(&tmp, "u_pending").await;
     let p = Metered::new(vec![
         Step::says(DONE, rep(10, 1, None, None)),
-        // a thinking-only attempt and a reported bad attempt, then the link fails
-        Step::says("<think>hmm</think>", rep(20, 2, None, None)),
+        // two reported bad attempts, then the link fails
+        Step::says(foreign(), rep(20, 2, None, None)),
         Step::says(foreign(), rep(30, 3, None, None)),
         Step::link_fails(),
         // a reported bad attempt, then the pass is cancelled mid-stream
@@ -897,12 +897,11 @@ async fn calib_cleared_on_type_change() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_calib").await;
     let state = crate::state::state_for(&kernel, &a);
-    // a qwen model's answer is a `done` call (#795: an answer has a call)
-    let h_done = h_done();
+    let h_done = "finished";
     let p = Metered::new(vec![
         Step::says(DONE, no_usage()),
-        Step::says(&h_done, no_usage()).named_model(QWEN),
-        Step::says(&h_done, no_usage()).named_model("qwen3-14b"),
+        Step::says(h_done, no_usage()).named_model(QWEN),
+        Step::says(h_done, no_usage()).named_model("qwen3-14b"),
     ]);
     answers(&kernel, &a, &p).await;
     assert_eq!(
@@ -938,8 +937,8 @@ async fn pending_lost_on_crash() {
     let (kernel, a) = mk_kernel(&tmp, "u_crash").await;
     let p = Metered::new(vec![
         Step::says(DONE, rep(100, 10, None, None)),
-        // a thinking-only attempt, then the link fails: pending
-        Step::says("<think>x</think>", rep(70, 7, None, None)),
+        // a reported bad attempt, then the link fails: pending
+        Step::says(foreign(), rep(70, 7, None, None)),
         Step::link_fails(),
         Step::says(DONE, rep(200, 20, None, None)),
         Step::says(DONE, rep(300, 30, None, None)),
@@ -1086,6 +1085,38 @@ async fn task_outside_pass() {
             .unwrap(),
         crate::used::Pending::default()
     );
+}
+
+// U20b
+/// #1401: a fold's summary, asked at the end of the chat's own request, is a task: its
+/// counts wait for the next stored row's `pass.task`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fold_summary_asked_in_the_chat_is_counted_as_a_task() {
+    use crate::strategies::fold::{summarize_span, Asking, FoldFail};
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "u_fold_ask").await;
+    let p = Metered::new(vec![Step::says("TITLE\n\nbody", rep(40, 4, None, None))]);
+    let prov: Arc<dyn Provider> = Arc::clone(&p) as Arc<dyn Provider>;
+    let state = crate::state::state_for(&kernel, &a);
+    let rows = vec![
+        json!({"role": "user", "id": 1, "content": "go"}),
+        json!({"role": "user", "id": 2, "content": "more"}),
+    ];
+    let title = fantastic_kernel::test_support::as_agent(a.clone(), async {
+        let pass = Pass::new(prov, &a, &state, &kernel).await;
+        crate::model_format::pass::settled(&pass, Some(&kernel), |p| {
+            match summarize_span(p, &rows, &[0, 1], None, &Asking::defaults(), &rows) {
+                Err(FoldFail::Pending) => Err(crate::model_format::pass::Pending),
+                Ok((title, _, _)) => Ok(title),
+                Err(other) => panic!("{other:?}"),
+            }
+        })
+        .await
+    })
+    .await;
+    assert_eq!(title, "TITLE");
+    let pending = *state.used_pending.lock().unwrap();
+    assert_eq!((pending.task.prompt, pending.task.completion), (40, 4));
 }
 
 // U21
