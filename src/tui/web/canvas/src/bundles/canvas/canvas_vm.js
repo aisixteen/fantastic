@@ -52,6 +52,9 @@ import { zoomAbout } from "../files/drag.js";
 /** How long a toast is shown, ms. */
 export const TOAST_MS = 6000;
 
+/** The raw cell `c`, not hidden when its view is one of `shown` (a Map or a Set of ids). */
+const shownCell = (c, shown) => (shown.has(c?.["id"]) ? { ...c, place: { ...c["place"], hidden: false } } : c);
+
 export class CanvasVM extends ViewModel {
   model = signal(EMPTY);
   docked = signal(EMPTY.docked);
@@ -82,6 +85,10 @@ export class CanvasVM extends ViewModel {
   #coming = null;
   #opening = new Set();
   #toastSeq = 0;
+  // the views this page's `show` is on its way for, and the state reads on their way, each with the views shown since
+  // it was asked: what is older than the `show` still says hidden (`#sent`)
+  #showing = new Map();
+  #reads = new Set();
 
   constructor({ kernel, canvas, bus = null, storage = null, clock = globalThis, width = 1280, pane = { width: 1280, height: 800 } }) {
     super();
@@ -93,7 +100,7 @@ export class CanvasVM extends ViewModel {
     this.mode = signal(readMode(storage, canvas));
     this.width = signal(width);
     this.pane = signal(pane);
-    this.controls = frameControls((payload) => void this.ask(payload));
+    this.controls = frameControls((payload) => void this.#sent(payload));
     this.own(kernel.watch(canvas, (p) => this.heard(p)));
     // COL TAKES THE CAMERA for its own; leaving it gives spatial back what it held before
     this.effect(() => {
@@ -121,7 +128,7 @@ export class CanvasVM extends ViewModel {
 
   /** One of the canvas's events. */
   heard(p) {
-    const r = heard(this.model.value, p);
+    const r = heard(this.model.value, p["type"] === "frame" ? { ...p, cell: shownCell(p["cell"], this.#showing) } : p);
     batch(() => {
       if (r.model !== this.model.value) this.model.value = r.model;
       if (r.remount !== null) this.remount.value = { id: r.remount, n: (this.remount.value?.n ?? 0) + 1 };
@@ -146,10 +153,13 @@ export class CanvasVM extends ViewModel {
 
   /** The canvas's state again (the socket came back). */
   reload() {
+    const since = new Set(this.#showing.keys());
+    this.#reads.add(since);
     void this.kernel.call(this.canvas, { type: "state" }).then((r) => {
+      this.#reads.delete(since);
       if (this.disposed) return;
       try {
-        this.took(r);
+        this.took(Array.isArray(r?.["cells"]) ? { ...r, cells: r["cells"].map((c) => shownCell(c, since)) } : r);
       } catch (e) {
         this.toast(`✕ ${e.message}`);
       }
@@ -355,6 +365,28 @@ export class CanvasVM extends ViewModel {
   }
 
   // ─── inside ───
+
+  // One frame control, sent. A `show` holds against the news older than it (a `state` asked for before it, a `frame`
+  // of a hide before it) until it is answered; a hide sent after it ends that.
+  async #sent(payload) {
+    const { type, id } = payload;
+    if (type === "hide") {
+      this.#showing.delete(id);
+      for (const since of this.#reads) since.delete(id);
+    }
+    if (type !== "show") return this.ask(payload);
+    const mine = {};
+    this.#showing.set(id, mine);
+    for (const since of this.#reads) since.add(id);
+    try {
+      const r = await this.ask(payload);
+      // refused: nothing is shown, so every read says it as it is
+      if (r === null) for (const since of this.#reads) since.delete(id);
+      return r;
+    } finally {
+      if (this.#showing.get(id) === mine) this.#showing.delete(id);
+    }
+  }
 
   async #viewOf(it) {
     for (const id of namedAs(this.model.value, it.path)) if (showsItem(await this.kernel.reflect(id, { tree: "none" }), it)) return id;
