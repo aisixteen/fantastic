@@ -17,8 +17,11 @@
 //! `send` never sends on its own say: it holds an inquiry (confirm) showing the
 //! recipients, subject and text, and sends only when a person answers yes through
 //! `answer_inquiry`; on no it sends nothing and replies `{sent: false}`. A person is the
-//! operator: an answer made by any agent (the asker included) is refused and the
-//! inquiry stays open. The recent sends are kept in memory only: they are gone at restart.
+//! operator, or whoever answers on this agent's own page (the socket opened on this agent,
+//! [`inquiry::answering_page`]): an answer made by any agent (the asker included), over
+//! another wire or on another agent's page is refused and the inquiry stays open. The page
+//! is known by its socket alone, so any program that opens that socket itself counts as the
+//! person. The recent sends are kept in memory only: they are gone at restart.
 //!
 //! Provider sign-in (OAuth, XOAUTH2) is not built here: it waits for the OAuth piece
 //! shared with MCP authorization (#690). The login is read as one [`Login`]; a token
@@ -95,6 +98,22 @@ struct Sent {
 struct Pending {
     pid: TaskId,
     args: verbs::Send,
+}
+
+/// Where the person answered, as a sent mail shows it (`approved_by`).
+#[derive(Clone, Copy)]
+enum By {
+    Operator,
+    MailPage,
+}
+
+impl By {
+    fn as_str(self) -> &'static str {
+        match self {
+            By::Operator => "operator",
+            By::MailPage => "mail page",
+        }
+    }
 }
 
 /// The mail bundle: the sends waiting for an answer, and the recent sends, per agent.
@@ -381,12 +400,12 @@ impl MailBundle {
         id: AgentId,
         kernel: Arc<Kernel>,
         a: verbs::Send,
-        yes: bool,
+        yes: Option<By>,
         done: Done,
     ) {
-        if !yes {
+        let Some(by) = yes else {
             return done(json!({"sent": false})).await;
-        }
+        };
         let m = meta(&kernel, &id);
         let smtp = match endpoint(&m, "smtp", &id) {
             Ok(ep) => ep,
@@ -407,7 +426,7 @@ impl MailBundle {
                     Err(r) => return done(r).await,
                 };
                 let Some(uid) = a.reply_to_uid else {
-                    return me.deliver(&aid, &k, &smtp, &login, a, None, done).await;
+                    return me.deliver(&aid, &k, &smtp, &login, a, None, by, done).await;
                 };
                 let m = meta(&k, &aid);
                 let Some(first) = list_of(&m, "mailboxes").into_iter().next() else {
@@ -450,7 +469,7 @@ impl MailBundle {
                         .await;
                         match thread {
                             Ok(t) => {
-                                me.deliver(&aid2, &k2, &smtp, &login, a, Some(t), done)
+                                me.deliver(&aid2, &k2, &smtp, &login, a, Some(t), by, done)
                                     .await
                             }
                             Err(r) => done(r).await,
@@ -473,6 +492,7 @@ impl MailBundle {
         login: &Login,
         a: verbs::Send,
         thread: Option<(String, Vec<String>)>,
+        by: By,
         done: Done,
     ) {
         let domain = login
@@ -512,7 +532,7 @@ impl MailBundle {
                 to: a.to.clone(),
                 subject: a.subject.clone(),
                 ts: now(),
-                approved_by: Some("operator".to_string()),
+                approved_by: Some(by.as_str().to_string()),
                 message_id: message_id.clone(),
             });
             while q.len() > RECENT {
@@ -538,19 +558,30 @@ impl MailBundle {
         a: verbs::AnswerInquiry,
         person: Settle,
     ) {
-        // Approval is a person's: an operator send has no origin agent. Any agent (the
-        // asker, another AI) answering is refused, and the inquiry stays open.
-        if let Some(who) = current_origin() {
-            let mut r = refusal(
-                rf::NOT_ALLOWED,
-                REFUSALS.render(
-                    "only_a_person",
-                    &[("id", &id.to_string()), ("who", &who.to_string())],
-                ),
-            );
-            rf::with(&mut r, "arg", json!("re"));
-            return person.reply(r);
-        }
+        // Approval is a person's: an operator send has no origin agent, and an answer given
+        // on this agent's own page is noted as that page's. Any agent (the asker, another
+        // AI) answering is refused, and the inquiry stays open.
+        let by = match current_origin() {
+            None => Ok(By::Operator),
+            Some(_) if inquiry::answering_page(kernel).await.as_ref() == Some(id) => {
+                Ok(By::MailPage)
+            }
+            Some(who) => Err(who),
+        };
+        let by = match by {
+            Ok(by) => by,
+            Err(who) => {
+                let mut r = refusal(
+                    rf::NOT_ALLOWED,
+                    REFUSALS.render(
+                        "only_a_person",
+                        &[("id", &id.to_string()), ("who", &who.to_string())],
+                    ),
+                );
+                rf::with(&mut r, "arg", json!("re"));
+                return person.reply(r);
+            }
+        };
         let re = a.re;
         let yes = match &a.answer {
             Answer::Flag(b) => *b,
@@ -603,7 +634,7 @@ impl MailBundle {
         fantastic_kernel::spawn_inherit(async move {
             let k2 = Arc::clone(&k);
             k2.spawn_task(&aid.clone(), "send", async move {
-                me.decided(aid, k, p.args, yes, done).await;
+                me.decided(aid, k, p.args, yes.then_some(by), done).await;
             });
         });
     }

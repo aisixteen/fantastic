@@ -59,6 +59,44 @@ impl fantastic_kernel::Handler for Webby {
     }
 }
 
+/// An agent that takes a person's answer.
+const ASKY: &str = "asky.tools";
+
+fantastic_kernel::stand_in_verbs!(asky_verbs {
+    Answer "answer_inquiry" {},
+    Other "other" {},
+});
+
+/// A stand-in that holds a question: each verb answers `{page}`, the agent whose page the
+/// kernel says made the call.
+struct Asky;
+
+#[async_trait::async_trait]
+impl fantastic_kernel::Handler for Asky {
+    type Call = asky_verbs::Call;
+    fn name(&self) -> &str {
+        "asky"
+    }
+    fn man(&self) -> &'static str {
+        "A test stand-in that takes a person's answer."
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        asky_verbs::VERBS
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        fantastic_kernel::fixture_record!()
+    }
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        _call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<fantastic_kernel::bundle::Reply, fantastic_kernel::bundle::BundleError> {
+        let page = fantastic_kernel::inquiry::answering_page(kernel).await;
+        Ok(Some(json!({"page": page.map(|p| p.0)})))
+    }
+}
+
 /// The page's one line, on `c`.
 fn page_line() -> Value {
     json!({"c": {"call": ["hi", "reflect", "watch"]}})
@@ -83,6 +121,7 @@ fn page_kernel(tmp: &TempDir) -> Arc<Kernel> {
         .register("web_ws.tools", fantastic_web_ws::WebWsBundle);
     kernel.bundles.register(CANVASSY, Webby);
     kernel.bundles.register(WEBBY, Webby);
+    kernel.bundles.register(ASKY, Asky);
     let kernel = Arc::new(kernel);
     let root = Agent::new(
         AgentId::from("kernel_state"),
@@ -328,4 +367,42 @@ async fn a_ws_bridge_leg_socket_is_unchanged() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// WHOSE PAGE ANSWERED (#697): an `answer_inquiry` on a page's socket is known to its
+/// holder as made on the page of the agent the socket was opened on, whichever that is;
+/// the page's other calls are not noted, and neither is an answer on a socket that said a
+/// kernel's `hello`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_is_known_by_the_page_it_was_given_on() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, port, web) = stage(&tmp).await;
+    let made = make(
+        &kernel,
+        json!({"parent_id": "kernel", "handler_module": ASKY, "id": "q"}),
+    )
+    .await;
+    assert_eq!(made["id"], json!("q"), "{made}");
+    // the web host caps its leg: both hold the line
+    for holder in [web.clone(), format!("{web}_ws")] {
+        fantastic_kernel::test_support::grant(&kernel, &holder, "q", json!({"call": ["*"]}));
+    }
+    let answer = json!({"type": "answer_inquiry"});
+    for host in ["q", "c"] {
+        let mut ws = open(port, host).await;
+        let r = call(&mut ws, "a1", "q", answer.clone()).await;
+        assert_eq!(r["data"], json!({"page": host}), "{r}");
+        let r = call(&mut ws, "o1", "q", json!({"type": "other"})).await;
+        assert_eq!(r["data"], json!({"page": null}), "{host}: {r}");
+    }
+    // the same socket address, dialed by a kernel: its frames are read in order, so the
+    // hello is in before the answer
+    let mut ws = open(port, "q").await;
+    push(
+        &mut ws,
+        json!({"type": "hello", "guid": "g-answers", "leg": "far_leg"}),
+    )
+    .await;
+    let r = call(&mut ws, "a1", "q", answer).await;
+    assert_eq!(r["data"], json!({"page": null}), "{r}");
 }
