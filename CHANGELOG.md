@@ -5,6 +5,11 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed, terminal UI: with the root agent selected it read the kernel's log without a pause, about a thousand times a second, and every read added rows to that log.
+- Fixed, terminal UI (#512): the `@` and `/` palettes draw their last option; with one match nothing was shown.
+- Fixed, canvas (#222): the folders open in a file tree are open again after a page reload.
+- Fixed (#1330): a refusal names an infinite or not-a-number value `float`; it said `int`.
+- Internal (#760, #1251, #351): the check for new prose reads the terminal UI's shared crates; new end-to-end tests for the terminal's keys, small promises of the page, a missing folder, images on two more providers and a question answered from an MCP client.
 - Fixed, canvas (#994): a chat view that is mounted again draws new rows, and one that went writes nothing more. The page had stopped updating until a reload.
 - Internal (#923, #515): the page's logic lives in state modules with unit tests, with one end-to-end check for each control; a chat's embedded card and a canvas cell show an agent the same way, a refusal included.
 - Changed (#1321): one rule prices a request in a provider's `usage` and on the chat's rows: a cache count the record has no price for costs the input price. A chat row that said "unpriced" for want of a cache price now shows a cost, and with only one of the two cache prices set, `usage` applies that one.
