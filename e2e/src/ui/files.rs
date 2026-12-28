@@ -5,7 +5,8 @@ use super::js::lit;
 use super::Q;
 
 /// What the page shows: the answer and its buttons, the card, the chat's place and draft, the opened file's preview
-/// (`file`: the one preview with a Back that is drawn), and the browser's history.
+/// (`file`: the one preview with a Back that is drawn; of a text its first line, `code`, and the first and the last line in
+/// view, `lines`), and the browser's history.
 pub const STATE: &str = r#"(() => {
   const q = (s) => opt(() => all([s])) ?? [];
   const vis = (e) => seen(e) === '';
@@ -16,6 +17,9 @@ pub const STATE: &str = r#"(() => {
   const root = back.length ? back[0].getRootNode() : null;
   const img = root ? root.querySelector('.pv-img img') : null;
   const t = (s) => root.querySelector(s)?.textContent ?? '';
+  const scroll = root ? root.querySelector('.pv-scroll') : null;
+  const code = root ? root.querySelector('[data-part="preview-code"]') : null;
+  const row = code ? code.offsetHeight / (code.textContent.split('\n').length - 1) : 0;
   return {
     answer: msgs.length ? msgs.at(-1).textContent : '',
     opens: q('[data-part="file-open"]').map((b) => [b.textContent, b.dataset.path]),
@@ -25,6 +29,7 @@ pub const STATE: &str = r#"(() => {
     chat: dlg ? {seen: vis(dlg), top: Math.round(dlg.scrollTop), box: box(dlg)} : null,
     draft: text ? text.value : null,
     file: root ? {pos: t('[data-part="preview.pos"]'), name: t('.pv-name'), img: !!img && img.naturalWidth > 0, pdf: !!root.querySelector('object.pv-pdf'), md: !!root.querySelector('[data-part="preview-markdown"]'),
+      code: code ? code.textContent.split('\n')[0] : null, lines: scroll && row > 0 ? [Math.floor(scroll.scrollTop / row) + 1, Math.ceil((scroll.scrollTop + scroll.clientHeight) / row)] : null,
       says: [...root.querySelectorAll('.pv-card, .pv-note:not([hidden]), .pv-body > div')].map((e) => e.textContent).join(' | ').slice(0, 300), box: box(back[0].closest('.preview-view') ?? back[0])} : null,
     list: {inner: q('[data-part="file:out/inner.txt"]').filter(vis).length, out: q('[data-part="file:out"]').map((e) => e.getAttribute('aria-selected'))[0] ?? null},
     entry: !!(history.state && history.state.fantasticFile === true), len: history.length, width: innerWidth,
@@ -40,6 +45,13 @@ pub const PAGE_AGAIN: &str =
 pub fn click(part: &str, n: usize) -> String {
     let sel = lit(&Q::part(part).css());
     format!("(() => {{ const e = all([{sel}]).filter((x) => seen(x) === '')[{n}]; if (!e) throw new Error('no drawn {part} #{n}'); hit(e); e.click(); return true; }})()")
+}
+
+/// The `n`th drawn element of part `part` scrolled into view, where a [`click`] reaches it.
+#[must_use]
+pub fn into_view(part: &str, n: usize) -> String {
+    let sel = lit(&Q::part(part).css());
+    format!("(() => {{ const e = all([{sel}]).filter((x) => seen(x) === '')[{n}]; if (!e) throw new Error('no drawn {part} #{n}'); e.scrollIntoView({{block: 'center'}}); return true; }})()")
 }
 
 /// The chat scrolled to `top`.

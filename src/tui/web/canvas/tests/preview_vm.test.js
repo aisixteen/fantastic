@@ -258,3 +258,100 @@ test("the preview pinned to the opened file shows Back and its place among the c
   assert.equal(pinned.header.value.nav, null);
   for (const vm of [pinned, other, following]) vm.dispose();
 });
+
+// ─── a file opened at a line (#1374) ───────────────────────────────
+
+/** A preview pinned to `path`, and `ask(line)`: the canvas says that file was opened, at `line` when given. */
+function pinnedTo(path, b = disk()) {
+  const { vm, files } = preview(b, { pinned: path });
+  const ask = (line) => {
+    files.opened.value = { path, among: [path], at: 0, ...(line === undefined ? {} : { line }) };
+  };
+  return { vm, files, ask };
+}
+
+test("a text file opened at a line says its row, whether its text came before or after; past the end it is the last row; no line moves nothing", async () => {
+  const early = pinnedTo("a.txt");
+  // opened before the text is here
+  early.ask(2);
+  assert.equal(early.vm.at.value, null, "nothing to scroll yet");
+  await settle();
+  assert.deepEqual(early.vm.at.value, { row: 1, rows: 3 });
+  early.vm.dispose();
+  const { vm, ask } = pinnedTo("a.txt");
+  await settle();
+  ask();
+  await settle();
+  assert.equal(vm.at.value, null, "opened with no line");
+  ask(99);
+  await settle();
+  const last = vm.at.value;
+  assert.deepEqual(last, { row: 2, rows: 3 });
+  // the same line asked for again is shown again
+  ask(99);
+  await settle();
+  assert.deepEqual(vm.at.value, last);
+  assert.notEqual(vm.at.value, last, "a new object: the view scrolls again");
+  vm.dispose();
+});
+
+test("the line is shown once for each time it was asked: a change on disk does not go back to it", async () => {
+  const b = disk();
+  const { vm, ask } = pinnedTo("a.txt", b);
+  ask(2);
+  await settle();
+  const at = vm.at.value;
+  b.put("a.txt", "zero\none\ntwo\n");
+  await settle();
+  assert.equal(vm.body.value.text, "zero\none\ntwo\n");
+  assert.equal(vm.at.value, at);
+  vm.dispose();
+});
+
+test("a Markdown file opened at a line is shown as its source at it; opened with none it is drawn as before", async () => {
+  const { vm, ask } = pinnedTo("docs/readme.md");
+  ask();
+  await settle();
+  assert.equal(vm.body.value.k, "markdown");
+  ask(1);
+  await settle();
+  assert.equal(vm.body.value.k, "text");
+  assert.deepEqual(vm.header.value.sourceChip, { active: true });
+  assert.deepEqual(vm.at.value, { row: 0, rows: 2 });
+  vm.dispose();
+});
+
+test("a large file opened at a line shows the page that holds it; past the end, its last page", async () => {
+  const b = disk();
+  b.put("big.txt", Array.from({ length: 150_500 }, (_, i) => `line ${i + 1}\n`).join(""));
+  const { vm, ask } = pinnedTo("big.txt", b);
+  ask(2042);
+  await settle();
+  assert.match(vm.body.value.label, /^page 3\//);
+  assert.deepEqual(vm.at.value, { row: 41, rows: 1000 });
+  assert.equal(vm.body.value.text.split("\n")[vm.at.value.row], "line 2042");
+  ask(9_999_999);
+  await settle();
+  assert.match(vm.body.value.label, /^page 151\/151 /);
+  assert.equal(vm.body.value.text.split("\n")[vm.at.value.row], "line 150500");
+  vm.dispose();
+});
+
+test("a picture, a PDF, a binary and a folder ignore the line; so does a preview that is not the opened file's", async () => {
+  for (const path of ["pic.png", "docs/prd.pdf", "a.zip", "docs"]) {
+    const { vm, ask } = pinnedTo(path);
+    await settle();
+    const body = vm.body.value;
+    ask(3);
+    await settle();
+    assert.equal(vm.at.value, null, path);
+    assert.equal(vm.body.value, body, path);
+    vm.dispose();
+  }
+  const { vm, files } = preview();
+  files.select({ path: "a.txt", agent: null });
+  files.opened.value = { path: "a.txt", among: ["a.txt"], at: 0, line: 2 };
+  await settle();
+  assert.equal(vm.at.value, null, "it follows the tree");
+  vm.dispose();
+});

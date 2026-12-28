@@ -521,7 +521,8 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String,
     job_row(rig, pg, r, info, tag).await?;
     served(rig, pg, r, info, tag).await?;
     cut_names(rig, pg, r, info, tag).await?;
-    resized(rig, pg, r, info, tag).await
+    resized(rig, pg, r, info, tag).await?;
+    by_key(pg, r, info, tag).await
 }
 
 /// A file's name the list cuts at its default width.
@@ -595,6 +596,36 @@ async fn resized(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, V
     r.set(&format!("{tag}: 12c dragged left it is narrower"), narrower);
     ui.sidebar().edge().drag_by(60.0, 0.0).await?;
     pg.until_fn(10.0, || async { Ok(now().await? == first) }).await?;
+    Ok(())
+}
+
+/// Part 13 (#1366): the keyboard hides the kernels part and shows it again. Its control keeps the focus where it then
+/// stands, at the left of the agents' title row, so the same key does both; hidden, the part takes no width.
+async fn by_key(pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+    let ui = Ui::new(pg);
+    let sidebar = ui.sidebar();
+    let (kernels, agents) = (sidebar.toggle("kernels"), sidebar.toggle("agents"));
+    let (slot, pane) = (ui.at(&[Q::of("kernels", "slot")]), ui.canvas().pane());
+    // the kernels part is shown or not, with the focus on its control
+    let turned = |on: bool| {
+        let (sidebar, kernels) = (&sidebar, &kernels);
+        async move { Ok::<_, fantastic_e2e::Error>(sidebar.shown("kernels").await? == Some(on) && kernels.eval("(e) => e === focused()").await?.as_bool() == Some(true)) }
+    };
+    let wide = || async { Ok::<_, fantastic_e2e::Error>([slot.rect().await?.map_or(-1.0, |b| b.w.round()), pane.rect().await?.map_or(-1.0, |b| b.w.round())]) };
+    let first = wide().await?;
+    kernels.focus().await?;
+    pg.enter().await?;
+    let hid = pg.until_fn(10.0, || async { Ok(turned(false).await? && wide().await?[0] == 0.0) }).await?;
+    let hidden = wide().await?;
+    let (k, a, name) = (kernels.rect().await?, agents.rect().await?, kernels.attr("aria-label").await?);
+    info.insert("by_key: hidden".into(), json!({"first": first, "hidden": hidden, "control": name}));
+    let beside = matches!((k, a), (Some(k), Some(a)) if k.x.round() == 0.0 && k.w > 0.0 && (k.x + k.w - a.x).abs() <= 1.0 && k.y == a.y);
+    // the part's width and the line after it
+    let freed = first[0] > 0.0 && (hidden[1] - first[1] - first[0] - 1.0).abs() <= 1.0;
+    r.set(&format!("{tag}: 13a Enter on the kernels' control hides the part: it takes no width, and the control stands at the left of the agents' title row with the focus"), hid && freed && beside && name.as_deref() == Some("Show kernels"));
+    pg.enter().await?;
+    let back = pg.until_fn(10.0, || async { Ok(turned(true).await? && wide().await? == first) }).await?;
+    r.set(&format!("{tag}: 13b Enter again shows it as it was"), back);
     Ok(())
 }
 

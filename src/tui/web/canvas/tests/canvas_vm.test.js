@@ -398,6 +398,25 @@ test("a renderer asks to open a path: a file opens beside the chat with its card
   assert.equal(vm.opened.value, null);
 });
 
+test("a path opened with a line: the opened file holds it; the same line asked for again is a new open; the card's next file has none", async () => {
+  const { vm, came } = withFiles();
+  vm.select("chat");
+  came("src/run.py");
+  came("notes.md");
+  const among = ["src/run.py", "notes.md"];
+  await vm.openPath({ path: "src/run.py", among, line: 42 }, async () => "never");
+  const first = vm.opened.value;
+  assert.deepEqual([first.path, first.line], ["src/run.py", 42]);
+  await vm.openPath({ path: "src/run.py", among, line: 42 }, async () => "never");
+  assert.equal(vm.opened.value.line, 42);
+  assert.notEqual(vm.opened.value, first, "asked for again: its preview is told again");
+  await vm.openAmong("notes.md", async () => "never");
+  assert.equal("line" in vm.opened.value, false);
+  // opened again with no line
+  await vm.openPath({ path: "src/run.py", among }, async () => "never");
+  assert.equal("line" in vm.opened.value, false);
+});
+
 test("wide, a folder shown in the file list opens no overlay: the lists are beside the canvas", async () => {
   const { vm } = withFiles();
   await vm.openPath({ path: "plots", dir: true }, async () => "never");

@@ -250,8 +250,8 @@ export class CanvasVM extends ViewModel {
   /** The agents list, or a chat's Open button, opens the file or folder `it`: the view of it this canvas has, else the
    *  one `make(it)` makes, is shown once its cell is here, unless the person picked something else meanwhile. Asked for
    *  again while it opens, it is the same one. A FILE is the opened file from then (#1374), with what the pane showed
-   *  before it: `how` is {beside, among, at} (`beside`: opened from a chat, so it stands beside that chat where the pane
-   *  is wide enough, and fit's pick stays the chat; `among`: the files of the card, for next and previous). Returns the
+   *  before it: `how` is {beside, among, line} (`beside`: opened from a chat, so it stands beside that chat where the pane
+   *  is wide enough, and fit's pick stays the chat; `among`: the files of the card, for next and previous; `line`: the line its preview shows). Returns the
    *  id to flash, or null. */
   async open(it, make, how = {}) {
     const key = `${it.kind}:${it.path}`;
@@ -270,8 +270,8 @@ export class CanvasVM extends ViewModel {
     }
   }
 
-  /** A renderer asks to open a path (`ctx.page.open({path, dir?, among?})`, #1374). A file opens beside the chat that
-   *  asked (`open`); a folder is shown in the page's file list: the agents list is told (`show_dir`), and under 768px
+  /** A renderer asks to open a path (`ctx.page.open({path, dir?, among?, line?})`, #1374). A file opens beside the chat
+   *  that asked (`open`), at `line` when it is text; a folder is shown in the page's file list: the agents list is told (`show_dir`), and under 768px
    *  the lists open over the column. Returns the id to flash, or null. */
   async openPath(t, make) {
     const ask = pathAsk(t);

@@ -1,13 +1,32 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bare } from "./markdown_ast.js";
-import { HIGHLIGHT_MAX, PAGE_LINES, TEXT_MAX, extOf, human, modeFor, refine, refused, targetOf, wheelBy, zoomed, imageStyle } from "../src/bundles/preview/preview_model.js";
+import { HIGHLIGHT_MAX, PAGE_LINES, TEXT_MAX, extOf, human, modeFor, placeOfLine, refine, refused, rowsOf, scrollTopOf, targetOf, wheelBy, zoomed, imageStyle } from "../src/bundles/preview/preview_model.js";
 import { parseInline, parseMarkdown, renderMarkdown, linkKind, resolveRel, dirOf } from "../src/bundles/markdown/markdown.js";
 import { langOf, tokens } from "../src/bundles/markdown/highlight.js";
 
 // THE PREVIEWER'S PURE MODELS (read only): the mode of a path, the
 // markdown parser and renderer (through a tiny DOM that records what was made)
 // and the highlighter.
+
+// #1374: a file opened at a line
+test("preview model: a line is a page and a row of it; past the end it is the last line, before the start the first", () => {
+  assert.deepEqual(placeOfLine(1, 3), { page: 0, row: 0 });
+  assert.deepEqual(placeOfLine(3, 3), { page: 0, row: 2 });
+  assert.deepEqual(placeOfLine(900, 3), { page: 0, row: 2 });
+  assert.deepEqual(placeOfLine(1, 0), { page: 0, row: 0 }, "an empty file");
+  assert.deepEqual(placeOfLine(PAGE_LINES, 5000, PAGE_LINES), { page: 0, row: PAGE_LINES - 1 });
+  assert.deepEqual(placeOfLine(PAGE_LINES + 1, 5000, PAGE_LINES), { page: 1, row: 0 });
+  assert.deepEqual(placeOfLine(99999, 2 * PAGE_LINES + 5, PAGE_LINES), { page: 2, row: 4 });
+  assert.deepEqual([rowsOf("one\ntwo"), rowsOf("one\ntwo\n"), rowsOf("")], [2, 3, 1]);
+});
+
+test("preview model: the row stands in the middle of the box; for the first rows and the last ones the browser stops at the text's ends", () => {
+  // 100 rows of 20 px in a box of 400 px: it scrolls from 0 to 1600
+  assert.equal(scrollTopOf({ row: 49, rows: 100 }, 2000, 400), 790);
+  assert.ok(scrollTopOf({ row: 0, rows: 100 }, 2000, 400) < 0);
+  assert.ok(scrollTopOf({ row: 99, rows: 100 }, 2000, 400) > 2000 - 400);
+});
 
 // #1398: the zoomed picture has both its sides and fills them; at the fitted size the page's style alone sizes it
 test("preview model: a zoomed picture is given both sides of its fitted size times the zoom and fills that box; fitted, it has no style of its own", () => {

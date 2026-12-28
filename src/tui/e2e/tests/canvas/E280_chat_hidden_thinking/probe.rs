@@ -8,7 +8,7 @@
 //! vLLM for E281, E298, E305, E307 and E350), and every case's chats with their providers seeded as records at once
 //! (distinct ids: a chat's provider at a stub is a record no call makes). The cases are the
 //! `cases:` of its `test.yaml`, in that order, each under its own budget (its old
-//! `limits.seconds`). Each case is reset through calls, never by a restart: what the last case
+//! `limits.seconds`), E307 last: it restarts the host. Each case is reset through calls, never by a restart: what the last case
 //! made on the canvas goes (the canvas's children against the launch's) and every cell but the
 //! case's own chats is hidden (they share rects: a real click lands on the case's own); each case
 //! closes its page with the origin's storage cleared ([`reset::clear_page`]), so the next one
@@ -21,8 +21,8 @@
 //! | E298 | a chat's embed cards for a terminal and a chat, live and after a socket drop; an agent the page may not view says one reason as a card and as a cell (#515) | chat_e298, other_e298; term_e298 made by a page `create`; sealed_e298, a store at the root |
 //! | E304 | each pass's cost and the head total; nothing for an unpriced chat (#970) | chat_e304, chat_e304u |
 //! | E305 | Markdown and math drawn in a message and in a file's preview (#1353), per run | chat_e305_wide, chat_e305_narrow, chat_e305_webkit; the file view md_e305 |
-//! | E307 | the files an answer names open from the chat, with a way back (#1374), per run | chat_e307_wide, chat_e307_narrow, chat_e307_webkit; the file views its page makes |
 //! | E350 | an answer cut at the output limit with nothing dispatched: its words, then the error, also after a reload (#1320) | chat_e350 |
+//! | E307 | the files an answer names open from the chat, with a way back, also after a kernel restart (#1374), per run | chat_e307_wide, chat_e307_narrow, chat_e307_webkit; the file views its page makes |
 
 #[path = "case.rs"]
 mod e280;
@@ -69,8 +69,8 @@ const CASES: [(&str, f64); 7] = [
     ("E298", 150.0),
     ("E304", 120.0),
     ("E305", 180.0),
-    ("E307", 240.0),
     ("E350", 120.0),
+    ("E307", 240.0),
 ];
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();

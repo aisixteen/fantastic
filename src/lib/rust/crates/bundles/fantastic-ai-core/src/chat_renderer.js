@@ -1652,7 +1652,7 @@ export class ChatVM extends ViewModel {
     return Promise.resolve().then(() => page.picture(path)).then((r) => r || null, () => null);
   }
 
-  /** Open a file or a folder of the page's file list (`{path, dir?, among?}`): the page's to do, on the person's click. */
+  /** Open a file or a folder of the page's file list (`{path, dir?, among?, line?}`): the page's to do, on the person's click. */
   openPath(target) {
     try {
       this.page.open(target);
@@ -1801,7 +1801,8 @@ export function render(root, vm) {
   // an Open button beside it (a folder too: it opens in the file list), a code block a row of them under its text, and
   // an answer that names two files or more a card of them under it. The paths are found as the text is drawn and
   // asked of the page (`vm.statPaths`); the stored text stays as it is, and a copy leaves the buttons out (`unread`).
-  // Anything the list does not name stays plain text. Nothing opens but on a click.
+  // Anything the list does not name stays plain text. Nothing opens but on a click. A path written with a line
+  // (`run.py:42`) opens at it, from the card at the first line the answer names for that file.
   const putAfter = (e, n) => {
     const p = e.parentNode, kids = p.childNodes || p.children;
     p.insertBefore(n, kids[Array.prototype.indexOf.call(kids, e) + 1] || null);
@@ -1856,7 +1857,8 @@ export function render(root, vm) {
       shows.forEach((show) => show(false));
     });
   };
-  const openButton = (st, label, among) => {
+  const fileAt = (st, among, line) => (line === undefined ? { path: st.path, among: among } : { path: st.path, among: among, line: line });
+  const openButton = (st, label, among, line) => {
     const b = el("button", "file-open", label);
     b.type = "button";
     b.dataset.part = "file-open";
@@ -1864,7 +1866,7 @@ export function render(root, vm) {
     b.title = st.dir ? "show this folder in the file list" : "open " + st.path;
     b.onclick = (ev) => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
-      vm.openPath(st.dir ? { path: st.path, dir: true } : { path: st.path, among: among });
+      vm.openPath(st.dir ? { path: st.path, dir: true } : fileAt(st, among, line));
     };
     return unread(b);
   };
@@ -1883,18 +1885,23 @@ export function render(root, vm) {
         if (st && !st.dir && !files.some((x) => x.path === st.path)) files.push(st);
       });
       const among = files.map((st) => st.path);
+      const lines = new Map();
+      sites.forEach((s) => s.found.forEach((f) => {
+        const st = by.get(f.path);
+        if (st && f.line !== undefined && !lines.has(st.path)) lines.set(st.path, f.line);
+      }));
       sites.forEach((s) => {
         const there = s.found.filter((f) => by.get(f.path));
         if (!there.length) return;
         if (String(s.e.tagName).toLowerCase() === "pre") {
           const row = unread(el("div", "file-row"));
-          there.forEach((f) => row.appendChild(openButton(by.get(f.path), "Open: " + (lastName(by.get(f.path).path) || f.path) + (f.line !== undefined ? ":" + f.line : ""), among)));
+          there.forEach((f) => row.appendChild(openButton(by.get(f.path), "Open: " + (lastName(by.get(f.path).path) || f.path) + (f.line !== undefined ? ":" + f.line : ""), among, f.line)));
           s.e.appendChild(row);
           return;
         }
         let at = s.e;
         there.forEach((f) => {
-          const b = openButton(by.get(f.path), "Open", among);
+          const b = openButton(by.get(f.path), "Open", among, f.line);
           putAfter(at, b);
           at = b;
         });
@@ -1910,7 +1917,7 @@ export function render(root, vm) {
         b.dataset.part = "files-file";
         b.dataset.path = st.path;
         b.title = st.path;
-        b.onclick = () => vm.openPath({ path: st.path, among: among });
+        b.onclick = () => vm.openPath(fileAt(st, among, lines.get(st.path)));
         if (st.picture === true && shows.length < CARD_PICTURES) shows.push(smallPicture(b, st));
         card.appendChild(b);
       });
