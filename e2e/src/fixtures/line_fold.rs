@@ -306,6 +306,26 @@ impl Rig {
         Ok(())
     }
 
+    /// Set fields of the chat's record.
+    ///
+    /// # Errors
+    /// A transport failure.
+    pub async fn update(&mut self, fields: Value) -> Result<()> {
+        let root = self.hk.root_id.clone();
+        let mut call = json!({"type": "update_agent", "id": AI});
+        if let (Some(m), Some(f)) = (call.as_object_mut(), fields.as_object()) {
+            m.extend(f.clone());
+        }
+        let r = self.hk.send(&root, call).await?;
+        if r["updated"] != true {
+            self.need(
+                false,
+                format!("the chat's record takes {fields}: {}", short(&r, 200)),
+            );
+        }
+        Ok(())
+    }
+
     async fn window(&mut self, w: u64) -> Result<()> {
         let root = self.hk.root_id.clone();
         let r = self
