@@ -100,7 +100,8 @@ pub struct AiRecord {
     /// A row id: the row that ends the stable prefix; it and every row before it are pinned.
     #[schemars(range(min = 1))]
     pub cache_primer_until: Option<i64>,
-    /// How many times a pass whose link dropped is retried before it fails, with a 2 s, 4 s, 8 s backoff; 0 = off.
+    /// How many times a pass whose link dropped is retried before it fails, with a 2 s, 4 s, 8 s backoff,
+    /// or the wait the server states when that is longer (up to 120 s); 0 = off.
     #[schemars(range(min = 0, max = 5), default = "default_transport_retries")]
     pub transport_retries: Option<i64>,
     /// A system block that REPLACES the whole default one, including the how-to that teaches calls: write `{howto}` in it to keep the call grammar, `{self}` for this agent's identity, `{store}` for its memory store id; null = the default. An edit applies when the chat restarts.

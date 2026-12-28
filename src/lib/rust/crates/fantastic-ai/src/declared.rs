@@ -328,7 +328,7 @@ pub struct ImageRef {
     pub media_type: String,
 }
 
-/// One stateless completion pass: no memory, no calls, no conversation kept. Each content token is emitted on this agent's stream as {type:'provider_token', rid, text}. Returns {rid, model, prompt_tokens, completion_tokens, stop_reason, text} — `text` the whole answer, what the caller reads — or {rid, error, transport}.
+/// One stateless completion pass: no memory, no calls, no conversation kept. Each content token is emitted on this agent's stream as {type:'provider_token', rid, text}. Returns {rid, model, prompt_tokens, completion_tokens, stop_reason, text} — `text` the whole answer, what the caller reads — or {rid, error, kind, reason, retry_after, text}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Complete {
