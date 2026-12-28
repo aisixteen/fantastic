@@ -430,9 +430,6 @@ fold: member row {id} has no int id
 @@ folds.no_member
 fold: a fold needs at least one member
 
-@@ folds.elided
-{head} …[{count} chars elided]… {tail}
-
 @@ helper_unanswered
 a helper's task request was left unanswered
 

@@ -760,7 +760,7 @@ async fn folds_at_a_small_window_and_every_pass_answers() {
             .unwrap_or("")
             .trim_start()
             .to_string();
-        if all.contains("FOLD this finished piece of work") {
+        if all.contains("Write a summary of a part of our conversation") {
             Some(S8_SUMMARY.to_string())
         } else if last.starts_with("You are rebuilding your own working context") {
             seen.fetch_add(1, Ordering::SeqCst);
@@ -905,9 +905,12 @@ async fn summarize_fold_reports_an_unplaceable_span_before_it_summarizes() {
         self_id: &backend,
         kernel: &kernel,
         client_id: "cli",
+        marks: crate::context::Marks::of(crate::constants::FOLD_THRESHOLD),
+        fold_over: 3200,
+        asking: crate::strategies::fold::Asking::defaults(),
     };
     let out = as_agent(backend.clone(), async {
-        crate::strategies::fold::summarize_fold(&ctx, &rows, &[0, 1])
+        crate::strategies::fold::summarize_fold(&ctx, &rows, &[0, 1], &rows)
     })
     .await;
     match out {
@@ -947,6 +950,9 @@ async fn a_strip_of_one_notice_without_a_pid_leaves_the_later_ones_whole() {
         self_id: &backend,
         kernel: &kernel,
         client_id: "cli",
+        marks: crate::context::Marks::of(crate::constants::FOLD_THRESHOLD),
+        fold_over: 3200,
+        asking: crate::strategies::fold::Asking::defaults(),
     };
     // the second projection starts from what the first one kept
     for _ in 0..2 {

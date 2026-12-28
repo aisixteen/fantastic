@@ -1,1 +1,3 @@
-FOLD this finished piece of work in AT MOST ~{budget} tokens. First line: a one-sentence title (what it was and how it ended). Then a blank line. Then these 
+Write a summary of a part of our conversation, in at most ~{budget} tokens: from the message that begins "{from}" to the message that begins "{to}", which stands {after} messages before this one. Leave out what comes after it.
+
+First line: a one-sentence title (what it was and how it ended). Then a blank line. Then these 

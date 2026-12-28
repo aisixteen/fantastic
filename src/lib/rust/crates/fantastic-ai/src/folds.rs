@@ -23,8 +23,7 @@
 
 use crate::row::{values, AsRow};
 use crate::tool_parse::calls_of;
-use fantastic_bundle::py_json_dumps;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// The opener a fold row's rendered content carries: the grammar's `headers.fold`.
@@ -32,8 +31,6 @@ use std::collections::{HashMap, HashSet};
 pub fn fold_tag() -> &'static str {
     crate::route::header::fold_open(crate::grammar::Grammar::shipped())
 }
-
-pub use crate::constants::SUMMARY_INPUT_CAP;
 
 /// A row's `id`, when it has one.
 #[must_use]
@@ -461,46 +458,6 @@ pub fn level<R: AsRow>(rows: &[R], fold_row: &Value) -> i64 {
         }
     }
     best + 1
-}
-
-/// What the summarizer reads. CAPPED per row and in total: a chain with big
-/// inline rows would otherwise make the fold call itself the reply that does
-/// not fit.
-#[must_use]
-pub fn chain_text<R: AsRow>(rows: &[R], chain: &[usize]) -> String {
-    let per = (SUMMARY_INPUT_CAP / chain.len().max(1)).max(400);
-    let items: Vec<Value> = chain
-        .iter()
-        .map(|&i| {
-            let row = rows[i].stored();
-            let c = row_content(row);
-            let chars: Vec<char> = c.chars().collect();
-            let text = if chars.len() > per {
-                // `c[: per // 2] + … + c[-per // 2 :]`: `-per // 2` FLOORS,
-                // so the tail is `(per + 1) / 2` — one longer than the head when
-                // `per` is odd. Halving both ends dropped a character.
-                let head_n = per / 2;
-                let tail_n = per.div_ceil(2);
-                let head: String = chars[..head_n].iter().collect();
-                let tail: String = chars[chars.len() - tail_n..].iter().collect();
-                crate::REFUSALS.render(
-                    "folds.elided",
-                    &[
-                        ("head", &head),
-                        ("count", &(chars.len() - per).to_string()),
-                        ("tail", &tail),
-                    ],
-                )
-            } else {
-                c.to_string()
-            };
-            json!({"role": row_role(row), "id": row_id(row), "content": text})
-        })
-        .collect();
-    // `json.dumps(items, ensure_ascii=False, default=str)[:CAP]` — the
-    // separators are `, `/`: `, non-ASCII rides RAW, and the cut is code points.
-    let s = py_json_dumps(&Value::Array(items), false, None);
-    s.chars().take(SUMMARY_INPUT_CAP).collect()
 }
 
 /// The title of the first reply tag in a rendered row (wherever it stands: a row may open

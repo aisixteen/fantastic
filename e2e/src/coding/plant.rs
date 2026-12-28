@@ -16,7 +16,7 @@
 //! would grow the next dump by the whole store each time.
 
 use super::arm::{arm_can, record_of, ArmDef};
-use super::measure::{budget, measure_system, view_tokens, Sys, FOLD_AT, NOTICE_ENVELOPE_RESERVE};
+use super::measure::{budget, measure_system, view_tokens, Sys, FOLD_THRESHOLD};
 use crate::agentic::common::Rig;
 use crate::ai::memstore;
 use crate::ai::toolparse::send_routed;
@@ -272,8 +272,9 @@ async fn fit_planted(
         record_of(def, window),
     )
     .await?;
-    let body_of = |w: i64| budget(w, output_reserve) - sys_tok - NOTICE_ENVELOPE_RESERVE;
-    let mut trigger = (body_of(window) as f64 * FOLD_AT) as i64;
+    // the body's tokens past which the whole prompt is over the threshold
+    let trigger_of = |w: i64| budget(w, output_reserve) * FOLD_THRESHOLD / 100 - sys_tok;
+    let mut trigger = trigger_of(window);
     let (lo, hi) = band;
     let ratio = |rows: &[Value], trigger: i64| view_tokens(rows) as f64 / trigger as f64;
     let before = ratio(rows, trigger);
@@ -281,16 +282,16 @@ async fn fit_planted(
         // OVER: AUTOSIZE THE WINDOW — the planted content and its needles stay whole;
         // the window grows until the past sits mid-band.
         let size = view_tokens(rows);
-        let want_body = (size as f64 / (((lo + hi) / 2.0) * FOLD_AT)) as i64;
-        let mut w = want_body + sys_tok + NOTICE_ENVELOPE_RESERVE;
-        while body_of(w) < want_body {
+        let want = (size as f64 / ((lo + hi) / 2.0)) as i64;
+        let mut w = (want + sys_tok) * 100 / FOLD_THRESHOLD + output_reserve;
+        while trigger_of(w) < want {
             w += 256;
         }
         fit_windows()
             .lock()
             .expect("fit windows")
             .insert(aid.to_string(), w);
-        trigger = (body_of(w) as f64 * FOLD_AT) as i64;
+        trigger = trigger_of(w);
         println!(
             "     fit[{aid}]: planted {before:.2}× the fold trigger at window {window} → window {w}: {:.2}× (band {lo:?}–{hi:?}, system {sys_tok})",
             ratio(rows, trigger)

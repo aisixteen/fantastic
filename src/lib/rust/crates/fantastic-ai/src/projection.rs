@@ -7,7 +7,9 @@
 //! request carries it unchanged (#868).
 
 use crate::constants::{BUDGET_FLOOR, NOTICE_ENVELOPE_RESERVE};
-use crate::context::{budget as agent_budget, recent_n as cfg_recent_n, resolve_context_window};
+use crate::context::{
+    budget as agent_budget, marks as cfg_marks, recent_n as cfg_recent_n, resolve_context_window,
+};
 use crate::events::to_caller;
 use crate::helpers::{agent_meta, now_secs};
 use crate::machine::{anchor_old_images, context_notice};
@@ -23,15 +25,15 @@ use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-pub use crate::constants::{RECALL_EVERY, TRIGGER};
+pub use crate::constants::RECALL_EVERY;
 
-/// The body a compaction keeps: the WHOLE prompt (system block included) lands at `LOW`
-/// of the window, the frame TRIGGER fires in. A body landing at `LOW` of the body budget
+/// The body a compaction keeps: the WHOLE prompt (system block included) lands at `low`
+/// of the window ([`crate::context::Marks::low`]), the frame the trigger fires in. A body landing at `LOW` of the body budget
 /// left the whole prompt at `LOW` + 0.4 × the system block, a few hundred tokens under
 /// TRIGGER on a small window: the next pass compacted again, and each compaction
 /// rewrites the summary near the head, so the prompt cache missed every other pass.
-pub(crate) fn landing(window: i64, sys_tokens: i64) -> i64 {
-    ((window as f64 * crate::constants::LOW) as i64 - sys_tokens).max(0)
+pub(crate) fn landing(window: i64, sys_tokens: i64, low: f64) -> i64 {
+    ((window as f64 * low) as i64 - sys_tokens).max(0)
 }
 
 /// `round(x, 3)` — how the calibration is reported.
@@ -365,15 +367,17 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         .map(|a| a.len() as i64)
         .sum();
     let images_over = max_images.is_some_and(|n| image_count > n);
+    // THE CHAT'S OWN THRESHOLD (`fold_threshold`), read at every pass
+    let marks = cfg_marks(&meta);
     let unfired = |messages: Vec<Value>| {
         *state.projection.lock().expect("projection poisoned") = Some(json!({
             "fired": false,
-            "trigger": TRIGGER,
+            "trigger": marks.trigger,
             "calibration": round3(calib),
         }));
         Fitted::Unfired(messages)
     };
-    if !images_over && total(&messages) <= (b as f64 * TRIGGER) as i64 {
+    if !images_over && total(&messages) <= (b as f64 * marks.trigger) as i64 {
         return Ok(unfired(messages));
     }
     let system_block: Vec<Value> = messages.iter().take(1).cloned().collect();
@@ -492,6 +496,8 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         })));
     }
     let recent = cfg_recent_n(&meta);
+    // what the chat's request opens with before the body: the system block, a stored notice
+    let head: Vec<Value> = system_block.iter().chain(&earlier).cloned().collect();
     let pctx = ProjectionCtx {
         budget: body_budget,
         recent_n: recent,
@@ -499,11 +505,15 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         self_id,
         kernel,
         client_id,
+        marks,
+        // the body's share of the trigger: what stands before and beside the body counts
+        fold_over: (b as f64 * marks.trigger) as i64 - (total(&messages) - total(&body)),
+        asking: crate::strategies::fold::Asking::of(&meta, &head),
     };
     // EVERY STRATEGY LANDS AT `LOW` (#868, owner 2026-12-07), so the request after a
     // compaction is well under TRIGGER and extends it until the prompt grows to the
     // trigger again; strip and fold take `LOW` themselves
-    let low = landing(b, sys_tokens);
+    let low = landing(b, sys_tokens, marks.low);
     let mut proj = match strat_name.as_str() {
         "truncate" => truncate(&body, low, &size),
         "strip" => strip(&body, &pctx),
@@ -603,9 +613,10 @@ async fn shown(
     let dropped_n = body_len.saturating_sub(out_body.len());
     let summarized = proj.summary.is_some();
     let reported = *state.reported.lock().expect("reported poisoned");
+    let trigger = cfg_marks(&agent_meta(self_id, kernel)).trigger;
     *state.projection.lock().expect("projection poisoned") = Some(json!({
         "fired": true,
-        "trigger": TRIGGER,
+        "trigger": trigger,
         "calibration": round3(calib),
         "reported_prompt_tokens": reported,
         "strategy": strat_name,
@@ -758,7 +769,8 @@ pub fn reaction_from<R: crate::row::AsRow>(self_id: &str, rows: &[R]) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{landing, reaction_from, TRIGGER};
+    use super::{landing, reaction_from};
+    use crate::context::Marks;
     use serde_json::json;
 
     /// a compaction leaves the whole prompt at LOW of the window, 0.2 of it under the
@@ -766,12 +778,13 @@ mod tests {
     /// block the body lands at 2700, so system + body = 7200, 2400 under the trigger
     #[test]
     fn a_compaction_lands_the_whole_prompt_at_low_of_the_window() {
-        assert_eq!(landing(12000, 4500), 2700);
+        let m = Marks::of(crate::constants::FOLD_THRESHOLD);
+        assert_eq!(landing(12000, 4500, m.low), 2700);
         assert_eq!(
-            (12000.0 * TRIGGER) as i64 - (4500 + landing(12000, 4500)),
+            (12000.0 * m.trigger) as i64 - (4500 + landing(12000, 4500, m.low)),
             2400
         );
-        assert_eq!(landing(12000, 9000), 0);
+        assert_eq!(landing(12000, 9000, m.low), 0);
     }
 
     fn message(content: &str) -> serde_json::Value {

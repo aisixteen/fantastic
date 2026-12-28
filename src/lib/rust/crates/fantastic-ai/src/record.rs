@@ -73,6 +73,18 @@ fn default_output_reserve() -> Option<i64> {
     Some(1024)
 }
 
+fn default_summary_tokens() -> Option<i64> {
+    Some(crate::constants::SUMMARY_BUDGET)
+}
+
+fn default_summary_retries() -> Option<i64> {
+    Some(crate::constants::SUMMARY_RETRIES)
+}
+
+fn default_fold_threshold() -> Option<i64> {
+    Some(crate::constants::FOLD_THRESHOLD)
+}
+
 fn default_recent_n() -> Option<i64> {
     Some(6)
 }
@@ -90,6 +102,15 @@ pub struct AiRecord {
     /// Tokens of the window held back for the model's reply.
     #[schemars(range(min = 0), default = "default_output_reserve")]
     pub output_reserve: Option<i64>,
+    /// Tokens a fold's summary may take; the summary is asked for in that many and one over it is asked again.
+    #[schemars(range(min = 64), default = "default_summary_tokens")]
+    pub summary_tokens: Option<i64>,
+    /// How many times a fold's summary that is over `summary_tokens` is asked again, shorter, before the pass fails; 0 = never.
+    #[schemars(range(min = 0), default = "default_summary_retries")]
+    pub summary_retries: Option<i64>,
+    /// Percent of the budget (the window minus `output_reserve`) at which the conversation is compacted; a compaction lands at three quarters of it.
+    #[schemars(range(min = 1, max = 100), default = "default_fold_threshold")]
+    pub fold_threshold: Option<i64>,
     /// How the conversation is fitted into the window.
     pub context_strategy: Option<ContextStrategy>,
     /// Which of our own call forms this chat's model writes and reads its calls in: `json` (absent) or `xml`. The chat's, whatever its provider (#1149).
