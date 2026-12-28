@@ -127,7 +127,7 @@ pub(crate) fn send_call(routing: Value, payload: &Value) -> Call {
 
 /// A `stop` call, written in the dialect `id`.
 pub(crate) fn stop(id: &str) -> String {
-    call(id, "stop", serde_json::json!({"reason": "it cannot be done"}))
+    call(id, "stop", serde_json::json!({"reason": "impossible"}))
 }
 
 /// The opening of a call of the dialect `id` that stops at the end of its first line: a

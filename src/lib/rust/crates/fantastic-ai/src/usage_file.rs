@@ -135,7 +135,7 @@ impl Sidecar {
         };
         match serde_json::from_str::<Value>(&text) {
             Ok(v) if v.is_object() => Some(v),
-            Ok(_) => self.unreadable("it does not hold an object"),
+            Ok(_) => self.unreadable(crate::REFUSALS.text("grammar.file_not_object")),
             Err(e) => self.unreadable(&e.to_string()),
         }
     }
