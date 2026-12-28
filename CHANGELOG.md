@@ -5,6 +5,8 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed, canvas (#994): a chat view that is mounted again draws new rows, and one that went writes nothing more. The page had stopped updating until a reload.
+- Internal (#923, #515): the page's logic lives in state modules with unit tests, with one end-to-end check for each control; a chat's embedded card and a canvas cell show an agent the same way, a refusal included.
 - Changed (#1321): one rule prices a request in a provider's `usage` and on the chat's rows: a cache count the record has no price for costs the input price. A chat row that said "unpriced" for want of a cache price now shows a cost, and with only one of the two cache prices set, `usage` applies that one.
 - Terminal UI (#1312): a chat's rows show who sent each message; the app's own notes stay as they were. In a terminal view a piece of a line may have `without: <path>`: it is drawn only where the row holds nothing at that path.
 - Canvas (#1374): a path written with a line (`run.py:42`) opens the file at that line. A Markdown file opens as its source then; a line past the end is the last one.
