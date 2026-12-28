@@ -7,7 +7,10 @@
 //! * E68 (`case.rs`): a panel placed from the popup is drawn by its starter's renderer;
 //! * E61 (`../E61_canvas_cells/case.rs`): a bare canvas, a fake coding agent and a file tree
 //!   from the double-click, a peer canvas of its own, a page bundle on it, `--headless canvas`
-//!   refused. LAST: its card is seeded on the peer with a host restart (owner decision 4).
+//!   refused. Its card is seeded on the peer with a host restart (owner decision 4): the cases
+//!   that restart the host are the group's last;
+//! * E62 (`../E62_mcp_server/case.rs`): an MCP server added from the popup's `mcp connector` tile,
+//!   its key written as records with the host stopped, its view and a tool through it. LAST.
 //!
 //! THE LAUNCH: a debug CLI (E61 reads the page hook), a fresh project and home, E61's fake
 //! `claude` first on PATH and a HOME with no profile ([`e61::prepare`]), then init (garage
@@ -24,6 +27,8 @@
 mod e68;
 #[path = "../E61_canvas_cells/case.rs"]
 mod e61;
+#[path = "../E62_mcp_server/case.rs"]
+mod e62;
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset::{children, delete_new};
@@ -45,9 +50,10 @@ const ROOT: &str = "canvas_root";
 const POPUP: &str = "popup";
 
 /// Every case of the group, in its order, each with its budget: E68's own `limits.seconds`; E61's
-/// old 20 s guarded each wait (kept as its `SECS`), its whole run took about 3 min with its build.
+/// old 20 s guarded each wait (kept as its `SECS`), its whole run took about 3 min with its build;
+/// E62's old 20 s guards each of its waits too (its `SECS`), with a stop and a start of the host.
 fn all_cases() -> Vec<Case> {
-    vec![Case::new("E68", POPUP, 150.0), Case::new("E61", POPUP, 150.0)]
+    vec![Case::new("E68", POPUP, 150.0), Case::new("E61", POPUP, 150.0), Case::new("E62", POPUP, 150.0)]
 }
 
 /// The group's world: the host, the checks and notes every case writes, and what the reset needs.
@@ -107,6 +113,7 @@ fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
         match c.id.as_str() {
             "E68" => e68::case(w).await,
             "E61" => e61::case(w).await,
+            "E62" => e62::case(w).await,
             other => Err(format!("{other}: no such case in this group").into()),
         }
     })

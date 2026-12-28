@@ -8,18 +8,22 @@
 //! What is not visual (the mode chosen and drawn, the frames, the skin) is read as the page's
 //! semantic state through the debug page hook (#922: `Ui::state`, so the rig builds a debug CLI);
 //! the switch's pressed button, the boxes and the colours stay screen checks.
-//! It runs once in each Chrome run its registry tag lists (#926): wide drives the switch, the
-//! list and the columns; narrow (under the 768px breakpoint) is forced to col, with no switch.
+//! It runs once in each run its registry tag lists (#926): wide drives the switch, the
+//! list and the columns; narrow (under the 768px breakpoint) is forced to col, with no switch;
+//! webkit opens the same page in a WebKitGTK window (`fantastic_e2e::webdriver`, Linux) and holds
+//! the switch and the kept choice there (checks 1 and 2), read through the page hook.
 //! A CASE OF E276'S GROUP (#925): E276's `probe.rs` runs it on the group's one launch, where `a` and
 //! `b` are seeded; the reset before it deletes E276's chats, clears the browser's storage and puts
 //! the skin back.
 
 use super::World;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
+use fantastic_e2e::browser::page_hook;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::ui::Ui;
-use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::ui::{js, Ui, Q};
+use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
+use fantastic_e2e::webdriver::{self, WebKitGtk};
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
@@ -114,9 +118,11 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     let mut ok = ui.until(30.0, || ui.mode_is("fit")).await?;
     let names = canvas.view_modes().await?.join("|");
     ok &= names == "fit|col|spatial";
-    ok &= choose(&ui, "col").await? && choose(&ui, "spatial").await? && choose(&ui, "fit").await?;
-    r.set(&format!("{tag}: 1 fit at the start; the switch moves fit, col, spatial"), ok);
-    // 2: the browser keeps the choice
+    // ONE PRESS (#923): the switch is wired when a press moves the page; every mode pair is the unit
+    // tests' (`canvas_state.test.js`). The other two buttons are pressed in checks 2 and 8.
+    ok &= choose(&ui, "col").await?;
+    r.set(&format!("{tag}: 1 fit at the start; a press on the switch moves it to col"), ok);
+    // 2: the browser keeps the choice (one reload, #923: which mode is kept is the unit tests')
     let mut ok = choose(&ui, "spatial").await?;
     pg.open(&rig.url).await?;
     // a reload lays the page out again: the sidebar column draws beside the canvas and moves its
@@ -124,10 +130,6 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     ok &= ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
     ok &= ui.until(30.0, || ui.mode_is("spatial")).await?;
     ok &= modes(&ui).await?.0 == "spatial";
-    ok &= choose(&ui, "col").await?;
-    pg.open(&rig.url).await?;
-    ok &= ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
-    ok &= ui.until(30.0, || ui.mode_is("col")).await?;
     r.set(&format!("{tag}: 2 a reload keeps the choice"), ok);
     // the list shows the whole kernel (its Full switch): the agent fit shows, and the sidebar's own row, are rows then
     // the page was reloaded in step 2: the list is drawn again before its switch is pointed at
@@ -195,6 +197,56 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: R
     Ok(())
 }
 
+/// The debug page hook's state (#922), read in a WebKitGTK window (no CDP page for `Ui::state`).
+const STATE: &str = "window.__fantastic.state()";
+
+/// JS: the page's hook says `mode` is both chosen and drawn.
+fn mode_is(mode: &str) -> String {
+    format!("{} && {STATE}.view_mode.chosen === {m} && {STATE}.view_mode.shown === {m}", page_hook::PRESENT, m = js::lit(mode))
+}
+
+/// A run driven by WebKitGTK (#926): the canvas in a WebKitGTK window at the run's viewport, the
+/// switch pressed by the window's own click. A machine with no window (not Linux, no driver or
+/// display) notes why; E88 is the probe that requires one.
+async fn webkit(rig: &mut Rig, cfg: &Config, r: &mut Checks, info: &mut Map<String, Value>, run: Run) -> Result<()> {
+    let tag = &format!("{ID}: {}", run.name());
+    let why = if cfg!(target_os = "linux") { webdriver::missing() } else { Some(format!("WebKitGTK is Linux only (this is {})", std::env::consts::OS)) };
+    if let Some(why) = why {
+        info.insert(format!("{tag} run"), json!(format!("not run: {why}")));
+        return Ok(());
+    }
+    let (w, h) = cfg.viewport(run);
+    let mut wk = WebKitGtk::start(&rig.url, w, h, &rig.art).await?;
+    let res = webkit_body(&mut wk, r, info, tag).await;
+    wk.close().await;
+    let log = wk.logs();
+    info.insert(format!("{tag} webkitgtk_log"), json!(&log[log.len().saturating_sub(6)..]));
+    info.insert(format!("{tag} webkitgtk_misses"), json!(wk.misses));
+    res?;
+    info.insert(format!("{tag} not here"), json!("checks 4, 5 and 8 are the Chrome wide run's (the list's click in a WebKitGTK window is E278's check 3); 9 is not judged: WebDriver reads no page console"));
+    Ok(())
+}
+
+/// The window's two checks: the switch (1) and the choice a reload keeps (2).
+async fn webkit_body(wk: &mut WebKitGtk, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+    info.insert(format!("{tag} ua"), json!(wk.ua));
+    if !wk.until(page_hook::PRESENT, 30.0).await? {
+        return Err(format!("{tag}: no window.__fantastic after 30 s in the WebKitGTK window").into());
+    }
+    // 1: fit at the start; a press moves it
+    let mut ok = wk.until(&mode_is("fit"), 30.0).await?;
+    wk.click("the view switch's col", &[Q::part("view:col")]).await?;
+    ok &= wk.until(&mode_is("col"), 10.0).await?;
+    r.set(&format!("{tag}: 1 fit at the start; a press on the switch moves it to col"), ok);
+    // 2: the window keeps the choice over a reload (the old document is marked, so the new one is told from it)
+    wk.click("the view switch's spatial", &[Q::part("view:spatial")]).await?;
+    let mut ok = wk.until(&mode_is("spatial"), 10.0).await?;
+    wk.js("(window.__stale = true, location.reload(), true)").await?;
+    ok &= wk.until(&format!("!window.__stale && {}", mode_is("spatial")), 30.0).await?;
+    r.set(&format!("{tag}: 2 a reload keeps the choice"), ok);
+    Ok(())
+}
+
 /// THE CASE (#925): each run its group's registry entry lists, on the group's host. The two chats
 /// (rows of the agents list, on a provider that is never asked) were seeded as records at the
 /// group's launch (the host's `CHATS`).
@@ -202,8 +254,8 @@ pub async fn case(w: &mut World) -> Result<()> {
     let World { rig, r, info, .. } = w;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     for run in ui_registry::runs_of(&cfg, &all, TEST)? {
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{ID}: {} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+        if cfg.driver(run) == Driver::Webkitgtk {
+            webkit(rig, &cfg, r, info, run).await?;
             continue;
         }
         let rp = rig.run_page(&cfg, run, &[]).await?;

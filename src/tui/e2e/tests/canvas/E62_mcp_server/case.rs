@@ -14,19 +14,28 @@
 //!
 //! The server is the lib's fake (`mocks::mcp`, shared with E95: protocol 2026-07-28, it
 //! refuses a request without the key).
+//!
+//! Runs as a case of E68's group (#925, `../E68_html_bundle/probe.rs` hosts it), after E61: its
+//! launch state is the group's (a bare canvas; the tile is one of the popup's), the reset before
+//! it has deleted what E61 placed, and its own stop and start of the host (b) are the group's
+//! last. It reads nothing the page keeps in the browser's storage (E61's pages leave the view the
+//! rig set). Every check is named `E62: <its name>`.
 
-use fantastic_e2e::mcp::session::result_of;
-use fantastic_e2e::mocks::mcp::Fake;
+use super::World;
+use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::rig::{private_write, Rig};
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::mcp::session::result_of;
+use fantastic_e2e::mocks::mcp::Fake;
 use fantastic_e2e::ui::{Ui, Q};
-use fantastic_e2e::value::truthy;
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "mcp_server", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// The case id: the first word of every check and note it makes.
+const ID: &str = "E62";
+/// Each wait's bound: the `limits.seconds` of E62's own test.yaml before the group (the host's
+/// limits are the group's).
+const SECS: f64 = 20.0;
 
 /// The connector agents under the canvas's node (not the `mcp` leg's own bridge).
 fn mcp_records(rig: &Rig) -> Vec<std::path::PathBuf> {
@@ -38,7 +47,7 @@ fn mcp_records(rig: &Rig) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-async fn add(rig: &mut Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
+async fn add(rig: &mut Rig, fake: &Fake, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let rp = rig.page(1600, 1000, &[]).await?;
     let pg: &Page = &rp;
     // a) the tile → the form (an add form in a frame, or the page asking for the url)
@@ -46,17 +55,16 @@ async fn add(rig: &mut Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mut 
     ui.answer_prompts(&[&fake.url()]).await?;
     ui.popup().spot(400.0, 300.0, "mcp connector").await?;
     let (add, url_in) = (ui.at(&[Q::part("mcp-add")]), ui.at(&[Q::part("mcp-add"), Q::part("mcp-url")]));
-    r.insert("form".into(), json!(pg.until_fn(10.0, || async { Ok(url_in.present().await? || !ui.prompts_asked().await?.is_empty()) }).await?));
-    info.insert("asked".into(), json!(ui.prompts_asked().await?));
+    r.set(&format!("{ID}: form"), pg.until_fn(10.0, || async { Ok(url_in.present().await? || !ui.prompts_asked().await?.is_empty()) }).await?);
+    info.insert(format!("{ID}: asked"), json!(ui.prompts_asked().await?));
     // b) the url → add (the canvas's `add_mcp`, called as the page calls it)
     if add.present().await? {
         url_in.type_text(&fake.url()).await?;
         add.eval("(f) => (f.requestSubmit(), true)").await?;
     }
     // the agent's record reaches disk when the store flushes: its own file event ends the wait (#131)
-    let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
     let flushed = || mcp_records(rig).first().is_some_and(|p| fantastic_e2e::browser::canvas::yaml_or_empty(p)["id"].is_string());
-    info.insert("record_flushed".into(), json!(fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), flushed, secs).await));
+    info.insert(format!("{ID}: record_flushed"), json!(fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), flushed, SECS).await));
     rig.close_page(rp).await?;
     Ok(())
 }
@@ -80,11 +88,11 @@ async fn seed_key(rig: &mut Rig, fake: &Fake) -> Result<usize> {
     Ok(before)
 }
 
-async fn drive(rig: &mut Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
+async fn drive(rig: &mut Rig, fake: &Fake, r: &mut Checks, info: &mut Map<String, Value>) -> Result<usize> {
     add(rig, fake, r, info).await?;
     let before = seed_key(rig, fake).await?;
-    info.insert("requests_before_key".into(), json!(before));
-    let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
+    info.insert(format!("{ID}: requests_before_key"), json!(before));
+    let secs = SECS;
     let rp = rig.page(1600, 1000, &[]).await?;
     let pg: &Page = &rp;
     let ui = Ui::new(pg);
@@ -92,62 +100,55 @@ async fn drive(rig: &mut Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mu
     // c) its view: url, server, tools (the agent's renderer)
     let view = ui.at(&[Q::part("mcp-view")]);
     let tool = ui.at(&[Q::part("mcp-view"), Q::part("mcp-tool")]);
-    r.insert("view".into(), json!(ui.until(secs, || async { tool.present().await }).await?));
-    info.insert("form_note".into(), json!(ui.at(&[Q::part("mcp-add"), Q::part("mcp-note")]).text().await?.unwrap_or_default()));
+    r.set(&format!("{ID}: view"), ui.until(secs, || async { tool.present().await }).await?);
+    info.insert(format!("{ID}: form_note"), json!(ui.at(&[Q::part("mcp-add"), Q::part("mcp-note")]).text().await?.unwrap_or_default()));
     let text = view.text().await?.unwrap_or_default();
-    info.insert("view".into(), json!(text.chars().take(400).collect::<String>()));
-    r.insert("view_url".into(), json!(text.contains(&fake.url())));
-    r.insert("view_server".into(), json!(text.contains("e2e-fake")));
-    r.insert("view_tools".into(), json!(text.contains("get_weather") && !text.contains("reflect —")));
-    r.insert("form_gone".into(), json!(!add.present().await?));
+    info.insert(format!("{ID}: view"), json!(text.chars().take(400).collect::<String>()));
+    r.set(&format!("{ID}: view_url"), text.contains(&fake.url()));
+    r.set(&format!("{ID}: view_server"), text.contains("e2e-fake"));
+    r.set(&format!("{ID}: view_tools"), text.contains("get_weather") && !text.contains("reflect —"));
+    r.set(&format!("{ID}: form_gone"), !add.present().await?);
     // e) ⟳ lists again
-    let before = fake.calls("tools/list").len();
+    let relists = fake.calls("tools/list").len();
     ui.at(&[Q::part("mcp-view"), Q::part("mcp-relist")]).click().await?;
     // the fake's own request arrivals are the event; `secs` is the guard
-    fake.calls_beyond("tools/list", before, secs).await;
-    r.insert("relisted".into(), json!(fake.calls("tools/list").len() > before));
+    fake.calls_beyond("tools/list", relists, secs).await;
+    r.set(&format!("{ID}: relisted"), fake.calls("tools/list").len() > relists);
     rig.close_page(rp).await?;
-    Ok(())
+    Ok(before)
 }
 
-async fn after(rig: &Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
+async fn after(rig: &Rig, fake: &Fake, r: &mut Checks, info: &mut Map<String, Value>, before: usize) -> Result<()> {
     let key = fake.key.as_str();
     // b) the agent, under the canvas
     let recs = mcp_records(rig);
-    info.insert("agents".into(), json!(recs.iter().map(|p| p.strip_prefix(&rig.proj).unwrap_or(p).to_string_lossy().into_owned()).collect::<Vec<_>>()));
+    info.insert(format!("{ID}: agents"), json!(recs.iter().map(|p| p.strip_prefix(&rig.proj).unwrap_or(p).to_string_lossy().into_owned()).collect::<Vec<_>>()));
     let rec = recs.first().map_or_else(|| json!({}), |p| fantastic_e2e::browser::canvas::yaml_or_empty(p));
     let aid = rec["id"].as_str().unwrap_or("").to_string();
-    r.insert("agent_under_canvas".into(), json!(!recs.is_empty()));
+    r.set(&format!("{ID}: agent_under_canvas"), !recs.is_empty());
     // d) a tool answers through the agent
     let ans = result_of(&rig.proj.join(".fantastic"), &aid, json!({"type": "get_weather", "city": "Kyiv"}), 60.0).await;
-    info.insert("answer".into(), json!(ans.to_string().chars().take(300).collect::<String>()));
-    r.insert("tool_answers".into(), json!(ans.to_string().contains("sunny in Kyiv")));
+    info.insert(format!("{ID}: answer"), json!(ans.to_string().chars().take(300).collect::<String>()));
+    r.set(&format!("{ID}: tool_answers"), ans.to_string().contains("sunny in Kyiv"));
     // every request once its key is in the records
-    let before = usize::try_from(info["requests_before_key"].as_u64().unwrap_or(0)).unwrap_or(0);
     let seen: Vec<_> = fake.all().into_iter().skip(before).collect();
-    r.insert("bearer_every_time".into(), json!(!seen.is_empty() && seen.iter().all(|(h, _)| h["authorization"].as_str() == Some(&format!("Bearer {key}")))));
+    r.set(&format!("{ID}: bearer_every_time"), !seen.is_empty() && seen.iter().all(|(h, _)| h["authorization"].as_str() == Some(&format!("Bearer {key}"))));
     Ok(())
 }
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
+/// THE CASE (#925), on the group's launched host: the fake server is its own, started and stopped
+/// here; its checks on the group's one set, named `E62: <its name>`.
+///
+/// # Errors
+/// The page, the popup, a record write or the host's start failed.
+pub async fn case(w: &mut World) -> Result<()> {
+    let World { rig, r, info, .. } = w;
     let key = fantastic_e2e::ws::token("mcp-e2e");
     let fake = Fake::start(&key).await?;
-    rig.init(&[], &[], false).await?;
-    let (mut r, mut info) = (Map::new(), Map::new());
-    let mut res = drive(&mut rig, &fake, &mut r, &mut info).await;
-    if res.is_ok() {
-        res = after(&rig, &fake, &mut r, &mut info).await;
-    }
-    rig.stop().await;
+    let res = match drive(rig, &fake, r, info).await {
+        Ok(before) => after(rig, &fake, r, info, before).await,
+        Err(e) => Err(e),
+    };
     fake.server.stop();
-    res?;
-    let ok = r.values().all(truthy);
-    let failed: Vec<&str> = r.iter().filter(|(_, v)| !truthy(v)).map(|(k, _)| k.as_str()).collect();
-    rig.summary.insert("checks".into(), Value::Object(r.clone()));
-    rig.summary.insert("info".into(), Value::Object(info));
-    let note = if ok { "all checks pass".to_string() } else { format!("failed: {}", failed.join(", ")) };
-    Ok(rig.finish(ok, &note))
+    res
 }
