@@ -125,7 +125,10 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --group agentic --lanes 1
 - `CALL_FORM` (`json` | `xml`) is the call form of every chat a run makes, on any plug (#1149); unset, json.
 - `REPEAT_CHECK` (JSON) is the repeat check of every chat a run makes (#1192), e.g. `{"all_models": {}}`; unset, off. A chat its model creates of its own kind carries it on.
 - Nothing sits between the product and the model: tokens, cache hits and cost are the
-  provider's own `usage`, which a driven test prints in its log (`· usage` lines).
+  provider's own `usage`, which a driven test prints in its log (`· usage` lines). The run ends
+  with one table of them: per paid test the requests, the input tokens (uncached, read from the
+  cache, written to it), the hit rate, the output tokens and, where the model has a price, the
+  cost; then the total.
 - Each AI chat's `last_system_block.txt` (the system block of its last request, #942) is copied
   into `system_blocks/<test tree>/<its path>` in the run dir before the test's tree is removed.
   Audit only.
@@ -143,9 +146,9 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --group agentic --lanes 1
 ### Measured cost of one full run
 
 > **PLACEHOLDER — not measured yet.** Fill this in from one paid smoke run on the
-> maintainer's key: run one `agentic/` test with `BACKEND=anthropic`, then read its log's
-> `· usage` lines (the provider's own count), and record the model, the test, the tokens and
-> the dollars here.
+> maintainer's key: run one `agentic/` test with `BACKEND=anthropic`, then read the usage
+> table the run ends with (the provider's own count), and record the model, the test, the tokens
+> and the dollars here.
 
 | model | test | requests | prompt tokens | completion tokens | USD |
 |---|---|---|---|---|---|
