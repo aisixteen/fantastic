@@ -9,7 +9,7 @@
 
 use super::*;
 
-const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+const DONE: &str = r#"finished"#;
 
 /// The asker's `inquiry` to `target`, in the routing form.
 fn ask(target: &AgentId) -> String {

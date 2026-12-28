@@ -1,5 +1,5 @@
 //! THE END OF AN ANSWER (#947): the provider reads its stream a block at a time (#1192) and
-//! drops it at the answer's first `done`; what had arrived after it is told, never run.
+//! drops it at the answer's first `stop`; what had arrived after it is never run.
 
 use super::*;
 use futures_util::StreamExt;
@@ -32,12 +32,12 @@ impl Provider for Runaway {
 }
 
 #[tokio::test]
-async fn complete_stops_reading_after_a_whole_done() {
+async fn complete_stops_reading_after_a_whole_stop() {
     let tmp = TempDir::new().unwrap();
     let kernel = base_kernel(&tmp, |_| {}).await;
-    let done = "{\"name\":\"done\",\"arguments\":{}}\n";
-    let head = format!("Checked.\n{done}");
-    let answer = format!("{head}{}", done.repeat(2000));
+    let stop = "{\"name\":\"stop\",\"arguments\":{\"reason\":\"it cannot be done\"}}\n";
+    let head = format!("Checked.\n{stop}");
+    let answer = format!("{head}{}", stop.repeat(2000));
     let pulled = Arc::new(AtomicUsize::new(0));
     let total = answer.chars().count().div_ceil(8);
     let p: Arc<dyn Provider> = Arc::new(Runaway {
@@ -56,10 +56,8 @@ async fn complete_stops_reading_after_a_whole_done() {
         crate::model_format::end::settle(text, decl).0,
         head.trim_end()
     );
-    // more of the same `done` is nothing the model lost
-    assert_eq!(crate::model_format::end::after_terminal(text, decl), None);
     let read = pulled.load(Ordering::SeqCst);
-    // read a block at a time (#1192): dropped at the first block past the done
+    // read a block at a time (#1192): dropped at the first block past the stop
     let block = (crate::stream_watch::MIN_BLOCK + crate::model_format::end::HOLD + head.len())
         .div_ceil(8)
         + 1;
@@ -69,14 +67,15 @@ async fn complete_stops_reading_after_a_whole_done() {
     );
 }
 
-/// A call written after the `done` is told, whatever its size: the stream is dropped inside it.
+/// A call written after the `stop` never runs, whatever its size: the stream is dropped inside
+/// it, and the answer ends at its `stop`.
 #[tokio::test]
-async fn a_long_call_after_the_done_is_told_through_the_stream() {
+async fn a_long_call_after_the_stop_is_cut_through_the_stream() {
     use crate::dialect::{written, DEFAULT_ID, XML_ID};
     let tmp = TempDir::new().unwrap();
     let kernel = base_kernel(&tmp, |_| {}).await;
     for id in [DEFAULT_ID, XML_ID] {
-        let head = format!("Checked.\n{}", written::done(id));
+        let head = format!("Checked.\n{}", written::stop(id));
         let report = json!({"type": "send", "text": "the report ".repeat(400)});
         let p: Arc<dyn Provider> = Arc::new(Runaway {
             answer: format!("{head}\n{}\n", written::send(id, "lead", report)),
@@ -91,10 +90,6 @@ async fn a_long_call_after_the_done_is_told_through_the_stream() {
         let text = r["text"].as_str().unwrap();
         let decl = crate::model_format::of(id);
         assert_eq!(crate::model_format::end::settle(text, decl).0, head, "{id}");
-        assert_eq!(
-            crate::model_format::end::after_terminal(text, decl).as_deref(),
-            Some("done"),
-            "{id}: {text}"
-        );
+        assert!(text.len() < head.len() + 1024, "{id}: read on past the stop");
     }
 }

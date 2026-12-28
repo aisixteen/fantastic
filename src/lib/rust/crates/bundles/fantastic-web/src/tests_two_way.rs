@@ -84,7 +84,7 @@ impl Provider for Canned {
             "Hel",
             "lo th",
             "ere ",
-            "{\"name\":\"done\",\"arguments\":{}}",
+            "finished",
         ];
         let evs: Vec<_> = toks
             .iter()

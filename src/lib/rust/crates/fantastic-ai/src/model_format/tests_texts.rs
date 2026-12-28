@@ -6,7 +6,7 @@ use crate::grammar::Grammar;
 use serde_json::{json, Value};
 
 use super::read::{answer_of, read, read_at};
-use super::texts::{self, FAULT_NOT_A_TOOL, HOWTO_SEND, REPORT_NO_CALL, STOP_REASON};
+use super::texts::{self, EMPTY_ANSWER, FAULT_NOT_A_TOOL, HOWTO_SEND, STOP_REASON};
 use super::{fill, of, Section, DEFAULT};
 use crate::dialect::{self, Body, Call};
 use crate::tool_parse::calls_of;
@@ -45,7 +45,7 @@ fn several_calls_are_all_read() {
         "{}\n{}\n{}",
         send("a", json!({"type": "status"})),
         send("b", json!({"type": "tail", "job_id": 7})),
-        call("done", json!({}))
+        call("stop", json!({"reason": "why"}))
     );
     let r = read(&raw, of(DEFAULT));
     assert_eq!(r.bad, None);
@@ -53,7 +53,7 @@ fn several_calls_are_all_read() {
         .into_iter()
         .map(|c| c.name)
         .collect();
-    assert_eq!(got, ["send", "send", "done"]);
+    assert_eq!(got, ["send", "send", "stop"]);
 }
 
 #[test]
@@ -203,28 +203,28 @@ fn every_text_that_shows_a_call_shows_a_whole_one() {
             );
         }
     }
-    for t in [HOWTO_SEND, STOP_REASON, REPORT_NO_CALL] {
+    for t in [HOWTO_SEND, STOP_REASON, EMPTY_ANSWER] {
         assert!(!t.trim().is_empty());
     }
 }
 
-/// The note after an answer with no call: a text that is to reach somebody by a call is asked
-/// for in one, whole, unless a call carried it before; `done` alone ends a task only where
-/// nothing of it is left to send. What stood in the thinking is not told as kept.
+/// How an answer ends (#1359), in the how-to: every answer carries a call until the task is
+/// completed, saying a step does not do it, an answer with no call ends the work, and a text
+/// that is to reach another agent goes in a call.
 #[test]
-fn the_no_call_note_asks_for_a_text_that_was_to_be_handed_over() {
+fn the_how_to_says_that_an_answer_with_no_call_ends_the_work() {
+    let text = HOWTO_SEND.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut from = 0;
     for part in [
-        "Only what you wrote outside your thinking is kept",
-        "nobody else got it",
-        "to reach somebody by a call",
-        "no call has carried it yet",
-        "with the whole text in it",
-        "nothing is left to send",
-        "the `done` call alone",
+        "Until the task is completed, every answer carries a call.",
+        "make that call in the same answer: saying it does not do it.",
+        "An answer with no call ends your work.",
+        "Write one only when the task is finished and checked, or when a reply you wait for is still on its way: it wakes you.",
+        "With no reply still in flight, nothing wakes you.",
+        "The text of an answer stays in this chat: what has to reach another agent goes in a call.",
     ] {
-        let at = REPORT_NO_CALL[from..].find(part);
-        from += at.unwrap_or_else(|| panic!("{part:?} does not follow in: {REPORT_NO_CALL}"));
+        let at = text[from..].find(part);
+        from += at.unwrap_or_else(|| panic!("{part:?} does not follow in: {text}"));
     }
 }
 
@@ -247,13 +247,13 @@ fn a_how_to_shows_calls_in_the_chats_form_alone() {
     }
 }
 
-/// One rule ends an answer: the `done` call. The working rules say the same for a wait.
+/// One rule ends an answer: no call. The working rules say the same for a wait.
 #[test]
-fn a_wait_ends_the_answer_with_done_as_every_answer_does() {
+fn a_wait_ends_the_answer_with_no_call_as_every_end_does() {
     let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(words(HOWTO_SEND).contains("An answer with no call is asked again. End it with"));
+    assert!(words(HOWTO_SEND).contains("An answer with no call ends your work."));
     assert!(words(texts::HOWTO_WORKING).contains(
-        "is not the result: end your answer with the `done` call, and the job's end message wakes you with it."
+        "is not the result: end your answer with no call, and the job's end message wakes you with it."
     ));
 }
 

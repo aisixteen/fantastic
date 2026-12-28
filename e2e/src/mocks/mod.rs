@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Every switch is per mock and takes effect on the next request. A pass with no queued
-//! reply answers [`DONE`] (a `done` call), so an agent's loop always ends. What each
+//! reply answers [`DONE`] (a text with no call), so an agent's loop always ends. What each
 //! provider serves beyond its pass path (the probes a backend makes when its record leaves a
 //! field to the server): vLLM `GET /v1/models` and `/metrics`, ollama `GET /api/tags`,
 //! anthropic `GET /v1/models/<model>`, responses none. Any other path is recorded and
@@ -51,8 +51,8 @@ pub fn newest_message(req: &Value) -> String {
     }
 }
 
-/// What a pass with nothing queued answers: a `done` call.
-pub const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+/// What a pass with nothing queued answers: a text with no call, which ends the work.
+pub const DONE: &str = "finished";
 
 /// The provider a mock plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

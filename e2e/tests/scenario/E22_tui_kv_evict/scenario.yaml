@@ -15,8 +15,8 @@
 # the eviction is seen in the answer: a's second answer is spelled out (A-L-P-H-A), a form
 # that is on screen nowhere before it, so it can only come from the re-prefilled history.
 #
-# Each prompt asks for `done` after the word, so a pass ends with a call and the
-# `[no call was dispatched]` reminder (#1166) stays as it is.
+# Each prompt asks for the word alone and the end of the run: an answer with no call ends the
+# pass (#1359).
 
 id: tui_kv_evict
 title: 'fantastic — three vLLM agents on two KV slots: streamed drafts, LRU eviction, stop'
@@ -216,7 +216,7 @@ runs:
     key enter
     wait 1200
     key tab
-    type Reply with exactly one word: ALPHA, then call done
+    type Reply with exactly one word: ALPHA, then end your run
     key enter
     wait 45000
     shot a1
@@ -232,7 +232,7 @@ runs:
     key enter
     wait 1200
     key tab
-    type Reply with exactly one word: BRAVO, then call done
+    type Reply with exactly one word: BRAVO, then end your run
     key enter
     wait 45000
     shot b1
@@ -248,7 +248,7 @@ runs:
     key enter
     wait 1200
     key tab
-    type Reply with exactly one word: CHARLIE, then call done
+    type Reply with exactly one word: CHARLIE, then end your run
     key enter
     wait 45000
     shot c1
@@ -264,7 +264,7 @@ runs:
     key enter
     wait 1200
     key tab
-    type Repeat the one word you replied with before, in capitals with a hyphen between every letter, nothing else. Then call done.
+    type Repeat the one word you replied with before, in capitals with a hyphen between every letter, nothing else. Then end your run.
     key enter
     wait 60000
     shot a2

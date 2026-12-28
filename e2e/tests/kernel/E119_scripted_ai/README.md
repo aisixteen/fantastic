@@ -18,9 +18,10 @@ wrong (a foreign call-tag form; the re-ask is the same messages plus the attempt
 as written and the compiler-style report; nothing runs),
 then a call with text after its JSON (the second re-ask adds it and its fault), then a
 call inside the thought beside a real one in the answer (accepted; the thought's call is
-not dispatched; the stored history has no thought) → one pass of two attempts (#795): an
-answer with no call, re-asked inside the pass with the no-call report, then a plain answer
-with `done` (no further request). After
+not dispatched; the stored history has no thought) → a plain answer with no call, which
+ends the chain (#1359: no further request, no attempt kept). A later message is answered
+with a thought and nothing else: that pass fails at once with its error and is not asked
+again. After
 the accepted attempt no request and no stored row holds either failed attempt or a report.
 A thought shows in the next request as its autofold marker (`<thought id="N" tokens="…"/>`,
 #556, map-once) at the top of the next user-side message, never in an assistant message. The checks are listed in `probe.rs`'s header.

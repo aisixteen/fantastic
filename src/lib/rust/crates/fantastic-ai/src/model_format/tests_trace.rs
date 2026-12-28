@@ -33,7 +33,7 @@ use crate::agent_loop::{run_generation, BackendConfig, GenFailure, Generation};
 use crate::provider::{Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream};
 use crate::tests::{base_kernel, mk_kernel};
 
-pub(super) use crate::tests::{h_bad, h_done};
+pub(super) use crate::tests::h_bad;
 
 pub(super) const CFG: BackendConfig = BackendConfig {
     name: "mock_backend",
@@ -42,9 +42,9 @@ pub(super) const CFG: BackendConfig = BackendConfig {
 /// A foreign call tag: the `default` reader fails the attempt at it.
 pub(super) use crate::dialect::written::foreign;
 /// The internal form, foreign to a `qwen` model.
-pub(super) const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+pub(super) const DONE: &str = r#"finished"#;
 /// An answer with prose and a call (#795: an answer with no call is re-asked).
-const ANSWER: &str = r#"the answer {"name":"done","arguments":{}}"#;
+const ANSWER: &str = r#"the answer"#;
 /// A model id of the `default` type.
 pub(super) const PLAIN: &str = "test-model";
 /// A model id of the `qwen` type.
@@ -619,7 +619,7 @@ async fn each_event_has_ids() {
         vec![
             Step::says(foreign()).reports(rep(1000, 30, Some(200), None)),
             Step::says(DONE).reports(rep(1100, 5, Some(900), None)),
-            Step::says("<think>only thinking</think>"),
+            Step::says(foreign()),
             Step::says(DONE),
         ],
     );
@@ -638,7 +638,7 @@ async fn each_event_has_ids() {
         assert_eq!(r["content"], json!(""), "{r}");
         assert!(r.get("role").is_none(), "{r}");
     }
-    // a thinking-only attempt is re-asked inside its pass (#795): a `retry`, and every
+    // a broken attempt is re-asked inside its pass (#795): a `retry`, and every
     // row names the row the pass stored
     let (_, mid) = answered(&kernel, &a, &p, "e1_think").await;
     let think = traces_of(&kernel, &a, "e1_think").await;

@@ -322,8 +322,7 @@ pub struct ConnectOpts {
 /// per-send ceiling (`timeout`, NO error key) or retries run out (`gave_up`);
 /// `done{reason:"cancelled"}` is a cancel. `detail.error` alone is not enough: without
 /// this, a chain that died at the ceiling and a model that chose to stop write the
-/// identical transcript. An answer with no call is re-asked inside its pass (#795) and
-/// ends nothing.
+/// identical transcript. An answer with no call ends the pass `done` with reason `ok`.
 #[must_use]
 pub fn died(ev: &Value) -> bool {
     if ev["type"] != "status" {

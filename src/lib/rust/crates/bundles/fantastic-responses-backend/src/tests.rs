@@ -758,7 +758,7 @@ async fn send_streams_tokens_raw_on_both_channels() {
         json!({"type": "response.created", "response": {"status": "in_progress"}}),
         json!({"type": "response.reasoning_text.delta", "delta": "pondering"}),
         json!({"type": "response.output_text.delta", "delta": "hel"}),
-        json!({"type": "response.output_text.delta", "delta": "lo {\"name\":\"done\",\"arguments\":{}}"}),
+        json!({"type": "response.output_text.delta", "delta": "lo"}),
         done("completed", None, 12),
     ]);
     Mock::given(method("POST"))
@@ -807,7 +807,7 @@ async fn send_streams_tokens_raw_on_both_channels() {
     }
     let r = join.await.unwrap();
     assert_eq!(
-        tokens, "<think>pondering</think>hello {\"name\":\"done\",\"arguments\":{}}",
+        tokens, "<think>pondering</think>hello",
         "streamed raw, both channels"
     );
     // the reply is the answer: thinking never leaves the agent (ai-core's
@@ -816,7 +816,7 @@ async fn send_streams_tokens_raw_on_both_channels() {
     assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await);
     assert_eq!(
         last_answer(&kernel, &id).await,
-        "hello {\"name\":\"done\",\"arguments\":{}}"
+        "hello"
     );
 }
 
@@ -1220,7 +1220,7 @@ async fn error_rows(kernel: &Arc<Kernel>, id: &AgentId) -> Vec<String> {
         .collect()
 }
 
-const DONE_OK: &str = "ok{\"name\":\"done\",\"arguments\":{}}";
+const DONE_OK: &str = "ok";
 
 fn ok_response(_: usize) -> (Vec<u8>, bool) {
     full_response("text/event-stream", &text(&[DONE_OK], "completed", None))

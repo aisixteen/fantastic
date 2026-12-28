@@ -167,7 +167,7 @@ pub const KEEP_SUMMARY_MAX: usize = 300;
 pub const FOLD_RUN: usize = 3;
 
 /// How many times a pass re-asks its model after an answer with a malformed or foreign
-/// call, or with no call (#766 Q1, #795): at most `1 + CALL_RETRIES` attempts per sequence. After the last one
+/// call (#766 Q1, #795): at most `1 + CALL_RETRIES` attempts per sequence. After the last one
 /// failed the harness stops the pass with the `stop` call; the model is not asked again.
 pub const CALL_RETRIES: usize = 2;
 

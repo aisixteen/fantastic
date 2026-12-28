@@ -5,7 +5,7 @@
 use super::*;
 use crate::constants::{AUTOFOLD_AT, KEEP_SUMMARY_MAX};
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 /// The chat's own text arrives (a tool reply is delivered by the chat to itself): only
 /// what the chat wrote is read for a `[reply to …]` header (#1243).
@@ -147,7 +147,7 @@ async fn a_chat_that_folds_nothing_asks_for_no_summary() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pass_of_keep_calls_alone_is_a_pass_with_no_call() {
+async fn a_pass_of_keep_calls_alone_ends_the_work_and_is_not_asked_again() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "kp_alone").await;
     widen(&kernel, &agent).await;
@@ -157,16 +157,17 @@ async fn a_pass_of_keep_calls_alone_is_a_pass_with_no_call() {
         Duration::ZERO,
     );
     say(&kernel, &agent, &large_reply()).await;
-    assert!(until_passes(&s, 3).await);
+    assert!(until_passes(&s, 2).await);
     assert!(
-        last_message(&s, 2).contains("[no call was dispatched]"),
-        "{}",
-        last_message(&s, 2)
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
     );
+    // the summary task, then the one chat pass (#1359): its note is a call, nothing asks again
+    assert_eq!(s.passes_served(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_keep_beside_a_done_ends_the_chain() {
+async fn a_keep_beside_text_ends_the_chain() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "kp_done").await;
     widen(&kernel, &agent).await;

@@ -26,7 +26,7 @@
 //!       the fold's text, under the stretch's line.
 
 use fantastic_e2e::host::{ensure_runtime, runtime};
-use fantastic_e2e::fixtures::line_fold::{blob, content_of, filler, line, messages, own_ask, Rig, AI, BODY_ASK, DONE, FOLD_ASK, RECALL_ASK, TITLED_ASK};
+use fantastic_e2e::fixtures::line_fold::{blob, content_of, filler, line, messages, own_ask, Rig, AI, BODY_ASK, FOLD_ASK, RECALL_ASK, TITLED_ASK};
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
@@ -84,7 +84,7 @@ async fn steps(rig: &mut Rig, rt: &str, token: &str, body: &str) -> Result<Optio
     for k in 0..40 {
         let text = format!("LINE-{token}-{k}");
         written.push(text.clone());
-        rig.exchange(&format!("step {k}: {}", filler(&format!("s{k}"))), &format!("{}\nstep {k} noted.\n{DONE}", line(&text))).await?;
+        rig.exchange(&format!("step {k}: {}", filler(&format!("s{k}"))), &format!("{}\nstep {k} noted.", line(&text))).await?;
         let cs = rig.hk.send(AI, json!({"type": "context_status"})).await?;
         budget = cs["budget"].as_f64().unwrap_or(0.0);
         let fresh: Vec<i64> = rig.fold_ids().await?.into_iter().filter(|f| !known.contains(f)).collect();
@@ -166,7 +166,7 @@ async fn steps(rig: &mut Rig, rt: &str, token: &str, body: &str) -> Result<Optio
     rig.need(f.summary.starts_with(body),
              format!("F1: the fold's summary is that body: {:?}", f.summary.chars().take(120).collect::<String>()));
     // the next request shows the fold under that line
-    rig.exchange("one more", &format!("{}\nnoted.\n{DONE}", line("after the fold"))).await?;
+    rig.exchange("one more", &format!("{}\nnoted.", line("after the fold"))).await?;
     let passes = rig.mock.passes();
     let seen = blob(&passes.last().map_or(Value::Null, |p| p.body_or_empty()));
     let w = want.clone().unwrap_or_default();

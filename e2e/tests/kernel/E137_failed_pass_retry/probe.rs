@@ -99,7 +99,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));
 
     // ── 1 · an error reply, retried on the link inside the pass ──────
-    m.error(500, None, Some(1)).reply(&[&format!("Recovered.\n{DONE}")]);
+    m.error(500, None, Some(1)).reply(&["Recovered."]);
     say(hk, c, "first").await?;
     passes_at_least(m, 2, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "1: the chain settles");
@@ -112,7 +112,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
 
     // ── 2 · a stream cut at max_tokens ────────────────────────────────
     m.clear();
-    m.reply(&[&format!("{CUT}a long answer that never finishes"), &format!("Recovered.\n{DONE}")]);
+    m.reply(&[&format!("{CUT}a long answer that never finishes"), "Recovered."]);
     say(hk, c, "second").await?;
     passes_at_least(m, 1, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "2: the chain settles");

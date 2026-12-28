@@ -24,7 +24,7 @@ async fn default_block(agent: &AgentId, kernel: &Arc<Kernel>) -> String {
 }
 use fantastic_kernel::test_support::as_agent;
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 fn line(text: &str) -> String {
     format!(
@@ -171,7 +171,7 @@ async fn a_line_is_the_chats_state_its_reflect_and_an_event_on_its_inbox() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pass_of_a_line_alone_is_a_pass_with_no_call() {
+async fn a_pass_of_a_line_alone_ends_the_work_and_its_line_is_taken() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "ls_alone").await;
     offer(&kernel, &agent).await;
@@ -181,17 +181,14 @@ async fn a_pass_of_a_line_alone_is_a_pass_with_no_call() {
         Duration::ZERO,
     );
     say(&kernel, &agent, "go").await;
-    assert!(until_passes(&s, 2).await);
-    // re-asked inside the pass (#795): nothing of the attempt ran, its line included
     assert!(
-        s.request(1).contains(&crate::tests::json_text(
-            crate::model_format::texts::REPORT_NO_CALL
-        )),
-        "{}",
-        s.request(1)
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
     );
+    // the answer held a call, the line: it is taken and nothing asks again (#1359)
+    assert_eq!(s.passes_served(), 1);
     let r = verb(&kernel, &agent, json!({"type": "reflect"})).await;
-    assert_eq!(r["line_summary"], Value::Null, "{r}");
+    assert_eq!(r["line_summary"]["text"], json!("thinking it over"), "{r}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -218,7 +215,7 @@ async fn not_offered_the_call_is_refused_reflect_has_no_line_and_the_prompt_no_l
         crate::model_format::texts::FAULT_NOT_A_TOOL,
         &[
             ("name", "line_summary"),
-            ("tools", "send, done, inquiry_answer, keep, stop"),
+            ("tools", "send, inquiry_answer, keep, stop"),
         ],
     );
     assert!(

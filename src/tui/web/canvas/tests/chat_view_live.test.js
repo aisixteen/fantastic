@@ -773,6 +773,39 @@ test("the live status row: thinking, calling a target's verb while its reply is 
   v.unmount();
 });
 
+test("an answer of text alone ends the pass: working while a reply is still out, done with none out (#1359)", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hi");
+  const v = pg.mount(st.answer);
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
+  const fire = async () => {
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const state = () => pg.root.getElementById("state").dataset["state"];
+  const ended = async (id, answer) => {
+    ev({ type: "status", phase: "thinking", detail: { send_id: id } });
+    ev({ type: "status", phase: "done", detail: { send_id: id, reason: "ok" } });
+    st.add("assistant", answer);
+    await fire();
+  };
+  // a call goes out; the next answer is text alone while its reply is on its way
+  await ended("a", JSON.stringify({ name: "send", arguments: { routing: { target_id: "shell" }, type: "run" } }));
+  assert.equal(state(), "working");
+  await ended("b", "Waiting for the job.");
+  assert.equal(state(), "working", "a reply is still out");
+  assert.ok(bubbles(pg.root).includes("Waiting for the job."), "the text is a message");
+  // the reply lands; the answer to it is text alone
+  st.add("user", "[reply to 5 \u00b7 shell run \u00b7 \u21912 \u00b7 1 of 1 in batch 2]\nok", "lead");
+  await ended("c", "All finished.");
+  assert.equal(state(), "done", "nothing it called is out");
+  assert.equal(bubbles(pg.root).at(-1), "All finished.", "the last row is the answer, as a message");
+  v.unmount();
+});
+
 test("the live status row says 'asks you' while a question is open, and 'waiting on job N' while a started job runs (#1250)", async () => {
   const pg = page();
   const st = store();

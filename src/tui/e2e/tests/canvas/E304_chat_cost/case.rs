@@ -23,7 +23,7 @@ use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
+use fantastic_e2e::mocks::{newest_message, Mock, Plan};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -144,7 +144,7 @@ pub async fn case(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<Str
         if newest_message(req).contains(ONLY_CALL) {
             return (send_text(PRICED, &json!({"type": "status"})), Plan::default());
         }
-        (format!("{ANSWER} {DONE}"), Plan::default())
+        (format!("{ANSWER}"), Plan::default())
     });
     stub.set_prompt_tokens(PROMPT).set_completion_tokens(Some(COMPLETION));
     let rp = rig.page(1600, 1000, &[]).await?;

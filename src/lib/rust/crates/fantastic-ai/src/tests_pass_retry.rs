@@ -7,7 +7,7 @@
 use super::*;
 use crate::agent_loop::{run_generation, GenFailure, Generation};
 use crate::grammar::Grammar;
-use crate::tests::{h_bad, h_done, qwen_text};
+use crate::tests::{h_bad, qwen_text};
 
 const KIND_QWEN: &str = "qwen3";
 use crate::model_format::pass::Pass;
@@ -61,7 +61,7 @@ async fn task_pass_not_parsed() {
         json!({"role": "user", "id": 1, "content": "go"}),
         json!({"role": "assistant", "id": 2, "content": format!("on it\n{call}")}),
     ];
-    let held = crate::dialect::written::done(NATIVE_ID);
+    let held = native_send("probe", json!({"type": "say"}));
     let answer = format!("<think>I will write {call}</think>TITLE\n\n{held}");
 
     // what the helper sends with no type of its own (the internal form)
@@ -121,7 +121,7 @@ async fn task_pass_not_parsed() {
 
 // ─── the attempts of a pass (#766, 1.5 step 4; spec 2.7) ─────────────────────
 
-const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+const DONE: &str = r#"finished"#;
 /// A foreign call tag: the `default` reader fails the attempt at it (#499's fixture).
 use crate::dialect::written::{begun, closer, foreign, loop_token, opener, NATIVE_ID};
 /// The model id of a `qwen` chat (`res/model_types.json`).
@@ -498,7 +498,7 @@ fn answered(g: Result<Generation, GenFailure>) -> (String, bool) {
 /// attempt 1's text or its report; the router gets attempt 2's text.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn retry_leaves_no_trace() {
-    let wrapped = crate::dialect::written::done(NATIVE_ID);
+    let wrapped = native_reflect();
     let report = default_report(&wrapped).expect("the default reader fails it");
     for kind in ["default", KIND_QWEN] {
         let tmp = TempDir::new().unwrap();
@@ -508,7 +508,7 @@ async fn retry_leaves_no_trace() {
             (
                 still_malformed(KIND_QWEN),
                 native_reflect(),
-                h_done().to_string(),
+                DONE.to_string(),
             )
         } else {
             (wrapped.clone(), reflect(), DONE.to_string())
@@ -551,7 +551,7 @@ fn still_malformed(kind: &str) -> String {
     if kind == KIND_QWEN {
         h_bad().to_string()
     } else {
-        crate::dialect::written::done(NATIVE_ID)
+        native_reflect()
     }
 }
 
@@ -580,14 +580,11 @@ async fn malformed_then_reask_completes() {
         let tmp = TempDir::new().unwrap();
         let (kernel, backend) = mk_kernel(&tmp, &format!("tr_reask_{kind}")).await;
         let bad = still_malformed(kind);
-        // the internal `done` as the reader gives it back, for either type
-        let done_call = crate::tests::call_text("done", &Map::new());
-        let good = if kind == KIND_QWEN {
+        // a text with no call is a right answer, for either type
+        let good = DONE.to_string();
+        if kind == KIND_QWEN {
             set_model(&kernel, &backend, QWEN).await;
-            h_done().to_string()
-        } else {
-            done_call.clone()
-        };
+        }
         let report = report_of(kind, &bad);
         let model = if kind == KIND_QWEN { QWEN } else { PLAIN };
         let s = script_as(&backend, model, vec![pass(&bad), pass(&good)]);
@@ -644,7 +641,7 @@ async fn malformed_then_reask_completes() {
             ][..],
             "{kind}"
         );
-        assert_eq!(answers(&kernel, &backend).await, vec![done_call], "{kind}");
+        assert_eq!(answers(&kernel, &backend).await, vec![good], "{kind}");
     }
 }
 
@@ -712,8 +709,8 @@ async fn reask_shape() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "tr_t2").await;
     let first = format!("<think>I will use my native tool.</think>{}", foreign());
-    let second = crate::dialect::written::done(NATIVE_ID);
-    let third = "<think>now right</think>Done.\n{\"name\":\"done\",\"arguments\":{}}";
+    let second = native_reflect();
+    let third = "<think>now right</think>Done.";
     let s = script_as(
         &backend,
         PLAIN,
@@ -754,7 +751,7 @@ async fn reask_shape() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(
         rows[0]["content"],
-        json!("Done.\n{\"name\":\"done\",\"arguments\":{}}")
+        json!("Done.")
     );
     assert_eq!(rows[0]["thinking"], json!("now right"));
 }
@@ -776,7 +773,7 @@ async fn retry_thinking() {
         PLAIN,
         vec![
             first,
-            pass("<think>the done call</think>{\"name\":\"done\",\"arguments\":{}}"),
+            pass(format!("<think>the end</think>{DONE}")),
         ],
     );
     send_go(&kernel, &backend).await;
@@ -795,7 +792,7 @@ async fn retry_thinking() {
     let rows = assistant_rows(&kernel, &backend).await;
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["content"], json!(DONE));
-    assert_eq!(rows[0]["thinking"], json!("the done call"));
+    assert_eq!(rows[0]["thinking"], json!("the end"));
 }
 
 // T3
@@ -994,14 +991,18 @@ async fn transport_error_unchanged() {
 }
 
 // T7
-/// A re-ask answered with nothing, reasoning only or prose only is no call either
-/// (#795): it is re-asked again in the same pass, its report the no-call text, and the
-/// third request still carries the first attempt's re-ask pair.
+/// A re-ask answered with prose only is the pass's answer (#1359): it ends the work, and no
+/// third request is sent. One answered with nothing or with reasoning only fails the pass at
+/// once. Either way the first attempt and its report stay as `attempt` rows.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn callless_reask_is_accepted() {
-    for (i, answer) in ["", "<think>only a thought</think>", "just prose"]
-        .into_iter()
-        .enumerate()
+async fn a_callless_answer_to_a_reask_ends_the_pass() {
+    for (i, (answer, text)) in [
+        ("", None),
+        ("<think>only a thought</think>", None),
+        ("just prose", Some("just prose")),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let tmp = TempDir::new().unwrap();
         let (kernel, backend) = mk_kernel(&tmp, &format!("tr_t7_{i}")).await;
@@ -1011,21 +1012,32 @@ async fn callless_reask_is_accepted() {
             vec![pass(foreign()), pass(answer), pass(DONE)],
         );
         send_go(&kernel, &backend).await;
-        assert!(until_passes(&s, 3).await, "{answer:?}: no third attempt");
-        let last = last_in(&s, 2);
-        assert_eq!(
-            last,
-            crate::model_format::texts::REPORT_NO_CALL,
-            "{answer:?}"
-        );
-        // the third request is the same pass: the first re-ask pair is in it
-        let report = default_report(&foreign()).expect("bad");
+        assert!(until_passes(&s, 2).await, "{answer:?}: no second attempt");
         assert!(
-            s.request_messages(2)
-                .iter()
-                .any(|m| m["content"] == json!(report)),
-            "{answer:?}"
+            crate::tests::settle(&kernel).await,
+            "the agents never went quiet"
         );
+        assert_eq!(s.passes_served(), 2, "{answer:?}: asked a third time");
+        let report = default_report(foreign()).expect("bad");
+        let attempts = attempt_rows(&kernel, &backend).await;
+        assert_eq!(attempts.len(), 2, "{answer:?}: {attempts:#?}");
+        assert_eq!(attempts[1]["content"], json!(report), "{answer:?}");
+        let said = answers(&kernel, &backend).await;
+        let rows = store_rows(&kernel, &backend).await;
+        let empty = crate::model_format::texts::EMPTY_ANSWER.trim_end_matches('.');
+        let failed = rows.iter().any(|r| {
+            r["kind"] == json!("error") && r["content"].as_str().unwrap_or("").contains(empty)
+        });
+        match text {
+            Some(t) => {
+                assert_eq!(said, vec![t.to_string()], "{answer:?}");
+                assert!(!failed, "{answer:?}: {rows:#?}");
+            }
+            None => {
+                assert!(said.is_empty(), "{answer:?}: {said:?}");
+                assert!(failed, "{answer:?}: {rows:#?}");
+            }
+        }
     }
 }
 
@@ -1567,14 +1579,11 @@ async fn reply_type_restarts_once() {
     let (kernel, backend) = mk_kernel(&tmp, "tr_m16b").await;
     let steps = Steps::new(vec![
         Step::says(foreign(), QWEN),
-        Step::says(h_done(), QWEN),
+        Step::says(native_reflect(), QWEN),
     ]);
     let (text, _) = answered(generate(&kernel, &backend, &steps).await);
     // the qwen reader writes the call as `render_call` does (1.4)
-    assert_eq!(
-        text,
-        crate::tests::call_text("done", &serde_json::Map::new())
-    );
+    assert_eq!(text, reflect());
     let asked = steps.asked();
     assert_eq!(asked.len(), 2);
     assert_eq!(asked[1].len(), asked[0].len(), "no re-ask pair");
@@ -1619,13 +1628,13 @@ async fn retry_leaves_cache() {
     for (tag, retry) in [("tr_k36a", false), ("tr_k36b", true)] {
         let tmp = TempDir::new().unwrap();
         let (kernel, backend) = mk_qwen(&tmp, tag).await;
-        let first = Steps::new(vec![Step::says(h_done(), QWEN)]);
+        let first = Steps::new(vec![Step::says(DONE, QWEN)]);
         answered(generate(&kernel, &backend, &first).await);
         let mut second = Vec::new();
         if retry {
-            second.push(Step::says(h_done(), QWEN));
+            second.push(Step::says(DONE, QWEN));
         }
-        second.push(Step::says(h_done(), QWEN));
+        second.push(Step::says(DONE, QWEN));
         let second = Steps::new(second);
         answered(generate(&kernel, &backend, &second).await);
         let st = crate::state::state_for(&kernel, &backend)
@@ -1644,7 +1653,7 @@ async fn retry_leaves_cache() {
 async fn cancel_keeps_pure_entries() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_qwen(&tmp, "tr_k37").await;
-    let first = Steps::new(vec![Step::says(h_done(), QWEN)]);
+    let first = Steps::new(vec![Step::says(DONE, QWEN)]);
     answered(generate(&kernel, &backend, &first).await);
     let state = crate::state::state_for(&kernel, &backend);
     let cache = &state.render_cache;
@@ -1688,7 +1697,7 @@ async fn cancel_keeps_pure_entries() {
 async fn pins_released_on_drop() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_qwen(&tmp, "tr_k41").await;
-    let first = Steps::new(vec![Step::says(h_done(), QWEN)]);
+    let first = Steps::new(vec![Step::says(DONE, QWEN)]);
     answered(generate(&kernel, &backend, &first).await);
     let pins = || {
         crate::state::state_for(&kernel, &backend)
@@ -1750,7 +1759,7 @@ async fn a_looping_foreign_tag_is_reasked() {
     first.extend((0..5000).map(|_| ScriptEvent::Token(loop_token())));
     let s = script(
         &backend,
-        vec![first, pass(r#"{"name":"done","arguments":{}}"#)],
+        vec![first, pass(r#"finished"#)],
         Duration::ZERO,
     );
     let started = std::time::Instant::now();
@@ -1772,7 +1781,7 @@ async fn a_looping_foreign_tag_is_reasked() {
 async fn a_correct_call_stream_is_not_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_cut_ok").await;
-    let text = "Done soon.\n{\"name\":\"done\",\"arguments\":{}}";
+    let text = "Done soon.";
     let s = script(&backend, vec![chars(text)], Duration::ZERO);
     send_go(&kernel, &backend).await;
     assert!(until_passes(&s, 1).await);
@@ -1789,7 +1798,7 @@ async fn a_quoted_call_in_an_argument_is_not_cut() {
     let text = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"probe\"},\"type\":\"say\",\"text\":{\"call\":\"\"}}}";
     let s = script(
         &backend,
-        vec![chars(text), pass(r#"{"name":"done","arguments":{}}"#)],
+        vec![chars(text), pass(r#"finished"#)],
         Duration::ZERO,
     );
     send_go(&kernel, &backend).await;
@@ -1813,7 +1822,8 @@ async fn thinking_and_prose_are_not_cut() {
     assert!(until_passes(&s, 1).await);
     let rows = answers(&kernel, &backend).await;
     assert_eq!(
-        rows[0], "I should invoke the done call.\n{\"name\":\"done\",\"arguments\":{}}",
+        rows[0],
+        format!("I should invoke the done call.\n{DONE}"),
         "{rows:?}"
     );
     assert_eq!(s.passes_served(), 1);
@@ -1831,8 +1841,8 @@ async fn a_harness_stop_is_told_to_the_asker() {
         &b,
         vec![
             pass(ask),
-            pass(r#"{"name":"done","arguments":{}}"#),
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -1955,7 +1965,7 @@ async fn a_retyped_reply_keeps_the_slip_stop() {
     for _ in 0..crate::constants::CALL_RETRIES {
         answered(one_pass(&kernel, &backend, "a", &slip(), PLAIN).await.1);
     }
-    let steps = Steps::new(vec![Step::says(&slip(), QWEN), Step::says(&h_done(), QWEN)]);
+    let steps = Steps::new(vec![Step::says(&slip(), QWEN), Step::says(DONE, QWEN)]);
     let g = generate_for(&kernel, &backend, &steps, "a").await;
     assert!(
         matches!(g, Ok(Generation::Stopped { .. })),
@@ -2016,7 +2026,7 @@ async fn cut_answer(
     .remove(0)
     .result;
     assert!(r.get("error").is_none(), "{r}");
-    let done = crate::dialect::written::done(form);
+    let done = DONE.to_string();
     let s = script_as(
         &a,
         PLAIN,

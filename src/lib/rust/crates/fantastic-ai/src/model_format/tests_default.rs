@@ -134,7 +134,7 @@ fn roundtrip_several_calls() {
 #[test]
 fn roundtrip_control_calls() {
     for c in [
-        call("done", json!({})),
+        call("stop", json!({"reason": "why"})),
         call("inquiry_answer", json!({"answer": "yes, \"both\""})),
         call("keep", json!({"of": 12, "summary": "the plan"})),
         call("line_summary", json!({"text": "read a.md: 3 sections"})),
@@ -150,7 +150,7 @@ fn roundtrip_stop() {
         "the file it names does not exist",
         "файл, який він називає, не існує",
         "a \"quoted\" reason with \\ and & in it",
-        "</call> and {\"name\":\"done\"} are text here",
+        "</call> and {\"name\":\"stop\"} are text here",
     ] {
         round_trip(&[call("stop", json!({"reason": reason}))]);
     }
@@ -169,10 +169,10 @@ fn golden_tool_list() {
         r.contains(&format!("the tools are {};", TOOLS.join(", "))),
         "{r}"
     );
-    assert_eq!(TOOLS.len(), 6);
+    assert_eq!(TOOLS.len(), 5);
     assert_eq!(TOOLS.last(), Some(&"stop"));
     assert!(
-        r.contains("the tools are send, done, inquiry_answer, keep, line_summary, stop;"),
+        r.contains("the tools are send, inquiry_answer, keep, line_summary, stop;"),
         "{r}"
     );
 }
@@ -232,7 +232,7 @@ fn bad_calls_are_reported_and_none_runs() {
 // S14: an opener in a fence, in inline code, in a quoted example: a mention, no call
 #[test]
 fn an_opener_in_code_is_a_mention() {
-    let done = render_call(Grammar::shipped(), &call("done", json!({})));
+    let done = render_call(Grammar::shipped(), &call("stop", json!({"reason": "why"})));
     for text in [
         format!("Write it like this:\n```\n{done}\n```\nThat is all."),
         format!("Use `{done}` to end."),
@@ -356,7 +356,8 @@ fn the_stop_report_shows_the_call_to_write() {
     );
 }
 
-// The how-to teaches `stop` in its section on ending an answer, after `done` (1.8)
+// The how-to teaches `stop` in its section on ending an answer, after the rule that an
+// answer with no call ends the work (1.8)
 #[test]
 fn howto_teaches_stop() {
     let section = crate::model_format::texts::HOWTO_SEND
@@ -373,7 +374,7 @@ fn howto_teaches_stop() {
         "{flat}"
     );
     assert!(
-        flat.find("\"name\":\"done\"") < flat.find("\"name\":\"stop\""),
+        flat.find("An answer with no call ends your work.") < flat.find("\"name\":\"stop\""),
         "{flat}"
     );
 }
@@ -419,8 +420,8 @@ fn open_call_names_its_head() {
             "[a send call to notes was not sent]",
         ),
         (
-            "done.\n{\"name\":\"done\",\"arguments\":",
-            "[a done call to the caller was not sent]",
+            "done.\n{\"name\":\"stop\",\"arguments\":",
+            "[a stop call to the caller was not sent]",
         ),
     ] {
         let below = read(text, of(DEFAULT));
@@ -433,7 +434,7 @@ fn open_call_names_its_head() {
         assert!(marker.ends_with(want), "{text}: {marker}");
     }
     // a call inside reasoning that never closed is reasoning, not a cut call
-    let r = "<think>maybe {\"name\":\"done\"";
+    let r = "<think>maybe {\"name\":\"stop\"";
     assert!(!read_at(r, of(DEFAULT), true).open);
 }
 
@@ -450,7 +451,7 @@ fn golden_corpus() {
         "routing": {"target_id": "notes"},
         "type": "write", "path": "b.md", "bytes": "x </call> y <call> z\n```\n",
     }));
-    let done = call("done", json!({}));
+    let done = call("stop", json!({"reason": "why"}));
     let cases: Vec<(String, Vec<&str>, bool)> = vec![
         (String::new(), vec![], false),
         ("plain words, no call".into(), vec![], false),
@@ -465,7 +466,7 @@ fn golden_corpus() {
                 render_call(Grammar::shipped(), &read_a),
                 render_call(Grammar::shipped(), &done)
             ),
-            vec!["send", "done"],
+            vec!["send", "stop"],
             false,
         ),
         (render_call(Grammar::shipped(), &write), vec!["send"], false),
@@ -475,18 +476,18 @@ fn golden_corpus() {
                 render_call(Grammar::shipped(), &read_a),
                 render_call(Grammar::shipped(), &done)
             ),
-            vec!["done"],
+            vec!["stop"],
             false,
         ),
         (
             format!("{}\n```\n", render_call(Grammar::shipped(), &done)),
-            vec!["done"],
+            vec!["stop"],
             false,
         ),
         // a call that never closes, the provider not at its bound (#1306)
-        ("{\"name\":\"done\"".into(), vec![], true),
+        ("{\"name\":\"stop\"".into(), vec![], true),
         // a call without arguments is malformed (no default of {}, owner 2026-12-03)
-        ("{\"name\":\"done\"}".into(), vec![], true),
+        ("{\"name\":\"stop\"}".into(), vec![], true),
         (
             format!(
                 "{}{}{}",
@@ -530,7 +531,7 @@ fn invoke() -> String {
 #[test]
 fn a_native_block_fails_an_answer_of_our_form() {
     let invoke = invoke();
-    let done = render_call(Grammar::shipped(), &call("done", json!({})));
+    let done = render_call(Grammar::shipped(), &call("stop", json!({"reason": "why"})));
     for text in [
         format!("Sending.\n{invoke}"),
         format!("{invoke}\n{invoke}"),
@@ -585,7 +586,7 @@ fn an_invoke_block_is_the_call_of_an_xml_chat() {
     let text = format!(
         "Reading it.\n{}\n{}",
         invoke(),
-        crate::dialect::written::done(crate::dialect::XML_ID)
+        crate::dialect::written::stop(crate::dialect::XML_ID)
     );
     let r = read(&text, of(crate::dialect::XML_ID));
     assert_eq!(r.bad, None, "{text}");
@@ -593,7 +594,7 @@ fn an_invoke_block_is_the_call_of_an_xml_chat() {
         .into_iter()
         .map(|c| c.name)
         .collect();
-    assert_eq!(got, ["send", "done"]);
+    assert_eq!(got, ["send", "stop"]);
 }
 
 // #709 item 2: a chat's answers are read in the grammar its record offers. Off, a
@@ -601,16 +602,16 @@ fn an_invoke_block_is_the_call_of_an_xml_chat() {
 // lists only the offered tools. On, it reads as any call.
 #[test]
 fn a_line_summary_call_reads_as_a_tool_only_where_the_record_offers_it() {
-    let text = "{\"name\":\"line_summary\",\"arguments\":{\"text\":\"reading\"}}\n{\"name\":\"done\",\"arguments\":{}}";
+    let text = "{\"name\":\"line_summary\",\"arguments\":{\"text\":\"reading\"}}\n{\"name\":\"stop\",\"arguments\":{\"reason\":\"why\"}}";
     let on = read(text, super::offering(DEFAULT, true));
     assert_eq!(on.bad, None, "on");
     let off = read(text, super::offering(DEFAULT, false));
-    // off: the `done` beside it runs, and the bad block alone is told back
+    // off: the `stop` beside it runs, and the bad block alone is told back
     assert_eq!(off.bad, None);
     let bad = off.slips.expect("off: the bad block is told");
     assert!(bad.contains("`line_summary` is not a tool"), "{bad}");
     assert!(
-        bad.contains("the tools are send, done, inquiry_answer, keep, stop;"),
+        bad.contains("the tools are send, inquiry_answer, keep, stop;"),
         "{bad}"
     );
     // the whole set is still `of`'s: a stored text reads every tool
@@ -628,7 +629,7 @@ fn every_dialect_renders_the_same_on_and_off() {
             Grammar::shipped(),
             &call("line_summary", json!({"text": "reading"}))
         ),
-        render_call(Grammar::shipped(), &call("done", json!({})))
+        render_call(Grammar::shipped(), &call("stop", json!({"reason": "why"})))
     );
     for id in dialect::ids() {
         let (on, off) = (super::offering(id, true), super::offering(id, false));
@@ -667,8 +668,8 @@ fn every_dialect_renders_the_same_on_and_off() {
 }
 
 // `send`'s arguments written bare, with no call around them (`{"routing":…,"type":…}`):
-// nothing runs, and the re-ask shows that call written in the chat's own form — not the
-// bare "no call was dispatched", which names neither the fault nor the form
+// nothing runs, and the re-ask shows that call written in the chat's own form: never an
+// answer of text alone, which would end the work
 #[test]
 fn bare_send_arguments_are_reported_with_the_call_written_out() {
     let bare = "Reading it.\n{\"routing\":{\"target_id\":\"notes\"},\"type\":\"read\",\"path\":\"a.md\"}";
@@ -781,7 +782,7 @@ fn a_token_marked_call_is_reported_as_not_the_chats_form() {
 }
 
 // Parameters and a closer with the opening line left out are a call that
-// did not run: reported as such and shown whole — not "no call was dispatched"
+// did not run: reported as such and shown whole, never taken as text alone
 #[test]
 fn parameters_with_no_opener_are_reported_with_the_call_written_out() {
     let text = format!(

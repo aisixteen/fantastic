@@ -1198,7 +1198,7 @@ impl Accepting {
 
 /// What an inquiry carries ON ITSELF: that it IS one and how it is answered.
 /// Delivered bare as `[from ai]` + the question, a reviewer does the work, writes
-/// its verdict as prose and ends with `done`. The head is verbatim
+/// its verdict as prose and ends its answer there. The head is verbatim
 /// (who asked, the pid).
 pub fn inquiry_head(asker: &str, pid: &str) -> String {
     crate::model_format::texts::INQUIRY_HEAD

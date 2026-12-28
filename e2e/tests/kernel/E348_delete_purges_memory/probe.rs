@@ -37,7 +37,7 @@ const STORE: &str = "hist";
 const PROV: &str = "chat_prov";
 const DB: &str = "stores/hist.db";
 const MODEL: &str = "mock-scripted";
-const DONE: &str = "\n{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "";
 
 fn tok(p: &str) -> String {
     format!("{p}{}", fantastic_e2e::fixtures::token_hex(6))

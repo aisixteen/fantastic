@@ -4,8 +4,9 @@
 //! Why whole product: what the model's server has cached is what it received, so only the requests of the packaged host, before and after a restart on a durable store, show that dropping an answer breaks nothing.
 //!
 //! One chat with `drop_corrected: true` reads a file, answers once in a form that is not its own
-//! and is asked again, reads the file again, writes a report with no call and is asked again; the
-//! kernel stops and starts; it reads once more.
+//! and is asked again, reads the file again, writes a report with a call in that other form and is
+//! asked again; the kernel stops and starts; it reads once more. Each right answer after a wrong one
+//! is text with no call (#1359).
 
 use fantastic_e2e::ai::forms::Form;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel, KernelSpec};
@@ -29,10 +30,10 @@ pub const PROBE: Probe = Probe {
 
 /// What the answer with the wrong call says before it.
 const SAID: &str = "Reading it my own way.";
-/// The answer that holds no call.
+/// What the second answer with the wrong call says before it.
 const REPORT: &str = "The report: the file holds one line.";
-/// How the notes that ask again open.
-const NOTES: [&str; 2] = ["[malformed call", "[no call was dispatched]"];
+/// How the note that asks again opens.
+const NOTE: &str = "[malformed call";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let spec = ensure_runtime(&ctx.repo, &runtime(&ctx.runtime)?)?;
@@ -48,7 +49,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 fn holds(req: &Request, call: &str) -> bool {
     messages(req).iter().any(|m| {
         let text = content_text(&m["content"]);
-        text.contains(call) || NOTES.iter().any(|n| text.starts_with(n))
+        text.contains(call) || text.starts_with(NOTE)
     })
 }
 
@@ -88,7 +89,7 @@ async fn steps(spec: &KernelSpec, work: &Path, c: &mut Checks) -> Result<()> {
     chat.step(&hk, read.clone(), 1).await?;
     chat.step(&hk, format!("{SAID}\n{wrong}"), 0).await?;
     chat.step(&hk, read.clone(), 1).await?;
-    chat.step(&hk, REPORT.to_string(), 0).await?;
+    chat.step(&hk, format!("{REPORT}\n{wrong}"), 0).await?;
     // 8-9: a read after a restart, which first asks the model what of its history it wants
     hk.close().await;
     hk = HostKernel::boot(spec, work).await?;
@@ -172,9 +173,9 @@ async fn steps(spec: &KernelSpec, work: &Path, c: &mut Checks) -> Result<()> {
     c.need(
         kept.len() == 4
             && kept[0].contains(SAID)
-            && kept[1].starts_with(NOTES[0])
+            && kept[1].starts_with(NOTE)
             && kept[2].contains(REPORT)
-            && kept[3].starts_with(NOTES[1]),
+            && kept[3].starts_with(NOTE),
         format!("the store keeps the wrong answers and their notes: {kept:?}"),
     );
     hk.close().await;

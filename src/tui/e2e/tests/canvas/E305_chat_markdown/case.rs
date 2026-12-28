@@ -24,7 +24,7 @@ use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::capture::png;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::kernel_fx;
-use fantastic_e2e::mocks::{Mock, Opts, Plan, Provider, DONE};
+use fantastic_e2e::mocks::{Mock, Opts, Plan, Provider};
 use fantastic_e2e::ui::chat::drawn_expr;
 use fantastic_e2e::ui::{js, markdown, Ui, Q};
 use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
@@ -88,7 +88,7 @@ const MARKUP: &str = "<b>bold</b> <script>window.__ran = 1</script> <img src=\"x
 const READS: f64 = 4.5;
 
 fn responder(_: &Value) -> (String, Plan) {
-    (format!("{TEXT}\n{DONE}"), Plan::default())
+    (format!("{TEXT}"), Plan::default())
 }
 
 /// The case's stub: a stream in small pieces with time between them, so the page draws the answer as it grows.

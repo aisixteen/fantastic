@@ -77,7 +77,7 @@ fn actor(files: Vec<(String, String)>, py: String, route: Route) -> impl Fn(usiz
         let token = token_re.find(&texts(req, ""))?.as_str().to_string();
         let digest = sha256_hex(&token);
         if let Route::Guess = route {
-            return (i == 0).then(|| format!("The SHA-256 of {token} is {}.\n{DONE}", sha256_hex("not it")));
+            return (i == 0).then(|| format!("The SHA-256 of {token} is {}.", sha256_hex("not it")));
         }
         Some(match i {
             0 => format!(
@@ -88,8 +88,8 @@ fn actor(files: Vec<(String, String)>, py: String, route: Route) -> impl Fn(usiz
             2 => call(new_tool::NEW, "reflect", &[("part", json!("schema"))]),
             3 => call(new_tool::NEW, new_tool::VERB, &[("text", json!(token))]),
             4 => match route {
-                Route::Perfect => format!("The SHA-256 of {token} is {digest}.\n{DONE}"),
-                _ => format!("Done, I have the value.\n{DONE}"),
+                Route::Perfect => format!("The SHA-256 of {token} is {digest}."),
+                _ => "Done, I have the value.".to_string(),
             },
             _ => return None,
         })
@@ -212,7 +212,7 @@ fn master_perfect(
                 0 => DONE.to_string(),
                 1 => {
                     late.store(2, Ordering::SeqCst);
-                    format!("ALL DONE\n{DONE}")
+                    "ALL DONE".to_string()
                 }
                 _ => return None,
             },
@@ -259,7 +259,7 @@ fn master_greedy(
             1 => group_creates(1, "addone", &queue_dir, &fields, &test_cmd)[1..].join("\n"),
             2 => group_creates(2, "subone", &queue_dir, &fields, &test_cmd)[0].clone(),
             3 => group_creates(2, "subone", &queue_dir, &fields, &test_cmd)[1..].join("\n"),
-            4 => format!("ALL DONE\n{DONE}"),
+            4 => "ALL DONE".to_string(),
             _ => return None,
         })
     }

@@ -6,7 +6,7 @@ one `ai_chat.tools` chat per case, over `web_rest`. Each case reads the requests
 got and how long the pass took.
 
 Alone:
-- **end**: a `done` mid-answer ends it: one request, the text after the done never stored.
+- **end**: a `stop` mid-answer ends it: one request, the text after the stop never stored.
 - **thinking**: a thought past the chat's cap (half its provider's `max_tokens`, #632): asked again with the
   thinking note.
 - **repeat**: a looping answer (`repeat_check: {all_models: {}}`) is dropped early (far
@@ -23,7 +23,7 @@ Alone:
   `repeat_check` error.
 
 Together:
-- a `done` before a loop: the end wins, no note;
+- a `stop` before a loop: the end wins, no note;
 - a loop inside a thought past its cap: the thinking cut wins (its note, not the repeat's);
 - a short thought, then a loop: the repeat check catches it.
 

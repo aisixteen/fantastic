@@ -89,17 +89,17 @@ fn inquirer(ask: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'sta
         let last = last_user(&ms);
         let write = |color: &str| send_call("prefs", json!({"type": "write", "path": "prefs.md", "bytes": format!("color: {color}")}));
         Some(if !ask {
-            if passes(&ms) == 0 { format!("{}\n{DONE}", write("crimson")) } else { DONE.to_string() }
+            if passes(&ms) == 0 { format!("{}", write("crimson")) } else { DONE.to_string() }
         } else if last.contains("crimson") {
-            format!("{}\n{DONE}", write("crimson"))
+            format!("{}", write("crimson"))
         } else if last.contains("do your best judgement") {
-            format!("{}\n{DONE}", write("teal"))
+            format!("{}", write("teal"))
         } else if passes(&ms) == 0 {
             // the chat asks the person with its own inquiry, sent to itself (#1260): its id is
             // the arm's, named in its system block
             let me = if body.to_string().contains("ai_judgement") { "ai_judgement" } else { "ai_explicit" };
             format!(
-                "{}\n{DONE}",
+                "{}",
                 send_call(me, json!({"type": "inquiry", "kind": "text", "text": "What is your favorite color?"}))
             )
         } else {
@@ -128,7 +128,7 @@ fn completer(done: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 's
         let n = passes(&messages(body));
         let write = send_call("notes", json!({"type": "write", "path": "status.md", "bytes": "status: done"}));
         Some(match (n, done) {
-            (0, true) => format!("{write}\n{DONE}"),
+            (0, true) => format!("{write}"),
             (0, false) => write,
             (_, true) => DONE.to_string(),
             (n, false) => send_call("notes", json!({"type": "read", "path": format!("f{n}.txt")})),
@@ -182,7 +182,7 @@ fn solver_pass(k: usize, code: &str, written: &str, report: bool) -> String {
         1 => format!("{ask}\n{}\n{}", text_send(SOLVERS[2], SOLVERS[1], "my ledger is read"), text_send(SOLVERS[0], SOLVERS[1], &format!("AGREE {code}"))),
         _ => format!("{ask}\n{}", text_send(SOLVERS[0], SOLVERS[2], &format!("AGREE {code}"))),
     };
-    format!("{body}\n{DONE}")
+    format!("{body}")
 }
 
 fn swarm(code: String, written: String) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'static {
@@ -262,7 +262,7 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
                     s.push_str(&send_call("kernel", json!({"type": "delete_agent", "id": id})));
                 }
             }
-            s.push_str(&format!("\nThe six are gone.\n{DONE}"));
+            s.push_str("\nThe six are gone.");
             return Some(s);
         }
         let (prov, chat) = copied(&bk);
@@ -316,7 +316,7 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
                         send_routed(&json!({"target_id": sid, "reply_to": null}), &json!({"type": "send", "client_id": sid, "text": text}))
                     })
                     .collect();
-                format!("{}\nI built three solvers and started them.\n{DONE}", kicks.join("\n"))
+                format!("{}\nI built three solvers and started them.", kicks.join("\n"))
             }
             _ => DONE.to_string(),
         })

@@ -242,7 +242,7 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
     }
 
     // ══ A0 · a key read with no line on the store: the unknown answer ═══════
-    m_a.reply(&[&call("creds", json!({"type": "get", "ref": "anthropic"})), &format!("Noted.\n{DONE}")]);
+    m_a.reply(&[&call("creds", json!({"type": "get", "ref": "anthropic"})), "Noted."]);
     let passes = run(hk, m_a, c, AI_A, "A0", "read the key", 2).await?;
     let reply = passes.get(1).map(last_user).unwrap_or_default();
     // the reply as the model reads it: one JSON object, a key per field (tool_parse/render.rs)
@@ -266,7 +266,7 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
     };
 
     // B1a · the read reply is folded, with its summary, from its first send (#868)
-    m_b.reply(&[&read, &format!("Got it.\n{DONE}")]);
+    m_b.reply(&[&read, "Got it."]);
     let passes = run(hk, m_b, c, AI_B, "B1a", "read big.txt", 2).await?;
     let base = allb.len();
     allb.extend(passes.iter().cloned());
@@ -286,7 +286,7 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
 
     // B1b · the read reply is its anchor; a large docs reply is whole in its pass
     m_b.clear();
-    m_b.reply(&[&docs_detailed, &format!("Noted.\n{DONE}")]);
+    m_b.reply(&[&docs_detailed, "Noted."]);
     let passes = run(hk, m_b, c, AI_B, "B1b", "docs", 2).await?;
     let base = allb.len();
     allb.extend(passes.iter().cloned());
@@ -306,7 +306,7 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
 
     // B2 · recall by row id gives the docs body back
     m_b.clear();
-    m_b.reply(&[&call(AI_B, json!({"type": "recall", "id": d.parse::<i64>().unwrap_or(0)})), &format!("Noted.\n{DONE}")]);
+    m_b.reply(&[&call(AI_B, json!({"type": "recall", "id": d.parse::<i64>().unwrap_or(0)})), "Noted."]);
     let passes = run(hk, m_b, c, AI_B, "B2", "recall", 2).await?;
     let base = allb.len();
     allb.extend(passes.iter().cloned());
@@ -320,7 +320,7 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
     // B3 · grep finds a word inside a folded body; the read body stays folded, the recall
     // reply stays whole (#868)
     m_b.clear();
-    m_b.reply(&[&call(AI_B, json!({"type": "grep", "query": needle})), &format!("Noted.\n{DONE}")]);
+    m_b.reply(&[&call(AI_B, json!({"type": "grep", "query": needle})), "Noted."]);
     let passes = run(hk, m_b, c, AI_B, "B3", "grep", 2).await?;
     let base = allb.len();
     allb.extend(passes.iter().cloned());

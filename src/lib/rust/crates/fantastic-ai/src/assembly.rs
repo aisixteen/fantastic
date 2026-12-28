@@ -3,7 +3,7 @@
 //!
 //! The default system block states the MECHANISM (how to call, grants, replies,
 //! the state lines) and a few short working rules (act early, batch, read
-//! narrowly, verify before `done`, a retry cap). NO agent menu and no tree: the
+//! narrowly, verify before the end, a retry cap). NO agent menu and no tree: the
 //! model reflects what it needs, and the block stays the same as the tree changes. It never
 //! dictates a loop or a fixed procedure. A caller that wants a different role
 //! supplies its own `system_prompt`, which REPLACES this block whole.
@@ -914,7 +914,7 @@ mod tests_worknote {
     }
 
     #[test]
-    fn the_send_howto_says_act_early_batch_and_verify_before_done() {
+    fn the_send_howto_says_act_early_batch_and_verify_before_the_end() {
         // (the text wraps lines; compare on single spaces)
         let h = format!(
             "{} {}",
@@ -930,13 +930,10 @@ mod tests_worknote {
         assert!(h.contains("One answer may hold many calls; they run at once."));
         assert!(h.contains("a call that does goes in a later answer, after that reply arrives"));
         assert!(h.contains(
-            "Before `done`: for each check that shows the task is done, the reply that proves it."
+            "Before you end the work: for each check that shows the task is done, the reply that proves it."
         ));
         assert!(h.contains("Checks are run, not re-read"));
-        assert!(
-            h.contains("`done` (the work is done, checked as under Working)")
-                || h.contains("checked as under Working")
-        );
+        assert!(h.contains("only when the task is finished and checked"));
         assert!(h.contains("three times: stop"));
         assert!(h.contains("send whoever asked you an `inquiry`"));
         assert!(h.contains("Other text outside calls: only your last message."));

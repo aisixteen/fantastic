@@ -1,4 +1,4 @@
-//! #306: an agent that starts an exec job ends its answer with `done` (#795), and the
+//! #306: an agent that starts an exec job ends its answer there (#795), and the
 //! job's end wakes its owner once: the `run` call settles when its job exits, and that
 //! settle is delivered to its caller as its reply. Self-contained like `tests_pause.rs`.
 
@@ -100,7 +100,7 @@ impl Provider for Mock {
             let text = if reqs.is_empty() {
                 self.first.clone()
             } else {
-                r#"{"name":"done","arguments":{}}"#.to_string()
+                r#"finished"#.to_string()
             };
             reqs.push(messages.to_vec());
             text
@@ -115,19 +115,16 @@ impl Provider for Mock {
 }
 
 /// The first pass of an agent. A `_job` agent starts a job on its `_exec` agent and
-/// is done for now; any other agent is just done.
+/// writes nothing more for now; any other agent answers with no call.
 fn first_pass(agent: &str) -> String {
     match agent.strip_suffix("_job") {
         Some(base) => {
             let mut args = Map::new();
             args.insert("target_id".into(), json!(format!("{base}_exec")));
             args.insert("payload".into(), json!({"type": "run", "command": "job"}));
-            format!(
-                "{}{{\"name\":\"done\",\"arguments\":{{}}}}",
-                crate::tests::call_text("send", &args)
-            )
+            crate::tests::call_text("send", &args)
         }
-        None => r#"{"name":"done","arguments":{}}"#.to_string(),
+        None => r#"finished"#.to_string(),
     }
 }
 
@@ -416,10 +413,10 @@ fn ended_done(seen: &[Value]) -> bool {
     seen.iter().any(|e| status_is(e, "done", "ok"))
 }
 
-/// `done` with a job running: the pass ends, the `run` stays open (owed), and nothing
-/// wakes the owner before the job ends.
+/// An answer that starts a job and says no more: the pass ends, the `run` stays open
+/// (owed), and nothing wakes the owner before the job ends.
 #[tokio::test]
-async fn done_with_a_running_job_ends_and_its_run_stays_open() {
+async fn an_answer_with_a_running_job_ends_and_its_run_stays_open() {
     let tmp = TempDir::new().unwrap();
     let (owner, exec) = ("st306_w1_job", "st306_w1_exec");
     let kernel = setup(&tmp, &[owner], exec).await;
@@ -489,7 +486,7 @@ async fn a_finished_job_wakes_its_owner_once() {
     assert!(!owes(&kernel, owner), "a finished job's run is still owed");
 }
 
-/// The job ends AFTER the owner's pass ended with `done`: its `run` settles then, and
+/// The job ends AFTER the owner's pass ended: its `run` settles then, and
 /// that settle wakes the idle owner once (#795: no watcher, no poll).
 #[tokio::test]
 async fn a_job_that_ends_later_wakes_its_idle_owner_once() {
@@ -531,9 +528,65 @@ async fn a_job_that_ends_later_wakes_its_idle_owner_once() {
     assert!(!owes(&kernel, owner), "a finished job's run is still owed");
 }
 
-/// `done` with nothing running ends visibly, and nothing wakes the agent again.
+/// A text alone while a reply is still on its way (#1359): the answer is taken as it stands,
+/// the pass ends `done`/`ok` with the `run` still open, nothing is asked again, and the
+/// job's end, landing afterwards, starts a pass of its own.
 #[tokio::test]
-async fn done_with_no_job_ends_visibly_and_nothing_wakes_it() {
+async fn a_text_alone_while_a_reply_is_out_ends_the_pass_and_the_reply_wakes_a_new_one() {
+    let tmp = TempDir::new().unwrap();
+    let (owner, exec) = ("st306_w7_job", "st306_w7_exec");
+    let kernel = setup(&tmp, &[owner], exec).await;
+    let served = served_for(owner);
+    let mut rx = kernel.ensure_inbox(&AgentId::from(owner));
+    let mut seen = Vec::new();
+    let _ = send(
+        &kernel,
+        owner,
+        json!({"type": "send", "text": "run the job", "client_id": CLIENT}),
+    )
+    .await;
+    assert!(
+        poll_events(&mut rx, &mut seen, |seen| owes(&kernel, owner)
+            && ended_done(seen))
+        .await,
+        "the pass did not end with the run open: {seen:?}"
+    );
+    // a second message while the job runs: the answer to it is text, no call
+    seen.clear();
+    let _ = send(
+        &kernel,
+        owner,
+        json!({"type": "send", "text": "how is it going?", "client_id": CLIENT}),
+    )
+    .await;
+    assert!(
+        poll_events(&mut rx, &mut seen, ended_done).await,
+        "the text alone did not end its pass: {seen:?}"
+    );
+    // absence window: no event can show nothing happened
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        served.requests.lock().unwrap().len(),
+        2,
+        "the text alone was asked again"
+    );
+    assert!(owes(&kernel, owner), "the run is no longer open");
+    assert!(
+        last_request_with(&served, WAKE).is_none(),
+        "the owner was woken before its job ended"
+    );
+    release(exec);
+    let woken = await_request(&served, WAKE)
+        .await
+        .expect("the job's end did not wake the owner");
+    assert!(woken.contains("exit_code"), "{woken}");
+    assert_eq!(served.requests.lock().unwrap().len(), 3);
+}
+
+/// An answer with no call and nothing running ends visibly, and nothing wakes the agent
+/// again.
+#[tokio::test]
+async fn an_answer_with_no_call_and_no_job_ends_visibly_and_nothing_wakes_it() {
     let tmp = TempDir::new().unwrap();
     let (idle, exec) = ("st306_w3_idle", "st306_w3_exec");
     let kernel = setup(&tmp, &[idle], exec).await;
@@ -547,13 +600,13 @@ async fn done_with_no_job_ends_visibly_and_nothing_wakes_it() {
     )
     .await;
     let ended = poll_events(&mut rx, &mut seen, ended_done).await;
-    assert!(ended, "a bare done did not end visibly: {seen:?}");
+    assert!(ended, "an answer with no call did not end visibly: {seen:?}");
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         served.requests.lock().unwrap().len(),
         1,
-        "a done with nothing running woke the agent again"
+        "an answer with nothing running woke the agent again"
     );
     assert!(!owes(&kernel, idle), "an idle agent owes a call");
 }
@@ -583,7 +636,7 @@ async fn a_job_started_by_another_agent_does_not_wake_this_one() {
     )
     .await;
     let ended = poll_events(&mut rx, &mut seen, ended_done).await;
-    assert!(ended, "the bystander's done did not end visibly: {seen:?}");
+    assert!(ended, "the bystander's answer did not end visibly: {seen:?}");
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(

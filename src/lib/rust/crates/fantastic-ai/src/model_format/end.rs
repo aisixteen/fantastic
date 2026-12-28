@@ -1,5 +1,5 @@
 //! THE END OF AN ANSWER (#947, owner 2026-12-08): an answer ends at the FIRST of
-//! - the first `done` or `stop` call: nothing after it is read;
+//! - the first `stop` call: nothing after it is read;
 //! - the same call (name and arguments) finished [`REPEATS`] times, in a row or with others
 //!   between: nothing of the answer runs, it is re-asked once with a note naming the call;
 //! - the same call block that cannot run (malformed) finished [`REPEATS`] times in a row:
@@ -30,13 +30,13 @@ use crate::tool_parse::ToolCall;
 pub(crate) const REPEATS: usize = 3;
 /// The tail of the stream never read live: a marker may still be forming there.
 pub(crate) const HOLD: usize = 32;
-/// The calls that end an answer.
-const TERMINAL: [&str; 2] = ["done", "stop"];
+/// The call that ends an answer.
+const TERMINAL: &str = "stop";
 
 /// Why an answer ended before its stream did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum End {
-    /// Its first `done` or `stop`.
+    /// Its first `stop`.
     Terminal,
     /// The same finished block that cannot run, [`REPEATS`] times in a row.
     Malformed,
@@ -71,7 +71,7 @@ fn calls(raw: &str, decl: &Decl, parts: &[Part]) -> (Vec<ToolCall>, Vec<usize>) 
 fn first_end(calls: &[ToolCall]) -> Option<(usize, End)> {
     let same = |a: &ToolCall, b: &ToolCall| a.name == b.name && a.arguments == b.arguments;
     for (i, c) in calls.iter().enumerate() {
-        if TERMINAL.contains(&c.name.as_str()) {
+        if c.name == TERMINAL {
             return Some((i, End::Terminal));
         }
         if calls[..i].iter().filter(|p| same(p, c)).count() + 1 >= REPEATS {
@@ -130,31 +130,7 @@ fn bad_repeat(raw: &str, decl: &Decl, parts: &[Part]) -> Option<usize> {
     None
 }
 
-/// The `done` or `stop` an answer ends at, by name, when it wrote a call after it (#1159):
-/// a whole one, or one begun where the stream was dropped. `None` when the answer ends
-/// otherwise, or only more of the same call followed, which loses nothing. The cut stays
-/// (#947); after a `done` the chat tells the model that it left something out, after a `stop`
-/// nothing (the chain has ended).
-pub(crate) fn after_terminal(raw: &str, decl: &Decl) -> Option<String> {
-    let parts = decl.dialect.read(raw);
-    let (all, ends) = calls(raw, decl, &parts);
-    let (i, End::Terminal) = first_end(&all)? else {
-        return None;
-    };
-    if end_of(raw, decl)?.1 != End::Terminal {
-        return None;
-    }
-    let end = &all[i];
-    let block = parts.iter().find(|p| p.end == ends[i])?;
-    let block = &raw[block.start..block.end];
-    let lost = all[i + 1..].iter().any(|c| c.name != end.name)
-        || parts.iter().filter(|p| p.start >= ends[i]).any(|p| {
-            matches!(p.what, What::Open(..)) && !block.starts_with(raw[p.start..p.end].trim_end())
-        });
-    lost.then(|| end.name.clone())
-}
-
-/// The settle's cut of a finished answer: the text it keeps (up to its first `done` or
+/// The settle's cut of a finished answer: the text it keeps (up to its first
 /// `stop`, or the same bad block's last time in a row, trimmed), and the call it repeated
 /// when it ends on a repeat.
 pub(crate) fn settle<'a>(raw: &'a str, decl: &Decl) -> (&'a str, Option<String>) {

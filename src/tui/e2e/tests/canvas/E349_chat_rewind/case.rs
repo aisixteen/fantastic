@@ -20,7 +20,7 @@ use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
+use fantastic_e2e::mocks::{newest_message, Mock, Plan};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -64,10 +64,10 @@ fn responder(req: &Value) -> (String, Plan) {
         return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{CHAT}"}},"type":"inquiry","text":"{QUESTION}","kind":"single","options":["red","blue"]}}}}"#), Plan::default());
     }
     if newest.contains(HELD) {
-        return (format!("{HELD_PARTIAL}\nthe rest {DONE}"), Plan::stalled_mid(HOLD));
+        return (format!("{HELD_PARTIAL}\nthe rest"), Plan::stalled_mid(HOLD));
     }
     let q = ASKED.iter().find(|q| newest.contains(*q)).copied().unwrap_or("no");
-    (format!("{} {DONE}", reply_to(q)), Plan::default())
+    (format!("{}", reply_to(q)), Plan::default())
 }
 
 /// The text of one request message.

@@ -8,13 +8,15 @@
 //!    request to the model ([`crate::provider::begin`]). The step ENDS there.
 //! 2. The request's SETTLE is the next step ([`settled`]): the WHOLE answer is read once
 //!    with the dialect's parse ([`crate::model_format::read`]) — the stream fed only the live view. An answer whose calls
-//!    are malformed or foreign, or that has no call, is re-asked with a second request,
+//!    are malformed or foreign is re-asked with a second request,
 //!    up to [`CALL_RETRIES`] times, with the failed answer and its report; each failed
 //!    attempt and its re-ask are stored as rows (`kind: attempt`, #862), never routed
 //!    and never taken as run. After the last one the harness stops the
 //!    pass with the `stop` call. An attempt whose thinking the harness cut at the
 //!    chat's cap (`stop_reason` [`THINKING_CUT`], #782) is re-asked ONCE with a short
-//!    "answer now" note; a second cut stops it the same way.
+//!    "answer now" note; a second cut stops it the same way. An answer with text and no
+//!    call ends the work (#1359): it is accepted like any other, and nothing asks again;
+//!    one with no text and no call fails the pass at once.
 //! 3. An ACCEPTED answer is stored as the pass's assistant row (a step), its trace rows
 //!    written (steps), the pass ENDS ([`crate::life::end`]), and its calls go out
 //!    ([`crate::route::route_reply`]), each through [`fantastic_kernel::Kernel::call`];
@@ -1116,29 +1118,16 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     // read in a clean fault scope: a report written for the model (its form, its hint) that
     // its call form refused fails the pass, nothing more is sent (no fallback, owner 2026-12-03)
     let bound = cut || crate::model_format::read::at_bound(report.stop_reason.as_deref());
-    // THE END OF THE ANSWER (#947): it ends at its first `done` or `stop`, or on a repeat
+    // THE END OF THE ANSWER (#947): it ends at its first `stop`, or on a repeat
     let decl = rec.cur().decl;
-    let ((mut read, repeated, kept_len, after), refused) =
-        crate::model_format::map::capture(|| {
-            let (kept, repeated) = crate::model_format::end::settle(&raw, decl);
-            // calls written after the answer's `done` are cut and told (#1159); a `stop`
-            // ends the chain (#947), so what follows it is cut and no note asks a pass
-            let after = crate::model_format::end::after_terminal(&raw, decl)
-                .filter(|name| name != "stop")
-                .map(|name| {
-                    crate::model_format::hint::note(
-                        decl.dialect,
-                        crate::model_format::hint::Fault::AfterDone,
-                        &[("name", &name)],
-                    )
-                });
-            (
-                crate::model_format::read::read_at(kept, decl, bound),
-                repeated,
-                kept.len(),
-                after,
-            )
-        });
+    let ((mut read, repeated, kept_len), refused) = crate::model_format::map::capture(|| {
+        let (kept, repeated) = crate::model_format::end::settle(&raw, decl);
+        (
+            crate::model_format::read::read_at(kept, decl, bound),
+            repeated,
+            kept.len(),
+        )
+    });
     if let Some(fault) = refused {
         rec.cur().rejected(&report);
         let e = ProviderError::permanent(
@@ -1218,29 +1207,24 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     } else if read.bad.is_some() {
         rec.loops = 0;
     }
-    // AN ANSWER WITH NO CALL (#795, Q3): re-asked like a malformed one. A cut answer (at
-    // the output bound, a call still open at its end) is the cut path, never re-asked.
+    // AN ANSWER WITH NO CALL ENDS THE WORK (#1359): its text is the pass's answer, and nothing
+    // asks again. Two answers are no such end:
+    // - one the provider stopped at its output bound without failing the pass: it takes the cut
+    //   path, its row the cut marker, never a finished answer (#1320);
+    // - one that holds no text either (nothing, only thinking, a call only in the thinking):
+    //   it says nothing to anybody, and the pass fails at once. Notes alone (`keep`,
+    //   `line_summary`) are taken: the answer held a call, so the error would not be true.
     if read.bad.is_none() && !read.open && !read.cut && !crate::route::acts(&read.text) {
-        // the no-call reminder in the model's own form; a refusal fails the pass
-        let (text, refused) = crate::model_format::map::capture(|| {
-            crate::model_format::hint::note(
-                rec.cur().decl.dialect,
-                crate::model_format::hint::Fault::NoCall,
-                &[],
-            )
-        });
-        if let Some(fault) = refused {
+        if bound {
+            read.open = true;
+        } else if !says(&raw[..kept_len], decl) {
             rec.cur().rejected(&report);
-            let e = ProviderError::permanent(
-                crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault),
-                "call_forms",
-            );
+            let e = ProviderError::raised(crate::model_format::texts::EMPTY_ANSWER);
             let f = abort_parts(&rec.parts, e).await;
             drop(rec.view.take());
             let PassRec { run, .. } = *rec;
             return failed(run, f).await;
         }
-        reask_whole(&mut read, text);
     }
     // A BAD BLOCK BESIDE CALLS THAT RAN (#1252) counts toward `CALL_RETRIES` like a whole bad
     // answer: the passes in a row of the same client that slipped; the last one allowed
@@ -1265,14 +1249,6 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             read.slips = None;
             read.bad = read.unran.take();
         }
-    }
-    // CALLS AFTER THE END (#1159): the accepted answer carries the note beside its replies;
-    // it is no slip, so it counts toward nothing
-    if let (None, Some(note)) = (&read.bad, after) {
-        read.slips = Some(match read.slips.take() {
-            Some(s) => format!("{s}\n\n{note}"),
-            None => note,
-        });
     }
     // THE SAME ANSWER AGAIN AND AGAIN (#1363), when the chat's record checks its model: its
     // calls go out, and the note is read with their reply; it counts toward nothing
@@ -1391,6 +1367,17 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     });
     rec.attempt += 1;
     ask(rec).await;
+}
+
+/// Whether the answer `raw` holds anything outside its thinking: text, or a call (one that
+/// reaches here is a note, `keep` or `line_summary`, and is taken).
+fn says(raw: &str, decl: &crate::model_format::Decl) -> bool {
+    use crate::dialect::What;
+    decl.dialect.read(raw).iter().any(|p| match p.what {
+        What::Thought => false,
+        What::Calls(_) => true,
+        _ => !raw[p.start..p.end].trim().is_empty(),
+    })
 }
 
 /// Whether the answer `raw`, cut at its output bound, dispatches anything: a finished call
@@ -2125,7 +2112,11 @@ fn failed_row(run: &Run, reason: &str) -> Value {
     json!({
         "role": "user",
         "kind": "error",
-        "content": crate::REFUSALS.render("loop.pass_failed", &[("reason", reason)]),
+        // the frame ends the reason's sentence itself
+        "content": crate::REFUSALS.render(
+            "loop.pass_failed",
+            &[("reason", reason.trim_end_matches('.'))],
+        ),
         "id": run.kernel.mint_id(),
         "parent": run.parent,
     })

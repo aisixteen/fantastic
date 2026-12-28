@@ -311,7 +311,7 @@ async fn fit_planted(
             }
             fillers.push(json!({"role": "user", "id": 0, "parent": null,
                                 "content": format!("[from user]\nbackground note {k} (no action needed): {}", &lorem()[..600])}));
-            fillers.push(json!({"role": "assistant", "id": 0, "parent": null, "content": "Noted. {\"name\":\"done\",\"arguments\":{}}"}));
+            fillers.push(json!({"role": "assistant", "id": 0, "parent": null, "content": "Noted."}));
             k += 1;
         }
         let n_fill = fillers.len();
@@ -537,7 +537,7 @@ pub fn planted_reads(
 pub type ClosedRoot = (String, Vec<(String, String)>, String);
 
 /// Finished roots, one after another: per `(goal, reads, answer)` the goal, its reads
-/// with their replies, then the model's `answer` ending in `done`.
+/// with their replies, then the model's `answer`, which holds no call.
 #[must_use]
 pub fn closed_roots(rig: &Rig, tasks: &[ClosedRoot], target: &str) -> Vec<Value> {
     let mut rows = Vec::new();
@@ -546,7 +546,7 @@ pub fn closed_roots(rig: &Rig, tasks: &[ClosedRoot], target: &str) -> Vec<Value>
         let last = chain.last().map_or(Value::Null, |r| r["id"].clone());
         chain.push(
             json!({"role": "assistant", "id": rig.mint_id(), "parent": last,
-                          "content": format!("{answer} {{\"name\":\"done\",\"arguments\":{{}}}}")}),
+                          "content": answer}),
         );
         rows.extend(chain);
     }

@@ -314,8 +314,8 @@ pub(crate) fn faults(d: &Dialect, text: &str, parts: &[Part]) -> Vec<(usize, Str
         };
         out.push((p.start, one));
     }
-    // A WRAPPER OF NO CALL: named, with the shape to write and the done line, so a finished
-    // answer still ends. Never beside another report, and beside a call only where the answer
+    // A WRAPPER OF NO CALL: named, with the shape to write and how a finished
+    // answer ends. Never beside another report, and beside a call only where the answer
     // is stored as written: the marker in it would refuse every later pass (#971)
     let none = out.is_empty()
         && (d.rows_are_its_text || !parts.iter().any(|p| matches!(p.what, What::Calls(_))));

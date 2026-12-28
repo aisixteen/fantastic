@@ -33,7 +33,6 @@ use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::fixtures::line_fold::DONE;
 use fantastic_e2e::mocks::Mock;
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::Result;
@@ -80,7 +79,7 @@ async fn in_card_and_cell(ui: &Ui<'_>, needle: &str) -> Result<(bool, bool)> {
 
 /// c) and d): a message to the second chat (from outside the page) and its answer `needle`, in its card and its cell.
 async fn both_draw(rig: &Rig, stub: &Mock, ui: &Ui<'_>, needle: &str) -> Result<(bool, bool)> {
-    stub.reply(&[&format!("{needle} {DONE}")]);
+    stub.reply(&[&format!("{needle}")]);
     rig.cell_call(OTHER, json!({"type": "send", "text": format!("say {needle}"), "client_id": "e298"})).await?;
     ui.until(30.0, || async {
         let now = in_card_and_cell(ui, needle).await?;
@@ -96,8 +95,8 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     ui.expect("the chat drew", 30.0, || async { chat.drawn().await }).await?;
     pg.js(SENT_JS).await?;
     stub.reply(&[
-        &format!("{}\n{}\nembedded.\n{DONE}", call("embed", &json!({"id": TERM})), call("embed", &json!({"id": OTHER}))),
-        &format!("done. {DONE}"),
+        &format!("{}\n{}\nembedded.", call("embed", &json!({"id": TERM})), call("embed", &json!({"id": OTHER}))),
+        "done.",
     ]);
     chat.say("show them").await?;
     let term_card = ui.until(30.0, || async { chat.card_part(TERM, "terminal").present().await }).await?;
@@ -114,7 +113,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     let resumed = both_draw(rig, stub, &ui, "after-cut-e298").await?;
     info.insert("E298: resumed".into(), json!([resumed.0, resumed.1]));
     r.set("E298: d) after the drop the card (still there) and the cell draw the next answer", resumed.0 && resumed.1 && chat.card(OTHER).present().await?);
-    stub.reply(&[&format!("{}\ntaken out.\n{DONE}", call("unembed", &json!({"id": TERM}))), &format!("done. {DONE}")]);
+    stub.reply(&[&format!("{}\ntaken out.", call("unembed", &json!({"id": TERM}))), "done."]);
     chat.say("take the terminal out").await?;
     let gone = ui.until(30.0, || async { Ok(!chat.card(TERM).present().await?) }).await?;
     r.set("E298: e) unembed takes the terminal's card out, the chat's card stays", gone && chat.card(OTHER).present().await?);
@@ -148,7 +147,7 @@ async fn refused(rig: &Rig, stub: &Mock, ui: &Ui<'_>, r: &mut Checks, info: &mut
     let why = no["error"].as_str().unwrap_or("").to_string();
     info.insert("E298: refusal".into(), no.clone());
     let want = format!("{SEALED}{why}");
-    stub.reply(&[&format!("{}\nembedded.\n{DONE}", call("embed", &json!({"id": SEALED}))), &format!("done. {DONE}")]);
+    stub.reply(&[&format!("{}\nembedded.", call("embed", &json!({"id": SEALED}))), "done."]);
     chat.say("show the sealed store").await?;
     // the card: its head (`embedded`, the id and its ✕), then what the page's mount drew: the name and the reason
     let head = format!("embedded{SEALED}✕");

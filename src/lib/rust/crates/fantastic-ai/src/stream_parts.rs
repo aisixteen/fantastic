@@ -401,6 +401,17 @@ pub(crate) fn cut_head(why: &str) -> String {
     format!("[{why}]")
 }
 
+/// Whether the row text `text` is a cut marker ([`cut_marker`]): the row of a pass that
+/// was cut, never an answer.
+#[must_use]
+pub(crate) fn is_cut(text: &str) -> bool {
+    use crate::model_format::texts::{CUT_WHY, FORCE_WHY};
+    let head = text.strip_prefix('[');
+    [CUT_WHY, FORCE_WHY]
+        .iter()
+        .any(|why| head.is_some_and(|t| t.starts_with(why)))
+}
+
 /// The assistant row a CUT pass leaves — a marker on top of the context, never a half
 /// answer. `why` is `"stopped by <receiver>"` (a receiver stopped the stream) or
 /// `"model stopped generating"` (the pass ended with a block still open). Kept: the

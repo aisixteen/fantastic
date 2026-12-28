@@ -11,16 +11,19 @@ request unchanged plus one `{attempt as written, report}` pair per failed attemp
 - A: the BOSS asks the AI; a call tag of our XML twin in a foreign form, followed by a loop of closers
   on every attempt: 3 requests (requests 2-3 the re-asks, none after though the script
   holds more); the one stored assistant row is the harness's
-  `{"name":"stop","arguments":{"reason":"3 attempts in a row wrote malformed calls or no call, so the
+  `{"name":"stop","arguments":{"reason":"3 attempts in a row wrote malformed calls, so the
   harness stopped the pass."}}`; no attempt, loop or report is stored; the BOSS is
   told that reason.
 - B: nine passes in a row that each fail twice and then answer with a real call, then
-  one that fails twice and ends with `done`: 30 requests, no stop (no count runs across
+  one that fails twice and ends with no call: 30 requests, no stop (no count runs across
   passes); each pass's first request holds nothing of an earlier pass's failed attempts;
   the first request shows A's stored stop call.
 - C: a malformed answer after thinking: the re-ask holds the attempt, not the thought;
   the stored row is the accepted attempt's, with its own thinking (`has_thinking`);
   nothing of the failed attempt is stored.
+- D: the BOSS asks the AI again and the AI answers in plain text, with no `inquiry_answer`
+  call (#1359): one request, no reminder; the text is the AI's stored answer and nothing of
+  it reaches the BOSS.
 
 ```sh
 # from the repo root

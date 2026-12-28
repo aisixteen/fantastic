@@ -26,7 +26,7 @@ use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::{idle, last_user, passes_at_least, record};
 use fantastic_e2e::lines::{all, create};
 use fantastic_e2e::fixtures::{provider};
-use fantastic_e2e::mocks::{Mock, DONE};
+use fantastic_e2e::mocks::Mock;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::short;
 use fantastic_e2e::verdict::{Checks, Outcome};
@@ -73,7 +73,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     let inline = grammar_call("send", &inline_args);
     let mut twice: serde_json::Value = serde_json::from_str(&send_routed(&json!({"target_id": "kernel"}), &made(MADE3, json!({}))))?;
     twice["arguments"] = json!(twice["arguments"].to_string());
-    let script = [routed, inline, twice.to_string(), format!("Saw them. {DONE}")];
+    let script = [routed, inline, twice.to_string(), "Saw them.".to_string()];
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV, "endpoint": m.url(),
                        "model": MODEL, "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict",

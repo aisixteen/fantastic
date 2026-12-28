@@ -288,10 +288,6 @@ pub(crate) fn script(
     s
 }
 
-/// The `done` call, as a Qwen 3 model writes it.
-pub(crate) fn h_done() -> String {
-    crate::dialect::written::done(crate::dialect::written::NATIVE_ID)
-}
 /// A call of that form no tool takes: a name in its `routing` that is no routing field.
 pub(crate) fn h_bad() -> String {
     crate::dialect::written::call(
@@ -998,7 +994,6 @@ async fn send_streams_tokens_and_emits_done() {
             ScriptEvent::Token("Hello".into()),
             ScriptEvent::Token(" ".into()),
             ScriptEvent::Token("world".into()),
-            ScriptEvent::Token(" {\"name\":\"done\",\"arguments\":{}}".into()),
         ]],
         Duration::ZERO,
     );
@@ -1020,7 +1015,7 @@ async fn send_streams_tokens_and_emits_done() {
     assert_eq!(reply["client_id"], client_id);
     assert_eq!(
         json!(crate::tests::last_answer(&kernel, &backend).await),
-        "Hello world {\"name\":\"done\",\"arguments\":{}}"
+        "Hello world"
     );
 
     let events = drain(&mut rx).await;
@@ -1083,7 +1078,7 @@ async fn thinking_is_streamed_raw_but_neither_dispatched_nor_persisted() {
             ScriptEvent::Token(think_open.into()),
             ScriptEvent::Token(format!("let me check: {mid_thought_call}")),
             ScriptEvent::Token(think_close.into()),
-            ScriptEvent::Token("the answer {\"name\":\"done\",\"arguments\":{}}".into()),
+            ScriptEvent::Token("the answer".into()),
         ]],
         Duration::ZERO,
     );
@@ -1107,7 +1102,7 @@ async fn thinking_is_streamed_raw_but_neither_dispatched_nor_persisted() {
     let answer = crate::tests::last_answer(&kernel, &backend).await;
     let answer = answer.as_str();
     assert_eq!(
-        answer, "the answer {\"name\":\"done\",\"arguments\":{}}",
+        answer, "the answer",
         "{reply}"
     );
 
@@ -1161,12 +1156,22 @@ async fn thinking_is_streamed_raw_but_neither_dispatched_nor_persisted() {
     );
 }
 
-/// An attempt spent ENTIRELY reasoning is an answer with no call (#795): it is
-/// DISCARDED — durable history holds nothing of it, no empty assistant row a
-/// later pass would read as an answer — and RE-ASKED inside its pass with the
-/// no-call report.
+/// The last status of `evs` that ends a call (`done`, `failed`).
+fn ending(evs: &[Value]) -> &Value {
+    evs.iter()
+        .rev()
+        .find(|v| {
+            v["type"] == json!("status")
+                && ["done", "failed"].contains(&v["phase"].as_str().unwrap_or_default())
+        })
+        .expect("an ending status")
+}
+
+/// An answer spent ENTIRELY reasoning holds no text and no call (#1359): the pass fails at
+/// once and nothing asks again. Durable history holds nothing of it — no empty assistant row
+/// a later pass would read as an answer — only the error row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_thinking_only_pass_is_discarded_and_rerolled() {
+async fn a_thinking_only_answer_fails_the_pass_and_stores_no_answer() {
     let think_open = crate::grammar::Grammar::shipped().think_open();
     let think_close = crate::grammar::Grammar::shipped().think_close();
     let tmp = TempDir::new().unwrap();
@@ -1179,12 +1184,12 @@ async fn a_thinking_only_pass_is_discarded_and_rerolled() {
                 ScriptEvent::Token("all 578 tokens went here".into()),
                 ScriptEvent::Token(think_close.into()),
             ],
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass("never asked"),
         ],
         Duration::ZERO,
     );
-    let _rx = rebind_backend_inbox(&kernel, &backend);
-    let reply = crate::tests::settled(
+    let mut rx = rebind_backend_inbox(&kernel, &backend);
+    let _ = crate::tests::settled(
         &kernel,
         fantastic_kernel::test_support::send_settled(
             &kernel,
@@ -1194,45 +1199,35 @@ async fn a_thinking_only_pass_is_discarded_and_rerolled() {
             )],
         ),
     )
-    .await
-    .remove(0)
-    .result;
-    assert_eq!(
-        json!(crate::tests::last_answer(&kernel, &backend).await),
-        json!("{\"name\":\"done\",\"arguments\":{}}"),
-        "{reply:#?}"
-    );
-    assert!(reply.get("raised").is_none(), "{reply:#?}");
-    assert_eq!(
-        s.passes_served(),
-        2,
-        "the thinking-only attempt was not re-asked"
-    );
-    assert!(
-        s.request(1)
-            .contains(&json_text(crate::model_format::texts::REPORT_NO_CALL)),
-        "the re-ask says why: {}",
-        s.request(1)
-    );
+    .await;
     assert!(
         crate::tests::settle(&kernel).await,
         "the agents never went quiet"
     );
-    let h = fantastic_kernel::test_support::send_settled(
-        &kernel,
-        vec![Item::new(backend.clone(), json!({"type": "history"}))],
-    )
-    .await
-    .remove(0)
-    .result;
-    let rows = h["rows"].as_array().expect("rows array");
+    assert_eq!(s.passes_served(), 1, "nothing asks again");
+    let evs = drain(&mut rx).await;
+    let last = ending(&evs);
+    assert_eq!(last["phase"], json!("failed"), "{evs:#?}");
+    assert_eq!(last["detail"]["reason"], json!("error"), "{evs:#?}");
+    assert_eq!(
+        last["detail"]["error"],
+        json!(crate::model_format::texts::EMPTY_ANSWER),
+        "{evs:#?}"
+    );
+    let rows = conversation(&kernel, &backend).await;
     assert!(
-        // history rows are digests: the row's text is its `head`
-        !rows.iter().any(|r| {
-            let c = r["head"].as_str().unwrap_or("");
-            c.contains("all 578 tokens") || (r["role"] == json!("assistant") && c.trim().is_empty())
-        }),
-        "a thinking-only attempt stores nothing: {rows:#?}"
+        !rows.iter().any(|r| r["role"] == json!("assistant")
+            || r["kind"] == json!("attempt")
+            || r["content"].as_str().unwrap_or("").contains("all 578 tokens")),
+        "a thinking-only answer stores nothing: {rows:#?}"
+    );
+    let error = rows.last().expect("the error row");
+    assert_eq!(error["kind"], json!("error"), "{rows:#?}");
+    let said = error["content"].as_str().unwrap_or("");
+    assert!(
+        said.contains(crate::model_format::texts::EMPTY_ANSWER.trim_end_matches('.'))
+            && !said.contains(".."),
+        "{said}"
     );
 }
 
@@ -1435,7 +1430,7 @@ async fn send_reply_carries_the_stored_row() {
     let (kernel, backend) = mk_kernel(&tmp, "rt_tid").await;
     let _s = script(
         &backend,
-        vec![pass("ack {\"name\":\"done\",\"arguments\":{}}")],
+        vec![pass("ack")],
         Duration::ZERO,
     );
     let r = crate::tests::settled(
@@ -1474,7 +1469,7 @@ async fn send_reply_carries_the_stored_row() {
     );
     assert_eq!(
         assistant["content"],
-        json!("ack {\"name\":\"done\",\"arguments\":{}}")
+        json!("ack")
     );
 }
 
@@ -1856,7 +1851,7 @@ async fn history_persists_and_round_trips() {
     // `done` because an answer with no call is re-asked (#795).
     script(
         &backend,
-        vec![pass(r#"ack {"name":"done","arguments":{}}"#)],
+        vec![pass(r#"ack"#)],
         Duration::ZERO,
     );
     let _rx = rebind_backend_inbox(&kernel, &backend);
@@ -1886,7 +1881,7 @@ async fn history_persists_and_round_trips() {
     assert_eq!(rows[0]["role"], "user");
     assert_eq!(rows[0]["head"], "ping");
     assert_eq!(rows[1]["role"], "assistant");
-    assert_eq!(rows[1]["head"], r#"ack {"name":"done","arguments":{}}"#);
+    assert_eq!(rows[1]["head"], r#"ack"#);
 
     // WHERE IT LIVES: the agent's MEMORY STORE (`memory_store_id`), keyed by
     // who wrote it, ids from the kernel's one counter. Agent id is conversation
@@ -1898,7 +1893,7 @@ async fn history_persists_and_round_trips() {
     assert_eq!(rows[0]["role"], "user");
     assert_eq!(rows[0]["content"], "ping");
     assert_eq!(rows[1]["role"], "assistant");
-    assert_eq!(rows[1]["content"], r#"ack {"name":"done","arguments":{}}"#);
+    assert_eq!(rows[1]["content"], r#"ack"#);
     // Every row carries the id the counter gave it, ascending.
     let ids: Vec<i64> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
     assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
@@ -1949,7 +1944,7 @@ async fn chat_persists_with_no_loader_provider_wired() {
 
     script(
         &backend,
-        vec![pass(r#"ack {"name":"done","arguments":{}}"#)],
+        vec![pass(r#"ack"#)],
         Duration::ZERO,
     );
     let _rx2 = rebind_backend_inbox(&kernel, &backend);
@@ -1981,7 +1976,7 @@ async fn chat_persists_with_no_loader_provider_wired() {
         "history came back empty with no loader provider: {h:#?}"
     );
     assert_eq!(rows[0]["head"], "ping");
-    assert_eq!(rows[1]["head"], r#"ack {"name":"done","arguments":{}}"#);
+    assert_eq!(rows[1]["head"], r#"ack"#);
     // …and it is REALLY in the agent's MEMORY STORE, not on its file leg: the
     // kernel keeps no conversation, and putting rows on disk is a durable
     // store's job that no AI agent asks for.
@@ -2156,7 +2151,7 @@ async fn a_model_call_is_dispatched_and_the_result_returns() {
                 json!({"type": "list_agents"}),
                 None,
             )),
-            pass(r#"done looking {"name":"done","arguments":{}}"#),
+            pass(r#"done looking"#),
         ],
         Duration::ZERO,
     );
@@ -2216,7 +2211,7 @@ async fn a_self_chain_does_not_deadlock() {
         vec![
             pass(hop.clone()),
             pass(hop),
-            pass(r#"enough {"name":"done","arguments":{}}"#),
+            pass(r#"enough"#),
         ],
         Duration::ZERO,
     );
@@ -2646,7 +2641,7 @@ async fn a_verb_in_the_tool_slot_is_refused_by_name() {
         "it must show where the verb goes: {pass2}"
     );
     assert!(
-        pass2.contains("send, done, inquiry_answer"),
+        pass2.contains("send, inquiry_answer"),
         "it must name the closed set: {pass2}"
     );
 }
@@ -2661,7 +2656,7 @@ async fn an_error_reply_does_not_route() {
         &backend,
         vec![
             vec![ScriptEvent::Fail("provider exploded".into())],
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -2699,7 +2694,7 @@ async fn an_unmapped_provider_error_is_said_once_and_kept_as_a_row() {
         &backend,
         vec![
             vec![ScriptEvent::Fail("provider exploded".into())],
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -2874,7 +2869,7 @@ async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
         vec![
             pass(call_envelope(&raiser, json!({"type": "reflect"}), None)),
             // ends the chain explicitly — a silent pass is now nudged again
-            pass("saw it {\"name\":\"done\",\"arguments\":{}}"),
+            pass("saw it"),
         ],
         Duration::ZERO,
     );
@@ -2907,7 +2902,7 @@ async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
         &backend,
         vec![
             pass(call_envelope(&raiser, json!({"type": "panic"}), None)),
-            pass("saw the panic too {\"name\":\"done\",\"arguments\":{}}"),
+            pass("saw the panic too"),
         ],
         Duration::ZERO,
     );
@@ -3011,7 +3006,7 @@ async fn routing_is_its_own_ps_row() {
     let peer = add_peer(&kernel, &tmp, &backend).await;
     let fo = script(
         &peer,
-        vec![pass(r#"slow peer {"name":"done","arguments":{}}"#)],
+        vec![pass(r#"slow peer"#)],
         Duration::from_millis(500),
     );
     script(
@@ -3059,12 +3054,12 @@ async fn routing_is_its_own_ps_row() {
     );
 }
 
-// ─── the end-of-pass contract: DONE is explicit; silence is re-asked ─────
+// ─── the end-of-pass contract: an answer with no call ends the work ─────
 
+/// AN ANSWER OF TEXT ALONE ENDS THE WORK (#1359): after a call and its reply, the answer with
+/// no call is stored as the pass's one row, the status is `done`/`ok`, and nothing asks again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn silent_chain_passes_are_nudged_until_a_call_or_done() {
-    // The model is RE-ASKED UNTIL IT CALLS, inside its pass (#795): a silent answer
-    // does not end the chain, and the attempts bound it.
+async fn an_answer_of_text_alone_ends_the_chain() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "ndg").await;
     let s = script(
@@ -3076,9 +3071,66 @@ async fn silent_chain_passes_are_nudged_until_a_call_or_done() {
                 None,
             )),
             pass("thinking out loud, no envelope"),
-            pass("still just prose"),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("never asked"),
         ],
+        Duration::ZERO,
+    );
+    let mut rx = rebind_backend_inbox(&kernel, &backend);
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                backend.clone(),
+                json!({"type": "send", "client_id": "tab_ndg", "text": "go"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(until_passes(&s, 2).await, "the reply did not wake the agent");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
+    assert_eq!(s.passes_served(), 2, "the text ended it; nothing asks after");
+    let mut ends = Vec::new();
+    while let Some(v) = rx.try_recv() {
+        let p = v.into_payload();
+        if p["type"] == json!("status")
+            && ["done", "failed"].contains(&p["phase"].as_str().unwrap_or_default())
+        {
+            ends.push(p);
+        }
+    }
+    let last = ends.last().expect("an ending status");
+    assert_eq!(last["phase"], json!("done"), "{ends:#?}");
+    assert_eq!(last["detail"]["reason"], json!("ok"), "{ends:#?}");
+    let rows = conversation(&kernel, &backend).await;
+    assert!(
+        !rows.iter().any(|r| r["kind"] == json!("attempt")),
+        "no attempt and no note: {rows:#?}"
+    );
+    let last = rows.last().expect("the answer row");
+    assert_eq!(last["role"], json!("assistant"), "{rows:#?}");
+    assert_eq!(
+        last["content"],
+        json!("thinking out loud, no envelope"),
+        "{rows:#?}"
+    );
+}
+
+/// An answer that is ONLY thinking did not answer (#1359): the pass ends `failed` with the
+/// empty-answer error, once, with no `retrying` and no second request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_of_thinking_only_ends_failed_and_is_not_asked_again() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "dead_think").await;
+    let mut rx = rebind_backend_inbox(&kernel, &backend);
+    let s = script(
+        &backend,
+        vec![pass("<think>hmm</think>\n\n"), pass("never asked")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(
@@ -3087,124 +3139,49 @@ async fn silent_chain_passes_are_nudged_until_a_call_or_done() {
             &kernel,
             vec![Item::new(
                 backend.clone(),
-                json!({"type": "send", "client_id": "cli", "text": "go"}),
+                json!({"type": "send", "client_id": "tab_dead", "text": "go"}),
             )],
         ),
     )
-    .await
-    .remove(0)
-    .result;
-    assert!(until_passes(&s, 4).await, "the chain did not reach done");
-    let report = json_text(crate::model_format::texts::REPORT_NO_CALL);
-    for n in [2, 3] {
-        assert!(
-            s.request(n).contains(&report),
-            "request {} must be a re-ask",
-            n + 1
-        );
-    }
+    .await;
     assert!(
         crate::tests::settle(&kernel).await,
         "the agents never went quiet"
     );
-    assert_eq!(s.passes_served(), 4, "done ended it; nothing asks after");
-}
-
-/// An attempt that is ONLY thinking did not answer: it is never stored and never
-/// counts as completed — it is re-asked inside its pass with the no-call report
-/// (#795; a tiny thinking budget, then a clean `stop` with no answer; failing it
-/// outright would end a long chain).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_dead_pass_is_discarded_and_rerolled() {
-    let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_kernel(&tmp, "dead_think").await;
-    let mut rx = rebind_backend_inbox(&kernel, &backend);
-    let s = script(
-        &backend,
-        vec![
-            pass("<think>hmm</think>\n\n"),
-            pass(r#"{"name":"done","arguments":{}}"#),
-        ],
-        Duration::ZERO,
-    );
-    let r = crate::tests::settled(
-        &kernel,
-        fantastic_kernel::test_support::send_settled(
-            &kernel,
-            vec![Item::new(
-                backend.clone(),
-                json!({"type": "send", "client_id": "cli", "text": "go"}),
-            )],
-        ),
-    )
-    .await
-    .remove(0)
-    .result;
-    assert_eq!(
-        json!(crate::tests::last_answer(&kernel, &backend).await),
-        json!(r#"{"name":"done","arguments":{}}"#),
-        "{r:#?}"
-    );
-    assert_eq!(
-        r.as_object().unwrap().keys().collect::<Vec<_>>(),
-        vec!["accepted", "re", "client_id"],
-        "{r:#?}"
-    );
-    assert_eq!(
-        s.passes_served(),
-        2,
-        "the thinking-only attempt was not re-asked"
-    );
-    // one call: it ends done, once; the re-ask is an attempt of it, marked `retrying`
+    assert_eq!(s.passes_served(), 1, "the empty answer was asked again");
     let evs = drain(&mut rx).await;
     let phases: Vec<&str> = evs
         .iter()
         .filter(|v| v["type"] == json!("status"))
         .filter_map(|v| v["phase"].as_str())
         .collect();
-    assert!(phases.contains(&"retrying"), "{evs:#?}");
+    assert!(
+        !phases.contains(&"retrying") && !phases.contains(&"done"),
+        "{evs:#?}"
+    );
     assert_eq!(
-        phases.iter().filter(|p| **p == "done").count(),
+        phases.iter().filter(|p| **p == "failed").count(),
         1,
         "{evs:#?}"
     );
-    let incoming = s.request_messages(1);
-    let last = incoming
-        .last()
-        .and_then(|m| m["content"].as_str())
-        .unwrap_or("")
-        .to_string();
-    assert_eq!(last, crate::model_format::texts::REPORT_NO_CALL);
-    // the message the attempt answered is KEPT (a reply batch must not vanish);
-    // only its empty answer is dropped
-    assert!(
-        incoming.iter().any(|m| {
-            let c = m["content"].as_str().unwrap_or("");
-            c == "go" || c.ends_with("go")
-        }),
-        "the incoming \"go\" was lost: {incoming:#?}"
-    );
-    assert!(
-        !incoming.iter().any(|m| {
-            m["role"] == json!("assistant") && m["content"].as_str().unwrap_or("").trim().is_empty()
-        }),
-        "an empty assistant row reached the model: {incoming:#?}"
+    let last = ending(&evs);
+    assert_eq!(last["detail"]["reason"], json!("error"), "{evs:#?}");
+    assert_eq!(
+        last["detail"]["error"],
+        json!(crate::model_format::texts::EMPTY_ANSWER),
+        "{evs:#?}"
     );
 }
 
-/// An answer with no call is re-asked INSIDE its pass (#795, Q3): prose, then prose
-/// again, and after `1 + CALL_RETRIES` attempts the harness stops the pass — status
-/// `failed`, `reason: gave_up`, the stop reason naming the attempts — and nothing more
-/// is asked. Each re-ask carries the prose and the no-call report; the prose is never
-/// stored as an answer. A silent model never ends work silently, and never runs away.
+/// An answer with no call ends the pass at once (#1359): one request, the prose stored as the
+/// pass's one answer row, no attempt rows, status `done`, `reason: ok`. Nothing more is asked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_call_less_answer_is_reasked_inside_the_pass_then_the_harness_stops_it() {
-    let n = 1 + crate::constants::CALL_RETRIES;
+async fn a_call_less_answer_ends_the_pass_at_once() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "gives_up").await;
     let s = script(
         &backend,
-        (0..n + 5).map(|_| pass("just prose")).collect(),
+        (0..5).map(|_| pass("just prose")).collect(),
         Duration::ZERO,
     );
     // a browser-style client: its events land on the agent's own inbox, where
@@ -3224,74 +3201,37 @@ async fn a_call_less_answer_is_reasked_inside_the_pass_then_the_harness_stops_it
     .remove(0)
     .result;
     assert!(
-        until_passes(&s, n).await,
-        "the pass stalled before its last attempt"
-    );
-    assert!(
         crate::tests::settle(&kernel).await,
         "the agents never went quiet"
     );
-    assert_eq!(
-        s.passes_served(),
-        n,
-        "nothing is asked after the harness stop"
-    );
-    // every re-ask carries the answer and the type's no-call report
-    let report = crate::model_format::texts::REPORT_NO_CALL;
-    for k in 1..n {
-        let req = s.request_messages(k);
-        let tail: Vec<&Value> = req.iter().rev().take(2).collect();
-        assert_eq!(tail[0]["content"], json!(report), "{req:#?}");
-        assert_eq!(tail[1]["content"], json!("just prose"), "{req:#?}");
-    }
+    assert_eq!(s.passes_served(), 1, "nothing is asked after the answer");
     let mut dones = Vec::new();
     while let Some(v) = rx.try_recv() {
         let p = v.into_payload();
         if p["type"] == json!("status")
-            && ["done", "failed"].contains(&p["phase"].as_str().unwrap_or_default())
+            && ["done", "failed", "retrying"].contains(&p["phase"].as_str().unwrap_or_default())
         {
             dones.push(p);
         }
     }
-    let last = dones.last().expect("an ending status");
-    assert_eq!(last["phase"], json!("failed"), "{dones:#?}");
-    assert_eq!(last["detail"]["reason"], json!("gave_up"), "{dones:#?}");
-    assert_eq!(
-        last["detail"]["error"],
-        json!(crate::model_format::fill(
-            crate::model_format::texts::STOP_REASON,
-            &[("n", &n.to_string())]
-        )),
-        "{last:#?}"
-    );
-    // the prose was no answer: the one stored ANSWER row is the harness's `stop`; the
-    // prose attempts and their re-asks are kept before it (`kind: attempt`), as sent
+    assert_eq!(dones.len(), 1, "{dones:#?}");
+    assert_eq!(dones[0]["phase"], json!("done"), "{dones:#?}");
+    assert_eq!(dones[0]["detail"]["reason"], json!("ok"), "{dones:#?}");
     let rows = conversation(&kernel, &backend).await;
     assert!(
-        rows.iter().any(|r| r["kind"] == json!("attempt")),
-        "the attempts are kept: {rows:#?}"
-    );
-    let stop_at = rows
-        .iter()
-        .position(|r| r["role"] == json!("assistant") && r["kind"] != json!("attempt"))
-        .expect("the stop row");
-    assert!(
-        rows[..stop_at]
-            .iter()
-            .any(|r| r["kind"] == json!("attempt")),
-        "attempts come before the stop row"
+        !rows.iter().any(|r| r["kind"] == json!("attempt")),
+        "no attempt rows: {rows:#?}"
     );
     let answers: Vec<&str> = rows
         .iter()
-        .filter(|r| r["role"] == json!("assistant") && r["kind"] != json!("attempt"))
+        .filter(|r| r["role"] == json!("assistant"))
         .filter_map(|r| r["content"].as_str())
         .collect();
-    assert_eq!(answers.len(), 1, "{rows:#?}");
-    assert!(answers[0].starts_with("{\"name\":\"stop\""), "{answers:?}");
+    assert_eq!(answers, vec!["just prose"], "{rows:#?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_done_call_ends_the_chain_without_a_nudge() {
+async fn a_text_after_a_reply_ends_the_chain_without_a_note() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "ndg2").await;
     let s = script(
@@ -3302,7 +3242,7 @@ async fn a_done_call_ends_the_chain_without_a_nudge() {
                 json!({"type": "reflect", "tree": "none"}),
                 None,
             )),
-            pass(r#"finished. {"name":"done","arguments":{}}"#),
+            pass(r#"finished."#),
         ],
         Duration::ZERO,
     );
@@ -3324,22 +3264,87 @@ async fn a_done_call_ends_the_chain_without_a_nudge() {
         crate::tests::settle(&kernel).await,
         "the agents never went quiet"
     );
-    assert_eq!(s.passes_served(), 2, "done must end the chain silently");
+    assert_eq!(s.passes_served(), 2, "the text must end the chain silently");
+    assert_eq!(last_answer(&kernel, &backend).await, "finished.");
+}
+
+/// A `done` call is no tool any more (#1359): written alone it is reported as not a tool
+/// and the answer is asked again; written beside a `send`, the `send` runs and the `done`
+/// is reported alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_done_call_is_not_a_tool_alone_or_beside_a_send() {
+    const OLD: &str = r#"{"name":"done","arguments":{}}"#;
+    let not_a_tool = "`done` is not a tool";
+    let go = |kernel: &Arc<Kernel>, backend: &AgentId| {
+        let (kernel, backend) = (Arc::clone(kernel), backend.clone());
+        async move {
+            let _ = crate::tests::settled(
+                &kernel,
+                fantastic_kernel::test_support::send_settled(
+                    &kernel,
+                    vec![Item::new(
+                        backend,
+                        json!({"type": "send", "client_id": "cli", "text": "go"}),
+                    )],
+                ),
+            )
+            .await;
+            assert!(
+                crate::tests::settle(&kernel).await,
+                "the agents never went quiet"
+            );
+        }
+    };
+    // alone: asked again inside the pass, then the text ends the work
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "olddone_a").await;
+    let s = script(
+        &backend,
+        vec![pass(OLD), pass("finished"), pass("never asked")],
+        Duration::ZERO,
+    );
+    go(&kernel, &backend).await;
+    assert_eq!(s.passes_served(), 2, "one re-ask, then the end");
+    let told = last_content(&s, 1);
+    assert!(
+        told.starts_with("[malformed call — nothing ran]") && told.contains(not_a_tool),
+        "{told}"
+    );
+    // beside a send: the send runs (its reply comes back), and the `done` is told back alone
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "olddone_b").await;
+    let reflect = call_envelope("kernel", json!({"type": "reflect", "tree": "none"}), None);
+    let s = script(
+        &backend,
+        vec![
+            pass(format!("{reflect}\n{OLD}")),
+            pass("finished"),
+            pass("finished"),
+            pass("never asked"),
+        ],
+        Duration::ZERO,
+    );
+    go(&kernel, &backend).await;
+    // the report and the reply reach the chat in one request or in two, as they land
+    let n = s.passes_served();
+    assert!((2..=3).contains(&n), "{n} requests");
+    let woke = s.request(n - 1);
+    assert!(woke.contains("· kernel reflect"), "the send ran: {woke}");
+    assert!(
+        woke.contains("[malformed call — the other calls ran]") && woke.contains(not_a_tool),
+        "{woke}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_first_pass_with_no_call_is_nudged_too() {
-    // NOT an exemption for prose. A first pass from a person that decides on a
-    // call in thought and never emits it is reminded exactly once, and `done`
-    // closes it.
+async fn a_first_answer_with_no_call_ends_the_pass() {
+    // A first pass from a person that decides on a call in thought and never emits it
+    // is not reminded (#1359): its text is the answer, and the second one is never asked.
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "ndg3").await;
     let s = script(
         &backend,
-        vec![
-            pass("just an answer, no calls"),
-            pass(r#"right — {"name":"done","arguments":{}}"#),
-        ],
+        vec![pass("just an answer, no calls"), pass("never asked")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(
@@ -3359,11 +3364,15 @@ async fn a_first_pass_with_no_call_is_nudged_too() {
         crate::tests::settle(&kernel).await,
         "the agents never went quiet"
     );
-    assert_eq!(
-        s.passes_served(),
-        2,
-        "the silent pass earns one reminder, and `done` ends it"
-    );
+    assert_eq!(s.passes_served(), 1, "the silent pass was asked again");
+    // the text is the stored answer: one assistant row, no attempt, no error
+    let rows = history_of(&kernel, &backend).await.expect("the history");
+    let answers = rows.iter().filter(|r| r["role"] == "assistant").count();
+    let other = rows
+        .iter()
+        .any(|r| r["kind"] == "attempt" || r["kind"] == "error");
+    assert!(answers == 1 && !other, "{rows:#?}");
+    assert_eq!(last_answer(&kernel, &backend).await, "just an answer, no calls");
 }
 
 // ── the batch: one deadline, one stamp, one token per pass ───────────
@@ -3381,7 +3390,7 @@ async fn every_model_call_carries_the_layer_default_timeout() {
     let (kernel, a) = with_sleeper(&tmp, "rt_dl").await;
     let sa = script(
         &a,
-        vec![pass("read it {\"name\":\"done\",\"arguments\":{}}")],
+        vec![pass("read it")],
         Duration::ZERO,
     );
     let call = call_envelope(
@@ -3445,7 +3454,7 @@ async fn a_malformed_timeout_arg_is_refused_by_name() {
     let b = add_peer(&kernel, &tmp, &a).await;
     let sa = script(
         &a,
-        vec![pass("read it {\"name\":\"done\",\"arguments\":{}}")],
+        vec![pass("read it")],
         Duration::ZERO,
     );
     let mut args = Map::new();
@@ -3504,7 +3513,7 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
     let b = add_peer(&kernel, &tmp, &a).await;
     let sa = script(
         &a,
-        vec![pass("read it {\"name\":\"done\",\"arguments\":{}}")],
+        vec![pass("read it")],
         Duration::ZERO,
     );
     let sb = script(&b, vec![pass("must never run")], Duration::ZERO);
@@ -3560,7 +3569,7 @@ async fn a_reply_to_an_agent_the_model_may_not_message_dispatches_nothing() {
     // live, and `a` holds no line on it
     let hidden = add_peer(&kernel, &tmp, &b).await;
     add_peer(&kernel, &tmp, &a).await;
-    let done = r#"{"name":"done","arguments":{}}"#;
+    let done = r#"finished"#;
     let call = call_envelope(
         b.as_str(),
         json!({"type": "send", "text": "hi", "client_id": "probe"}),
@@ -3671,8 +3680,8 @@ async fn two_reads_pass(tag: &str, frac: f64) -> (Vec<String>, i64) {
                     Some("self")
                 ),
             )),
-            pass("both back {\"name\":\"done\",\"arguments\":{}}"),
-            pass("both back {\"name\":\"done\",\"arguments\":{}}"),
+            pass("both back"),
+            pass("both back"),
         ],
         Duration::ZERO,
     );
@@ -3759,7 +3768,7 @@ async fn the_batch_stamp_lives_inside_the_reply_tag() {
                 call_envelope("kernel_state", json!({"type": "list_agents"}), Some("self")),
                 call_envelope("kernel_state", json!({"type": "list_agents"}), Some("self")),
             )),
-            pass("both back {\"name\":\"done\",\"arguments\":{}}"),
+            pass("both back"),
         ],
         Duration::ZERO,
     );
@@ -3828,9 +3837,9 @@ async fn two_identical_passes_get_different_batch_tokens() {
         vec![
             pass(twice.clone()),
             pass(twice),
-            pass("enough {\"name\":\"done\",\"arguments\":{}}"),
-            pass("enough {\"name\":\"done\",\"arguments\":{}}"),
-            pass("enough {\"name\":\"done\",\"arguments\":{}}"),
+            pass("enough"),
+            pass("enough"),
+            pass("enough"),
         ],
         Duration::ZERO,
     );
@@ -3882,7 +3891,7 @@ async fn reflect_replies_carry_no_cut_notice() {
                 ),
                 call_envelope("kernel_state", json!({"type": "list_agents"}), Some("self")),
             )),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("finished"),
         ],
         Duration::ZERO,
     );
@@ -3978,7 +3987,7 @@ async fn delivery_is_a_deliver_reply_task_not_awaited() {
     // The peer's own pass is SLOW.
     let fp = script(
         &peer,
-        vec![pass(r#"peer ack {"name":"done","arguments":{}}"#)],
+        vec![pass(r#"peer ack"#)],
         Duration::from_millis(800),
     );
     let s = script(
@@ -4176,7 +4185,7 @@ async fn a_batch_of_calls_without_reply_to_all_come_back() {
     // message and the model is asked again.
     let sa = script(
         &a,
-        vec![pass("seen {\"name\":\"done\",\"arguments\":{}}")],
+        vec![pass("seen")],
         Duration::ZERO,
     );
     // Seven targets that all answer — the fixture's own file leg, reflected.
@@ -4235,7 +4244,7 @@ async fn routing_survives_the_dispatch_that_spawned_it() {
         &a,
         vec![
             pass(&first),
-            pass("seen {\"name\":\"done\",\"arguments\":{}}"),
+            pass("seen"),
         ],
         Duration::ZERO,
     );
@@ -4287,7 +4296,7 @@ async fn a_batch_that_includes_a_peer_ai_still_delivers() {
         &a,
         vec![
             pass(envs.join("\n")),
-            pass("seen {\"name\":\"done\",\"arguments\":{}}"),
+            pass("seen"),
         ],
         Duration::ZERO,
     );
@@ -4321,8 +4330,8 @@ async fn done_leaves_the_agent_idle_and_the_next_message_wakes_it() {
     let s = script(
         &backend,
         vec![
-            pass(r#"nothing more now {"name":"done","arguments":{}}"#),
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"nothing more now"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -4371,8 +4380,8 @@ async fn done_with_a_message_queued_and_the_queue_wakes_it() {
     let s = script(
         &backend,
         vec![
-            pass(r#"nothing more now {"name":"done","arguments":{}}"#),
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"nothing more now"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -4426,14 +4435,14 @@ async fn a_message_that_lands_during_a_pass_is_read_by_the_next_pass() {
     let ask = call_envelope(peer.as_str(), json!({"type": "send", "text": "ask"}), None);
     let gate = script(
         &backend,
-        vec![pass(ask), pass(r#"{"name":"done","arguments":{}}"#)],
+        vec![pass(ask), pass(r#"finished"#)],
         Duration::ZERO,
     )
     .hold_next();
     let a = script_for(&backend);
     let _r = script(
         &peer,
-        vec![pass(r#"answered {"name":"done","arguments":{}}"#)],
+        vec![pass(r#"answered"#)],
         Duration::ZERO,
     );
     let first = fantastic_kernel::test_support::send_settled(
@@ -4483,12 +4492,12 @@ async fn a_model_send_to_a_peer_names_the_client_of_its_pass() {
     let ask = call_envelope(peer.as_str(), json!({"type": "send", "text": "ask"}), None);
     let _a = script(
         &backend,
-        vec![pass(ask), pass(r#"{"name":"done","arguments":{}}"#)],
+        vec![pass(ask), pass(r#"finished"#)],
         Duration::ZERO,
     );
     let p = script(
         &peer,
-        vec![pass(r#"answered {"name":"done","arguments":{}}"#)],
+        vec![pass(r#"answered"#)],
         Duration::ZERO,
     );
     let r = fantastic_kernel::test_support::send_settled(
@@ -4529,9 +4538,9 @@ async fn the_next_request_extends_the_last_one_when_messages_arrive_mid_pass() {
     let s = script(
         &backend,
         vec![
-            pass("just prose, no call"),
-            pass(r#"{"name":"done","arguments":{}}"#),
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"{"name":"nope","arguments":{}}"#),
+            pass(r#"finished"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -4563,7 +4572,7 @@ async fn the_next_request_extends_the_last_one_when_messages_arrive_mid_pass() {
     assert_eq!(
         s.passes_served(),
         3,
-        "the prose re-asked, then one more pass for the two"
+        "the bad call re-asked, then one more pass for the two"
     );
     let reask = s.request_messages(1);
     let next = s.request_messages(2);
@@ -4615,8 +4624,8 @@ async fn messages_arriving_during_a_pass_are_read_by_one_next_pass() {
     let s = script(
         &backend,
         vec![
-            pass(r#"{"name":"done","arguments":{}}"#),
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -4665,7 +4674,7 @@ async fn a_send_to_an_ai_returns_its_ack_before_any_request() {
     let (kernel, backend) = mk_kernel(&tmp, "heldanswer").await;
     let s = script(
         &backend,
-        vec![pass(r#"ANSWER-OF-THE-PASS {"name":"done","arguments":{}}"#)],
+        vec![pass(r#"ANSWER-OF-THE-PASS"#)],
         Duration::ZERO,
     );
     let gate = s.hold_next();
@@ -4720,7 +4729,7 @@ async fn a_pass_whose_calls_reply_elsewhere_leaves_the_agent_idle() {
     );
     let _r = script(
         &peer,
-        vec![pass(r#"answered {"name":"done","arguments":{}}"#)],
+        vec![pass(r#"answered"#)],
         Duration::ZERO,
     );
     let first = crate::tests::settled(
@@ -4835,8 +4844,8 @@ async fn unread_behind_a_pass(
     let s = script(
         &backend,
         vec![
-            pass(r#"{"name":"done","arguments":{}}"#),
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -4933,7 +4942,7 @@ async fn a_reply_in_flight_across_a_stop_runs_nothing() {
     let (kernel, backend) = mk_kernel(&tmp, "stopinflight").await;
     let s = script(
         &backend,
-        vec![pass(r#"{"name":"done","arguments":{}}"#)],
+        vec![pass(r#"finished"#)],
         Duration::ZERO,
     );
     let gate = s.hold_next();
@@ -4983,7 +4992,7 @@ async fn a_routed_reply_across_a_reboot_is_late() {
     let (kernel, backend) = mk_kernel(&tmp, "tokenwhen").await;
     let s = script(
         &backend,
-        vec![pass(r#"{"name":"done","arguments":{}}"#)],
+        vec![pass(r#"finished"#)],
         Duration::ZERO,
     );
     let _ = fantastic_kernel::test_support::send_settled(
@@ -5030,7 +5039,7 @@ async fn a_peer_reply_is_read_never_late() {
     let (kernel, backend) = mk_kernel(&tmp, "awaitnew").await;
     let s = script(
         &backend,
-        vec![pass(r#"{"name":"done","arguments":{}}"#)],
+        vec![pass(r#"finished"#)],
         Duration::ZERO,
     );
     let peer = add_peer(&kernel, &tmp, &backend).await;
@@ -5064,8 +5073,8 @@ async fn an_inquiry_answer_is_read_by_the_next_pass() {
     let s = script(
         &backend,
         vec![
-            pass(r#"{"name":"done","arguments":{}}"#),
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -5109,12 +5118,12 @@ async fn a_to_list_fans_out_one_copy_per_recipient_carrying_the_list() {
     );
     let fa = script(
         &a,
-        vec![pass(call), pass(r#"{"name":"done","arguments":{}}"#)],
+        vec![pass(call), pass(r#"finished"#)],
         Duration::ZERO,
     );
     let fb = script(
         &b,
-        vec![pass(r#"heard {"name":"done","arguments":{}}"#)],
+        vec![pass(r#"heard"#)],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(
@@ -5145,7 +5154,7 @@ async fn a_to_list_fans_out_one_copy_per_recipient_carrying_the_list() {
 async fn history_answers_the_digest_and_the_full_rows() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "hdig").await;
-    let long = format!("{}{}", "x".repeat(257), r#"{"name":"done","arguments":{}}"#);
+    let long = format!("{}{}", "x".repeat(257), r#"finished"#);
     script(&backend, vec![pass(long.clone())], Duration::ZERO);
     let _rx = rebind_backend_inbox(&kernel, &backend);
     let _ = crate::tests::settled(
@@ -5172,7 +5181,7 @@ async fn history_answers_the_digest_and_the_full_rows() {
     let rows = h["rows"].as_array().expect("rows");
     let head = rows[1]["head"].as_str().unwrap();
     assert_eq!(head.chars().count(), 120, "a head is capped: {head:?}");
-    assert_eq!(rows[1]["bytes"], 287, "…and says how big the whole is");
+    assert_eq!(rows[1]["bytes"], 265, "…and says how big the whole is");
     assert_eq!(rows[1]["kind"], "assistant", "kind falls back to role");
     assert!(rows[0]["id"].as_i64().unwrap() > 0);
     assert_eq!(h["total"], rows.len());
@@ -5201,7 +5210,7 @@ async fn history_limit_below_one_is_refused_by_name() {
     let (kernel, backend) = mk_kernel(&tmp, "hneg").await;
     script(
         &backend,
-        vec![pass(r#"{"name":"done","arguments":{}}"#)],
+        vec![pass(r#"finished"#)],
         Duration::ZERO,
     );
     let _rx = rebind_backend_inbox(&kernel, &backend);
@@ -6830,8 +6839,8 @@ async fn inquiry_round_with(
         &backend,
         vec![
             pass(ask),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("finished"),
+            pass("finished"),
         ],
         Duration::ZERO,
     );
@@ -6884,7 +6893,7 @@ async fn a_message_stored_as_a_pass_ends_wakes_the_next() {
     let (kernel, backend) = mk_kernel(&tmp, "held_dead").await;
     let s = script(
         &backend,
-        vec![pass(r#"{"name":"done","arguments":{}}"#)],
+        vec![pass(r#"finished"#)],
         Duration::ZERO,
     );
     let state = crate::state::state_for(&kernel, &backend);
@@ -6965,9 +6974,9 @@ async fn the_receiver_may_work_for_several_passes_before_answering() {
     );
 }
 
-/// A receiver that ends with `done` before it answers leaves the inquiry OPEN (#795,
-/// Q5): nothing closes it for the asker, and a later pass of the receiver still
-/// answers it under its pid.
+/// A receiver that answers in plain text, with no `inquiry_answer` call, leaves the
+/// inquiry OPEN (#795, Q5): it is not reminded (#1359), nothing closes the inquiry for
+/// the asker, and a later pass of the receiver still answers it under its pid.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ending_without_an_answer_leaves_the_inquiry_open_for_a_later_pass() {
     let tmp = TempDir::new().unwrap();
@@ -6982,15 +6991,15 @@ async fn ending_without_an_answer_leaves_the_inquiry_open_for_a_later_pass() {
         &backend,
         vec![
             pass(ask),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("finished"),
+            pass("finished"),
         ],
         Duration::ZERO,
     );
     let r = script(
         &peer,
         vec![
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("finished"),
             pass(answer_call("ship it")),
         ],
         Duration::ZERO,
@@ -7017,7 +7026,8 @@ async fn ending_without_an_answer_leaves_the_inquiry_open_for_a_later_pass() {
         crate::tests::settle(&kernel).await,
         "the agents never went quiet"
     );
-    assert_eq!(a.passes_served(), 2, "the peer's `done` closed the inquiry");
+    assert_eq!(a.passes_served(), 2, "the peer's text closed the inquiry");
+    assert_eq!(r.passes_served(), 1, "the peer was asked again");
     // still open: the peer's next pass on that thread answers it
     let client = crate::route::open_inquiries(&kernel)
         .lock()
@@ -7077,7 +7087,7 @@ async fn an_answer_with_nothing_open_is_told_so() {
         &backend,
         vec![
             pass(answer_call("ship it")),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("finished"),
         ],
         Duration::ZERO,
     );
@@ -7337,7 +7347,7 @@ async fn a_reply_in_flight_across_a_reboot_is_recorded_not_acted_on() {
     put_row(
         &kernel,
         &backend,
-        json!({"role": "assistant", "content": "on it {\"name\":\"done\",\"arguments\":{}}"}),
+        json!({"role": "assistant", "content": "on it"}),
     )
     .await;
     // A boot bumps the incarnation, so a delivery decided BEFORE it is late.
@@ -7671,7 +7681,7 @@ async fn a_non_string_type_tags_the_reply_with_str() {
         &backend,
         vec![
             pass(call_envelope("kernel", json!({"type": 42}), Some("self"))),
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -7931,7 +7941,7 @@ async fn the_passes_row_ids_are_minted_after_the_assembly_reflects() {
     let (kernel, backend) = mk_kernel(&tmp, "rt_order").await;
     let _s = script(
         &backend,
-        vec![pass("ack {\"name\":\"done\",\"arguments\":{}}")],
+        vec![pass("ack")],
         Duration::ZERO,
     );
     let r = crate::tests::settled(
@@ -8365,8 +8375,8 @@ mod stream_parts;
 #[path = "tests_autofold.rs"]
 mod autofold;
 /// The end of an answer read while it streams (#947).
-#[path = "tests_done_cut.rs"]
-mod done_cut;
+#[path = "tests_stop_cut.rs"]
+mod stop_cut;
 /// A `send` with `force` (#1103).
 #[path = "tests_force.rs"]
 mod force;
@@ -8459,22 +8469,21 @@ fn last_in(s: &MockScript, n: usize) -> String {
         .unwrap_or_default()
 }
 
-/// One scripted pass `first` (built from a self-`reflect` envelope), then `done`;
-/// returns the script once its second pass was served.
+/// One scripted pass `first` (built from a self-`reflect` envelope and a self-`status` one),
+/// then a text that ends the work; returns the script once `passes` requests were served and
+/// the agents went quiet, with the rows the chat stored.
 async fn answer_only(
     tag: &str,
+    passes: usize,
     first: impl Fn(&str, &str) -> String,
-) -> (TempDir, Arc<MockScript>) {
+) -> (TempDir, Arc<MockScript>, Vec<Value>) {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, tag).await;
     let reflect = call_envelope(backend.as_str(), json!({"type": "reflect"}), None);
     let status = call_envelope(backend.as_str(), json!({"type": "status"}), None);
     let s = script(
         &backend,
-        vec![
-            pass(first(&reflect, &status)),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
-        ],
+        vec![pass(first(&reflect, &status)), pass("finished")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(
@@ -8490,14 +8499,28 @@ async fn answer_only(
     .await
     .remove(0)
     .result;
-    assert!(until_passes(&s, 2).await, "the second pass never came");
-    (tmp, s)
+    assert!(until_passes(&s, passes).await, "pass {passes} never came");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
+    assert_eq!(s.passes_served(), passes);
+    let rows = conversation(&kernel, &backend).await;
+    (tmp, s, rows)
+}
+
+/// The row of a pass that failed for an answer with no text and no call.
+fn empty_answer_row(rows: &[Value]) -> bool {
+    let said = crate::model_format::texts::EMPTY_ANSWER.trim_end_matches('.');
+    rows.last().is_some_and(|r| {
+        r["kind"] == json!("error") && r["content"].as_str().unwrap_or("").contains(said)
+    })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_in_thinking_and_answer_dispatches_once() {
     // The `fanout` shape: drafted in the thought, written again in the answer.
-    let (_t, s) = answer_only("ao1", |r, _| {
+    let (_t, s, _) = answer_only("ao1", 2, |r, _| {
         format!("<think>the shape is {r} — do it</think>{r}")
     })
     .await;
@@ -8507,7 +8530,8 @@ async fn a_call_in_thinking_and_answer_dispatches_once() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_draft_only_in_thinking_does_not_run() {
-    let (_t, s) = answer_only("ao2", |r, st| format!("<think>maybe {st} — no</think>{r}")).await;
+    let (_t, s, _) =
+        answer_only("ao2", 2, |r, st| format!("<think>maybe {st} — no</think>{r}")).await;
     let whole = last_in(&s, 1);
     assert!(
         whole.starts_with("<thought id="),
@@ -8523,31 +8547,46 @@ async fn a_draft_only_in_thinking_does_not_run() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn calls_only_in_thinking_make_a_dead_pass() {
-    // Nothing of it runs; the empty answer is re-asked with the no-call report (#795).
-    let (_t, s) = answer_only("ao3", |r, _| format!("<think>{r}</think>")).await;
-    let next = last_in(&s, 1);
-    assert!(!next.contains("[reply to "), "{next}");
-    assert_eq!(next, crate::model_format::texts::REPORT_NO_CALL);
+async fn calls_only_in_thinking_fail_the_pass() {
+    // Nothing of it runs, and the answer holds no text: the pass fails at once (#1359).
+    let (_t, _s, rows) = answer_only("ao3", 1, |r, _| format!("<think>{r}</think>")).await;
+    assert!(empty_answer_row(&rows), "{rows:#?}");
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r["content"].as_str().unwrap_or("").contains("[reply to ")),
+        "{rows:#?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn done_inside_thinking_does_not_end_the_chain() {
-    let (_t, s) = answer_only("ao4", |_, _| {
-        "<think>{\"name\":\"done\",\"arguments\":{}}</think>I am finished.".to_string()
+async fn a_call_inside_thinking_beside_text_does_not_run_and_the_text_ends_the_work() {
+    let (_t, _s, rows) = answer_only("ao4", 1, |r, _| {
+        format!("<think>{r}</think>I am finished.")
     })
     .await;
-    let whole = last_in(&s, 1);
-    let next = past_thoughts(&whole);
-    assert!(next.starts_with("[no call was dispatched]"), "{next}");
+    let last = rows.last().expect("the answer row");
+    assert_eq!(last["role"], json!("assistant"), "{rows:#?}");
+    assert_eq!(last["content"], json!("I am finished."), "{rows:#?}");
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r["content"].as_str().unwrap_or("").contains("[reply to ")),
+        "{rows:#?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unclosed_thought_with_a_call_does_not_dispatch() {
-    let (_t, s) = answer_only("ao5", |r, _| format!("<think>plan {r} and more")).await;
-    let next = last_in(&s, 1);
-    assert!(!next.contains("[reply to "), "{next}");
-    assert_eq!(next, crate::model_format::texts::REPORT_NO_CALL);
+    let (_t, _s, rows) =
+        answer_only("ao5", 1, |r, _| format!("<think>plan {r} and more")).await;
+    assert!(empty_answer_row(&rows), "{rows:#?}");
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r["content"].as_str().unwrap_or("").contains("[reply to ")),
+        "{rows:#?}"
+    );
 }
 
 // ─── the call checker through the agent ───────
@@ -8588,7 +8627,7 @@ async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
         &backend,
         vec![
             pass(e59_answer()),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("finished"),
         ],
         Duration::ZERO,
     );
@@ -8607,7 +8646,6 @@ async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
     .result;
     assert!(until_passes(&s, 2).await, "the report did not come back");
     let nxt = last_content(&s, 1);
-    assert!(!nxt.contains("[no call was dispatched]"), "{nxt}");
     assert!(
         nxt.contains("[malformed call — nothing ran] line 2, col 1:"),
         "{nxt}"
@@ -8634,8 +8672,8 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
             pass(format!(
                 "{good}\n{{\"name\":\"send\",\"arguments\":{{oops}}}}"
             )),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("finished"),
+            pass("finished"),
         ],
         Duration::ZERO,
     );
@@ -8774,7 +8812,7 @@ async fn a_broken_call_beside_only_a_keep_is_reported() {
             pass(format!(
                 "{keep}\n{{\"name\":\"send\",\"arguments\":{{oops}}}}"
             )),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("finished"),
         ],
         Duration::ZERO,
     );
@@ -8820,7 +8858,7 @@ async fn an_unoffered_line_summary_beside_a_call_is_told_once() {
     .expect("the reader tells it");
     let s = script(
         &backend,
-        vec![pass(answer), pass("{\"name\":\"done\",\"arguments\":{}}")],
+        vec![pass(answer), pass("finished")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(
@@ -8863,7 +8901,7 @@ async fn a_wrapped_call_is_not_dispatched_and_the_top_level_one_runs() {
                 crate::dialect::written::opener(NATIVE),
                 crate::dialect::written::closer(NATIVE)
             )),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("finished"),
         ],
         Duration::ZERO,
     );
@@ -8895,9 +8933,9 @@ async fn a_wrapped_call_is_not_dispatched_and_the_top_level_one_runs() {
 }
 
 /// An answer whose only markup is an open wrapper with no call in it gets the
-/// wrapper report, not only the generic no-call reminder.
+/// wrapper report, which says how the work is ended.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_empty_wrapper_is_reported_by_name_not_only_reminded() {
+async fn an_empty_wrapper_is_reported_by_name() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "cc_e").await;
     let s = script(
@@ -8907,7 +8945,7 @@ async fn an_empty_wrapper_is_reported_by_name_not_only_reminded() {
                 "{o}\n{o}\n{o}\n",
                 o = crate::dialect::written::opener(NATIVE)
             )),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("finished"),
         ],
         Duration::ZERO,
     );
@@ -8926,7 +8964,6 @@ async fn an_empty_wrapper_is_reported_by_name_not_only_reminded() {
     .result;
     assert!(until_passes(&s, 2).await, "the report did not come back");
     let nxt = last_content(&s, 1);
-    assert!(!nxt.contains("[no call was dispatched]"), "{nxt}");
     assert!(
         nxt.contains(&format!(
             "`{}` holds no call",
@@ -8936,7 +8973,7 @@ async fn an_empty_wrapper_is_reported_by_name_not_only_reminded() {
     );
     assert!(
         nxt.contains(
-            "If it is finished, end the chain explicitly: {\"name\":\"done\",\"arguments\":{}}"
+            "If the work is finished, write no call and no marker: an answer with no call ends it."
         ),
         "{nxt}"
     );
@@ -9009,17 +9046,17 @@ async fn user_rows(kernel: &Arc<Kernel>, backend: &AgentId) -> Vec<Value> {
         .collect()
 }
 
-/// The no-call report is stored only as a kept attempt row (`kind: attempt`, owner
-/// 2026-12-03): the task stays the one plain user row.
+/// The report on a broken call is stored only as a kept attempt row (`kind: attempt`,
+/// owner 2026-12-03): the task stays the one plain user row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_no_call_report_is_never_stored_and_the_task_is_not_a_notice() {
+async fn a_call_report_is_stored_as_an_attempt_and_the_task_is_not_a_notice() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "nt_a").await;
     let s = script(
         &backend,
         vec![
-            pass("just prose"),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass(r#"{"name":"nope","arguments":{}}"#),
+            pass("finished"),
         ],
         Duration::ZERO,
     );
@@ -9062,7 +9099,7 @@ async fn a_batch_with_a_reply_is_not_a_notice() {
     let good = call_envelope("kernel", json!({"type": "reflect", "tree": "none"}), None);
     let s = script(
         &backend,
-        vec![pass(good), pass("{\"name\":\"done\",\"arguments\":{}}")],
+        vec![pass(good), pass("finished")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(
@@ -9108,7 +9145,7 @@ async fn a_peer_cannot_mark_its_message_a_notice() {
     let (kernel, backend) = mk_kernel(&tmp, "nt_d").await;
     let s = script(
         &backend,
-        vec![pass("{\"name\":\"done\",\"arguments\":{}}")],
+        vec![pass("finished")],
         Duration::ZERO,
     );
     // a REAL peer, holding its own line on the backend
@@ -9228,7 +9265,7 @@ async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
                 "{create}\n{}",
                 crate::tests::call_text("send", &ping)
             )),
-            pass("saw it {\"name\":\"done\",\"arguments\":{}}"),
+            pass("saw it"),
         ],
         Duration::ZERO,
     );
@@ -9319,7 +9356,7 @@ async fn a_routing_name_beside_the_routing_is_delivered() {
         &backend,
         vec![
             pass(call),
-            pass("saw it {\"name\":\"done\",\"arguments\":{}}"),
+            pass("saw it"),
         ],
         Duration::ZERO,
     );
@@ -9347,47 +9384,43 @@ async fn a_routing_name_beside_the_routing_is_delivered() {
     );
 }
 
-/// Two empty answers in a row are both re-asked inside the pass (#795), and the third
-/// attempt's call runs.
+/// An empty answer is not asked again (#1359): the pass fails at once, and the answers
+/// scripted after it are never requested.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn two_empty_answers_are_reasked_and_the_third_attempt_runs() {
+async fn an_empty_answer_fails_the_pass_and_the_next_is_never_asked() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "esc_t").await;
     let dead = "\n\n";
     let s = script(
         &backend,
-        vec![
-            pass(dead),
-            pass(dead),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
-        ],
+        vec![pass(dead), pass(dead), pass("finished")],
         Duration::ZERO,
     );
+    let mut rx = rebind_backend_inbox(&kernel, &backend);
     let _ = crate::tests::settled(
         &kernel,
         fantastic_kernel::test_support::send_settled(
             &kernel,
             vec![Item::new(
                 backend.clone(),
-                json!({"type": "send", "client_id": "cli", "text": "go"}),
+                json!({"type": "send", "client_id": "tab_esc", "text": "go"}),
             )],
         ),
     )
-    .await
-    .remove(0)
-    .result;
-    assert!(until_passes(&s, 3).await, "the chain did not finish");
-    for n in [1, 2] {
-        assert_eq!(
-            last_content(&s, n),
-            crate::model_format::texts::REPORT_NO_CALL
-        );
-    }
+    .await;
     assert!(
         crate::tests::settle(&kernel).await,
         "the agents never went quiet"
     );
-    assert_eq!(s.passes_served(), 3, "the third attempt ended it");
+    assert_eq!(s.passes_served(), 1, "the empty answer was asked again");
+    let evs = drain(&mut rx).await;
+    let last = ending(&evs);
+    assert_eq!(last["phase"], json!("failed"), "{evs:#?}");
+    assert_eq!(
+        last["detail"]["error"],
+        json!(crate::model_format::texts::EMPTY_ANSWER),
+        "{evs:#?}"
+    );
 }
 
 const DRIVER_TASK: &str =
@@ -9508,9 +9541,9 @@ async fn restarted_pass_sees(clear_first: bool, task_text: &str) -> String {
         &backend,
         vec![
             pass("{}"),
-            pass("noted {\"name\":\"done\",\"arguments\":{}}"),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
-            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("noted"),
+            pass("finished"),
+            pass("finished"),
         ],
         Duration::ZERO,
     );
@@ -9893,7 +9926,7 @@ impl Provider for EchoWords {
                 let work = json!({"type": "send", "text": "work", "ms": 1});
                 call_envelope("slow", work, Some("null"))
             } else {
-                "released {\"name\":\"done\",\"arguments\":{}}".to_string()
+                "released".to_string()
             };
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
                 ProviderEvent::Token(text),
@@ -9905,7 +9938,7 @@ impl Provider for EchoWords {
                 .iter()
                 .any(|x| x["role"] == "assistant" && x["content"].to_string().contains("oops"));
             let text = if reasked {
-                "fixed {\"name\":\"done\",\"arguments\":{}}"
+                "fixed"
             } else {
                 "broken {\"name\":\"send\",\"arguments\":oops}"
             };
@@ -9917,7 +9950,7 @@ impl Provider for EchoWords {
         if self.0 == "m-call" {
             let replied = m.iter().any(|x| x["content"].to_string().contains("vault"));
             let text = if replied {
-                "{\"name\":\"done\",\"arguments\":{}}".to_string()
+                "finished".to_string()
             } else {
                 "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"vault\"},\"type\":\"reflect\"}}".to_string()
             };
@@ -9929,9 +9962,6 @@ impl Provider for EchoWords {
             Ok(ProviderEvent::Token("hel".into())),
             Ok(ProviderEvent::Token("lo".into())),
             Ok(ProviderEvent::Token(format!(" from {}", self.0))),
-            Ok(ProviderEvent::Token(
-                " {\"name\":\"done\",\"arguments\":{}}".into(),
-            )),
         ];
         Ok(Box::pin(futures_util::stream::iter(toks)))
     }
@@ -10112,7 +10142,7 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
     .result;
     assert_eq!(
         crate::tests::last_answer(&kernel, &AgentId::from("chat1")).await,
-        "hello from m-small {\"name\":\"done\",\"arguments\":{}}",
+        "hello from m-small",
         "the chat's own model: {r}"
     );
     let rec = kernel.resolve_target("chat1").unwrap().record();
@@ -10188,7 +10218,7 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
     .result;
     assert_eq!(
         crate::tests::last_answer(&kernel, &AgentId::from("chat1")).await,
-        "hello from m-big {\"name\":\"done\",\"arguments\":{}}",
+        "hello from m-big",
         "{r}"
     );
     let rows = fantastic_kernel::test_support::send_settled(
@@ -10500,7 +10530,7 @@ async fn a_call_to_a_peer_agent_asks_the_peers_schema_as_a_step() {
     let (kernel, a) = mk_kernel(&tmp, "peer_typed").await;
     let sa = script(
         &a,
-        vec![pass(r#"told {"name":"done","arguments":{}}"#)],
+        vec![pass(r#"told"#)],
         Duration::ZERO,
     );
     let calls: Arc<std::sync::Mutex<Vec<(String, Value)>>> = Arc::default();

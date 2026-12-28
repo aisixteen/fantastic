@@ -9,7 +9,7 @@
 use super::*;
 use crate::grammar::Grammar;
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 /// A `send` of `text` to `target`, with `re` when it answers a message.
 fn send_call(target: &str, text: &str, re: Option<&str>) -> String {
@@ -472,7 +472,7 @@ async fn a_pass_ends_when_it_sends_complete() {
     assert!(settle(&kernel).await);
     assert_eq!(
         last_answer(&kernel, &chat).await,
-        "released {\"name\":\"done\",\"arguments\":{}}"
+        "released"
     );
 }
 
@@ -563,7 +563,7 @@ async fn a_reask_is_a_second_complete() {
         .collect();
     assert_eq!(
         answers,
-        vec!["fixed {\"name\":\"done\",\"arguments\":{}}".to_string()]
+        vec!["fixed".to_string()]
     );
 }
 

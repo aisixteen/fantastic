@@ -15,7 +15,7 @@ use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
+use fantastic_e2e::mocks::{newest_message, Mock, Plan};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -29,9 +29,9 @@ const WORDS: &str = "Thought it over.";
 
 fn responder(req: &Value) -> (String, Plan) {
     if newest_message(req).contains(ASK) {
-        return (format!("<think></think>{WORDS} {DONE}"), Plan::stalled_mid(HOLD));
+        return (format!("<think></think>{WORDS}"), Plan::stalled_mid(HOLD));
     }
-    (format!("ok {DONE}"), Plan::default())
+    ("ok".to_string(), Plan::default())
 }
 
 /// The view now: a live thinking box, the state pill's phase, the thinking boxes' texts, the agent bubbles.

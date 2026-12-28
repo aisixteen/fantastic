@@ -170,10 +170,10 @@ pub fn master_prompt(s: &PromptSpec<'_>) -> String {
         format!("The suite runs with this payload to the runner: {start} (its reply comes when the suite exits: its exit code and last lines; `tail` for more).\n\n"),
         "THE RECIPE, repeat until the queue is empty:\n".to_string(),
         format!("  1. While live groups < {mg} and tasks are left: create the next group (one batch of four `create_agent`), then `send` its worker the task (the task's instructions, its stub and test file names, the editor and runner ids, the start payload, and: never edit the test file; when the suite exits 0, write the line `DONE <task>` to `<task>/DONE.md` through `queue`, then `send` me (`{master_id}`) the text `DONE <task>` and end your run with `done`).\n"),
-        "  2. Call `done`. A worker's `DONE <task>` message wakes you; its `<task>/DONE.md` in `queue` says the task is ready.\n".to_string(),
+        "  2. End your answer with no call. A worker's `DONE <task>` message wakes you; its `<task>/DONE.md` in `queue` says the task is ready.\n".to_string(),
         "  3. Check it: start the suite on that group's runner yourself; its reply is the run. Green: the task is finished. Red: `send` the worker the failure once more.\n".to_string(),
         "  4. Delete the finished group: `delete_agent` its worker to `kernel` (its provider, editor and runner go with it), then go to 1.\n".to_string(),
-        "When every task is finished and no group is alive, say ALL DONE and call `done`.".to_string(),
+        "When every task is finished and no group is alive, say ALL DONE and end your run.".to_string(),
     ]
     .concat()
 }
@@ -490,7 +490,7 @@ mod tests {
             r#"{"type": "start", "command": "/usr/bin/python3", "args": ["-m", "pytest", "-q"]}"#
         ));
         assert!(p.contains(r#"allowed ["/usr/bin/python3 -m pytest -q.*"]"#));
-        assert!(p.ends_with("say ALL DONE and call `done`."));
+        assert!(p.ends_with("say ALL DONE and end your run."));
         // a longer queue does not make a longer prompt: only the bound changes it
         let p1 = master_prompt(&PromptSpec {
             max_groups: 1,
