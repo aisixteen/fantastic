@@ -8,5 +8,7 @@ Scripted (a stub vLLM model, no key), with a browser (`costs: free`).
 |---|---|---|
 | `E353_newest` (#217) | 1 | a chat whose rows fill at least three pages of its history opens with its newest message last, the view at its end, with nobody scrolling |
 | | 2 | the rows of the older pages are drawn above, out of the view |
+| `E353_finished` (#983) | 1 | a chat has an exec agent run a command; the message that says the command ended is one muted row at the left, and the person's own bubble beside it is at the right, on another background |
+| | 2 | that row holds its head on a line of its own, then the command's result, one field a line |
 
-The old rows are messages sent to the chat before any page is open, until the history the view reads comes in three pages. What new rows do to a view that is open is E157's (`12c` and the scroll checks after it). The order in which the pages are put together is a JS unit too (`src/tui/web/canvas/tests/`).
+The old rows are messages sent to the chat before any page is open, until the history the view reads comes in three pages. What new rows do to a view that is open is E157's (`12c` and the scroll checks after it). The order in which the pages are put together is a JS unit too (`src/tui/web/canvas/tests/`), as is how an end message that holds no JSON is shown.

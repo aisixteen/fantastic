@@ -3,6 +3,9 @@
 //!
 //! E353_newest (#217): a chat whose rows fill several pages of its history is opened: the view stands at its
 //! newest message. The rows are messages sent to the chat before any page is open.
+//!
+//! E353_finished (#983): a chat runs a command through an exec agent; the message the exec agent sends it when the
+//! command has ended is a muted row with its result laid out, beside the person's own bubble.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
@@ -17,6 +20,13 @@ use std::time::Duration;
 
 /// The chat of [`newest`].
 const LONG: &str = "chat_e353_long";
+/// The chat of [`finished`], and the exec agent it may run one command through.
+const RUNS: &str = "chat_e353_runs";
+const EXEC: &str = "e353_exec";
+/// What that command prints.
+const PRINTS: &str = "e353-the-job-ran";
+/// The person's message that has [`RUNS`] start it.
+const RUN_IT: &str = "e353 run the command";
 /// Where every chat stands: one is shown at a time.
 const AT: [i64; 4] = [300, 200, 440, 520];
 /// How many rows the view asks its chat's history for (`historyTail`'s `keep`, `chat_renderer.js`).
@@ -31,6 +41,7 @@ const ANSWER: &str = "e353 the last answer";
 pub fn shown(id: &str) -> &'static [&'static str] {
     match id {
         "E353_newest" => &[LONG],
+        "E353_finished" => &[RUNS],
         _ => &[],
     }
 }
@@ -50,8 +61,13 @@ fn chat(url: &str, id: &str, lines: Value, fields: Value) -> (Value, (String, Va
 
 /// What the launch seeds: the chats' cells, and the agents beneath them.
 pub fn seeds(url: &str) -> (Vec<Value>, Vec<(String, Value)>) {
-    let (long, provider) = chat(url, LONG, json!({}), json!({}));
-    (vec![long], vec![provider])
+    let chats = [
+        chat(url, LONG, json!({}), json!({})),
+        chat(url, RUNS, json!({EXEC: {"call": ["start"]}}), json!({})),
+    ];
+    let (mut cells, agents): (Vec<_>, Vec<_>) = chats.into_iter().unzip();
+    cells.push(json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^echo {PRINTS}$")]}));
+    (cells, agents)
 }
 
 /// The case `id` on the group's host: its page is closed with the origin's storage cleared.
@@ -73,6 +89,7 @@ pub async fn case(
     let rp = rig.page(1600, 1000, &[]).await?;
     let res = match id {
         "E353_newest" => newest(&rp, page, r, info).await,
+        "E353_finished" => finished(stub, &rp, r, info).await,
         other => Err(format!("{other}: no such case in this group").into()),
     };
     reset::clear_page(rig, rp).await?;
@@ -204,6 +221,77 @@ async fn newest(
     r.set(
         "E353_newest: 2 the older pages are drawn above it, out of the view",
         older && above,
+    );
+    Ok(())
+}
+
+/// #983: the person has the chat run a command; its end message reaches the chat as the exec agent sends it.
+async fn finished(
+    stub: &Mock,
+    pg: &Page,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    stub.set_script(|req| {
+        let said = if newest_message(req).contains(RUN_IT) {
+            format!(
+                r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"type":"start","command":"echo","args":["{PRINTS}"]}}}}"#
+            )
+        } else {
+            "noted".to_string()
+        };
+        (said, Plan::default())
+    });
+    let ui = Ui::new(pg);
+    let chat = ui.chat_of(RUNS);
+    if !chat.wait_drawn(30.0).await? {
+        return Err(format!("the chat view {RUNS} never drew").into());
+    }
+    chat.say(RUN_IT).await?;
+    let told = |m: &Value| {
+        m["text"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("[exec job ") && t.contains(PRINTS))
+    };
+    let came = ui
+        .until(45.0, || async {
+            Ok(chat.user_looks().await?.iter().any(told))
+        })
+        .await?;
+    pg.settled().await?;
+    let rows = chat.user_looks().await?;
+    info.insert("E353_finished: rows".into(), json!(rows));
+    let ends: Vec<&Value> = rows.iter().filter(|m| told(m)).collect();
+    let person = rows
+        .iter()
+        .find(|m| m["text"].as_str().is_some_and(|t| t.trim() == RUN_IT));
+    let (Some(end), Some(person)) = (ends.first(), person) else {
+        r.set(
+            "E353_finished: 1 the end message of the command is one muted row, not the person's bubble",
+            false,
+        );
+        return Ok(());
+    };
+    r.set(
+        "E353_finished: 1 the end message of the command is one muted row, not the person's bubble",
+        came && ends.len() == 1
+            && end["muted"] == json!(true)
+            && end["side"] == "left"
+            && person["muted"] == json!(false)
+            && person["side"] == "right"
+            && end["back"] != person["back"],
+    );
+    // its head on a line of its own, then the result, one field a line
+    let text = end["text"].as_str().unwrap_or_default();
+    let (head, result) = text.split_once('\n').unwrap_or((text, ""));
+    let fields: Value = serde_json::from_str(result).unwrap_or_default();
+    let laid_out = fields.as_object().is_some_and(|o| {
+        o.keys()
+            .all(|k| result.lines().any(|l| l.starts_with(&format!("  {k:?}: "))))
+    });
+    r.set(
+        "E353_finished: 2 its result is laid out under its head, a field a line",
+        head.ends_with(" ended]") && laid_out && fields["exit_code"] == json!(0),
     );
     Ok(())
 }

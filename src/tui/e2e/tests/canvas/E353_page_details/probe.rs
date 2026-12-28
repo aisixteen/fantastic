@@ -38,7 +38,7 @@ const CANVAS: &str = "canvas_root";
 /// The group's one launch state: the host with every case's chat seeded, and the stub.
 const LAUNCH: &str = "page";
 /// The cases of this group, each with its budget in seconds.
-const CASES: [(&str, f64); 1] = [("E353_newest", 150.0)];
+const CASES: [(&str, f64); 2] = [("E353_newest", 150.0), ("E353_finished", 90.0)];
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// What the launch leaves once it ends (or fails): its rig, the host stopped, with the checks and
