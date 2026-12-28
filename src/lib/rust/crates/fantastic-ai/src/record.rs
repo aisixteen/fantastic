@@ -108,7 +108,7 @@ pub struct AiRecord {
     /// How many times a fold's summary that is over `summary_tokens` is asked again, shorter, before the pass fails; 0 = never.
     #[schemars(range(min = 0), default = "default_summary_retries")]
     pub summary_retries: Option<i64>,
-    /// Percent of the budget (the window minus `output_reserve`) at which the conversation is compacted; a compaction lands at three quarters of it.
+    /// Percent of the budget (the window minus `output_reserve`) at which the conversation is compacted; a compaction brings it down to about three quarters of that.
     #[schemars(range(min = 1, max = 100), default = "default_fold_threshold")]
     pub fold_threshold: Option<i64>,
     /// How the conversation is fitted into the window.
