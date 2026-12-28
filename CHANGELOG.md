@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed (#1420): on a busy disk, rows no longer wait for the kernel's next block of ids while the block on disk still covers them. They reached the disk up to several seconds late, and a kill in that time lost them. The kernel's own record is written ahead of the others.
 - Fixed, canvas (#1418): in a narrow window, a file opened right after the connection came back stays open. An older answer of the canvas could close it again at once.
 - Fixed, canvas (#1251): a terminal whose connection dropped while the page was still attaching to it shows what its program printed meanwhile. It stayed as it was until the next reconnect.
 - Mail (#697): a person approves or refuses a waiting mail on the mail agent's own page, with "Send" and "Do not send". `fantastic` has the mail agent now (`mail.tools`); its page is `?canvas=<the agent's id>`. In a canvas's cell the same buttons are refused. The page is known by its socket alone, so a program on the same machine that opens that socket can approve too.
