@@ -4,7 +4,7 @@ import { WatchHub, agentBridge, agentChanges } from "../files/file_bridge.js";
 import { filesVM } from "../files/files_deps.js";
 import { highlighted, langOf } from "../markdown/highlight.js";
 import { renderMarkdown } from "../markdown/markdown.js";
-import { human, imageStyle } from "./preview_model.js";
+import { human, imageStyle, scrollTopOf } from "./preview_model.js";
 import { PreviewVM } from "./preview_vm.js";
 import { ensurePreviewStyle } from "./styles.js";
 import { onPinch, zoomAbout } from "./zoom.js";
@@ -81,6 +81,19 @@ function render(h, vm) {
     h.free();
     drawBody(h, vm, b);
   }
+  // the line the file was opened at (#1374), once for each time it was asked
+  const at = vm.at.value;
+  if (h.at !== at) {
+    h.at = at;
+    requestAnimationFrame(() => toRow(h.body, at));
+  }
+}
+
+/** The row `at` of the text drawn in `body` scrolled to: a frame later, when the cell the file opened in has its place. */
+function toRow(body, at) {
+  const box = body.querySelector(".pv-scroll");
+  const code = body.querySelector(".pv-code");
+  if (box !== null && code !== null) box.scrollTop = scrollTopOf(at, code.offsetHeight, box.clientHeight);
 }
 
 function chip(parent, text, title, onClick, cls = "") {
@@ -336,6 +349,7 @@ export function mountPreview(ctx, o = {}) {
     note: el.querySelector(".pv-note"),
     body: el.querySelector(".pv-body"),
     drawn: null,
+    at: null,
     box: null,
     boxPath: null,
     id: ctx.id,

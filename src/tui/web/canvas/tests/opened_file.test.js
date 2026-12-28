@@ -122,6 +122,10 @@ test("what a renderer asks to open, and who opens it", () => {
   assert.deepEqual(pathAsk({ path: "plots", dir: true }), { dir: "plots" });
   assert.deepEqual(pathAsk({ path: "a.png" }), { file: "a.png", how: { beside: true, among: [] } });
   assert.deepEqual(pathAsk({ path: "a.png", among: ["a.png", null, "b.png"] }), { file: "a.png", how: { beside: true, among: ["a.png", "b.png"] } });
+  // a line goes along when it is one, and only with a file
+  assert.deepEqual(pathAsk({ path: "run.py", line: 42 }), { file: "run.py", how: { beside: true, among: [], line: 42 } });
+  for (const line of [0, -3, 1.5, "42", null, NaN]) assert.deepEqual(pathAsk({ path: "run.py", line }), { file: "run.py", how: { beside: true, among: [] } }, String(line));
+  assert.deepEqual(pathAsk({ path: "plots", dir: true, line: 4 }), { dir: "plots" });
   const got = [];
   const open = hostOpenOf((id) => got.push(`agent ${id}`), (t) => got.push(`path ${t.path}`));
   open("chat");
@@ -132,5 +136,6 @@ test("what a renderer asks to open, and who opens it", () => {
   none({ path: "b.png" });
   assert.throws(() => none("chat"), /opens no agent/);
   assert.deepEqual(openedBar({ id: "v", path: "a.png", among: ["a.png"], at: 0, beside: true, before: {} }), { path: "a.png", among: ["a.png"], at: 0 });
+  assert.deepEqual(openedBar({ id: "v", path: "run.py", among: ["run.py"], at: 0, line: 42, beside: true, before: {} }), { path: "run.py", among: ["run.py"], at: 0, line: 42 });
   assert.equal(openedBar(null), null);
 });

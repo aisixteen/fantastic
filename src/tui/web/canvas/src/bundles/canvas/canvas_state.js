@@ -83,12 +83,13 @@ export const modelOf = (s, picked, docked = EMPTY.docked, opened = null) => {
 // ─── a file opened (#1374) ────────────────────────────────────────
 //
 // `opened` is the file the person opened from a chat's Open button or from the file list, as the
-// page remembers it (never stored): {id, path, beside, before, among, at, showed}. `id` is the view cell
+// page remembers it (never stored): {id, path, beside, before, among, at, showed, line?}. `id` is the view cell
 // that shows it, `path` its project path, `before` what the pane showed at the click ({picked,
 // camera}), `among` and `at` the files of the card it was opened from and its place among them.
 // `beside`: it was opened from a chat, so a wide pane shows it beside that chat. `showed`: the views that
 // were made or shown for it and the files opened in its place before it (`how.fresh`): under 768px they
-// stay out of the column's dock, and Back hides them again, so the column is as it was.
+// stay out of the column's dock, and Back hides them again, so the column is as it was. `line`: the line it
+// was asked at (`run.py:42`); absent: none.
 
 /** The pane width from which a file opened from a chat stands beside the chat; in a narrower pane it stands in the
  *  chat's place. The page's one breakpoint (`MOBILE_MAX_WIDTH`), applied to the pane: each of the two gets half of it. */
@@ -100,13 +101,16 @@ export const stillOpened = (cells, opened) => (opened === null || cells.get(open
 /** The `opened` of a model whose cells became `cells` (nothing for a model that holds none). */
 const openedIn = (m, cells) => (m.opened === null || m.opened === undefined ? {} : { opened: stillOpened(cells, m.opened) });
 
+/** The `line` of `o` when it is one (counted from 1), as a part of another object; nothing else is a line. */
+const lineOf = (o) => (Number.isInteger(o.line) && o.line > 0 ? { line: o.line } : {});
+
 /** The model with the view `id` of file `path` opened: what the pane showed before stays what it was at the first
- *  open (`before` is used when none is open). `how` is {beside, among, at}. */
+ *  open (`before` is used when none is open). `how` is {beside, among, line, fresh}. */
 export function openedOf(m, id, path, how, before) {
   const among = Array.isArray(how.among) && how.among.includes(path) ? how.among : [path];
   const had = m.opened?.showed ?? [];
   const showed = how.fresh === true && !had.includes(id) ? [...had, id] : had;
-  return { ...m, opened: { id, path, beside: how.beside === true, before: m.opened?.before ?? before, among, at: among.indexOf(path), showed } };
+  return { ...m, opened: { id, path, beside: how.beside === true, before: m.opened?.before ?? before, among, at: among.indexOf(path), showed, ...lineOf(how) } };
 }
 
 /** The mark of the browser history's entry that stands for an opened file (its `state`). */
@@ -122,12 +126,13 @@ export const historyStep = (open, onEntry) => (open && !onEntry ? "push" : !open
  *  browser's own Back, which closes the file (`close`); anything else is put right as `historyStep` says. */
 export const poppedStep = (open, onEntry) => (open && !onEntry ? "close" : historyStep(open, onEntry));
 
-/** What the opened file's preview is told of it (`files_vm.js` `navOf`): its path and its place among its card's files. */
-export const openedBar = (op) => (op === null ? null : { path: op.path, among: op.among, at: op.at });
+/** What the opened file's preview is told of it (`files_vm.js` `navOf`): its path, its place among its card's files and the
+ *  line it was asked at. A new object each time a file is opened: the same line asked for again is shown again. */
+export const openedBar = (op) => (op === null ? null : { path: op.path, among: op.among, at: op.at, ...lineOf(op) });
 
-/** What a renderer asked the page to open (`ctx.page.open({path, dir?, among?})`): a folder to show in the file list
- *  (`dir`), or a file to open beside the chat with the files it is one of. */
-export const pathAsk = (t) => (t.dir === true ? { dir: t.path } : { file: t.path, how: { beside: true, among: Array.isArray(t.among) ? t.among.filter((p) => typeof p === "string") : [] } });
+/** What a renderer asked the page to open (`ctx.page.open({path, dir?, among?, line?})`): a folder to show in the file
+ *  list (`dir`), or a file to open beside the chat with the files it is one of and the line to show. */
+export const pathAsk = (t) => (t.dir === true ? { dir: t.path } : { file: t.path, how: { beside: true, among: Array.isArray(t.among) ? t.among.filter((p) => typeof p === "string") : [], ...lineOf(t) } });
 
 /** THE PAGE HOST'S OPEN (`RenderersOptions.open`): a path is the canvas page's own to open (`path`), an agent the
  *  entrypoint's (`agent`: at its URL; absent: this page opens none). */

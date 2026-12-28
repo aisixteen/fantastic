@@ -749,11 +749,11 @@ export async function mountCanvas(o) {
     return (await land([it], at.x, at.y))[0];
   };
 
-  // A RENDERER OPENS A PATH (`ctx.page.open({path, dir?, among?})`, #1374: a chat's Open button, its files card). A
-  // file: its view, beside the chat that asked or in its place, with Back in its preview. A folder (`dir`): shown in
+  // A RENDERER OPENS A PATH (`ctx.page.open({path, dir?, among?, line?})`, #1374: a chat's Open button, its files card).
+  // A file: its view, beside the chat that asked or in its place, with Back in its preview, at `line`. A folder (`dir`): shown in
   // the page's file list (`vm.openPath`).
   const openPath = (t) => void vm.openPath(t, makeView).then(flash);
-  // THE OPENED FILE (#1374): its preview is told (Back, its place among its card's files), and the browser's history
+  // THE OPENED FILE (#1374): its preview is told (Back, its place among its card's files, its line), and the browser's history
   // holds one entry while a file is open, so the browser's own Back closes it as the button does (`opened_file.js`)
   effect(() => fileOpened(openedBar(vm.opened.value)));
   mountFileHistory(window, vm);
