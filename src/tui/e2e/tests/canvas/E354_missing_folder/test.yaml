@@ -1,0 +1,8 @@
+# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
+id: missing_folder
+group: canvas
+title: "a preview pinned to a file in a folder that is not there yet says so and shows the file once the folders and the file are made, with no reload (#121)"
+runner: probe.rs
+costs: free
+limits: {seconds: 300}
+env: {}
