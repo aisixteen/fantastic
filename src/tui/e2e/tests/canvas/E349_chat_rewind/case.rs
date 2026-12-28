@@ -10,7 +10,8 @@
 //! e) a press on the line shows the rows set aside, a second press hides them;
 //! f) a second rewind to the same message takes the first one's fold whole: one line, more rows behind it, and the next request holds nothing of the exchange between them;
 //! g) pressed while a reply streams, the reply is stopped first: the history gains a `stopped` row and a third fold, and the next request holds nothing of the stopped exchange;
-//! i) the chat asks the person a question (its card in the chat, the `?` on its row in the agents list), then the person goes back to the first message: the question is closed (#1260): the card and the row's mark go, the chat lists no open question, and a reload shows the same.
+//! i) the chat asks the person a question (its card in the chat, the `?` on its row in the agents list), then the person goes back to the first message: the question is closed (#1260): the card and the row's mark go, the chat lists no open question, and a reload shows the same;
+//! k) ANOTHER AGENT starts it: a second chat, played by the scripted model, holds `stop` and `context_fold` on the first one and is asked to take it back while a reply streams there. It calls `stop`, then `context_fold` from the row it was given: the reply is stopped in that agent's name, the page that watches draws the shorter conversation with no press, and the next request begins with the first one byte for byte and holds nothing set aside.
 //!
 //! Runs as a case of E157's group (#925): the group's host (`../E157_chat_view_renders/probe.rs`)
 //! seeds the chat at its one launch and calls [`case`]; each check is named `E349: <its name>`.
@@ -20,6 +21,7 @@ use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
+use fantastic_e2e::lines::call;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::Result;
@@ -27,14 +29,22 @@ use serde_json::{json, Map, Value};
 use std::time::Duration;
 
 const CHAT: &str = "chat_e349";
+/// The agent that takes the chat back (k): a chat of its own, holding [`HELD_VERBS`] on [`CHAT`].
+const LEAD: &str = "chat_e349_lead";
+/// The verbs a rewind is made of: all the lead holds on the chat.
+const HELD_VERBS: [&str; 2] = ["stop", "context_fold"];
 
 /// The chats of this case: shown while it runs, every other chat of the group hidden.
-pub const CHATS: &[&str] = &[CHAT];
+pub const CHATS: &[&str] = &[CHAT, LEAD];
 
-/// The chat and its provider (the stub) as records. Seeded at the group's launch.
+/// The two chats, side by side, and their providers (the stub) as records. Seeded at the group's launch.
 pub fn seeds(stub: &Mock) -> (Vec<Value>, Vec<(String, Value)>) {
     let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
-    chat_cells(&plug, &[(CHAT, [40, 40, 480, 700])])
+    let (mut cells, agents) = chat_cells(&plug, &[(CHAT, [40, 40, 480, 700]), (LEAD, [560, 40, 480, 700])]);
+    for c in cells.iter_mut().filter(|c| c["id"] == LEAD) {
+        c["can"][CHAT] = call(&HELD_VERBS);
+    }
+    (cells, agents)
 }
 
 /// This case's scripted model, set on the group's stub by the reset before the case.
@@ -42,8 +52,8 @@ pub fn script(stub: &Mock) {
     stub.set_script(responder);
 }
 
-/// The person's messages, in the order they are sent; the reply to the last is held mid-generation.
-const ASKED: [&str; 6] = ["alpha question", "bravo question", "charlie question", "delta question", "echo question", "foxtrot question"];
+/// The person's messages, in the order they are first sent; the reply to [`HELD`] is held mid-generation.
+const ASKED: [&str; 7] = ["alpha question", "bravo question", "charlie question", "delta question", "echo question", "foxtrot question", "hotel question"];
 const HELD: &str = "echo question";
 const HELD_PARTIAL: &str = "writing the echo reply";
 /// How long the stub holds the held reply open after its first line.
@@ -58,8 +68,39 @@ fn reply_to(question: &str) -> String {
 const ASKS: &str = "golf question";
 const QUESTION: &str = "Which colour?";
 
+/// What the lead is asked, the row the chat's fold starts at after it, and the text it gives that fold.
+const TAKE_BACK: &str = "take the chat back from row ";
+const TAKEN_BACK: &str = "The lead took the conversation back to this point.";
+
+/// The row the lead was asked to fold from: in the newest message of its request that says [`TAKE_BACK`].
+fn row_asked(req: &Value) -> Option<i64> {
+    let asked = req["messages"].as_array()?.iter().rev().map(text_of).find(|t| t.contains(TAKE_BACK))?;
+    let digits: String = asked.split_once(TAKE_BACK)?.1.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// The lead's answer to its newest message, when it is the lead's: asked, it stops the chat; told
+/// the chat is stopped, it folds from the row it was given; told of the fold, it is done.
+fn lead_answer(req: &Value, newest: &str) -> Option<String> {
+    let to_chat = |payload: Value| {
+        let mut arguments = payload;
+        arguments["routing"] = json!({"target_id": CHAT});
+        json!({"name": "send", "arguments": arguments}).to_string()
+    };
+    if newest.contains(&format!("{CHAT} {}", HELD_VERBS[1])) {
+        return Some("the chat is back".to_string());
+    }
+    if newest.contains(&format!("{CHAT} {}", HELD_VERBS[0])) {
+        return Some(to_chat(json!({"type": HELD_VERBS[1], "from": row_asked(req)?, "summary": TAKEN_BACK})));
+    }
+    newest.contains(TAKE_BACK).then(|| to_chat(json!({"type": HELD_VERBS[0]})))
+}
+
 fn responder(req: &Value) -> (String, Plan) {
     let newest = newest_message(req);
+    if let Some(said) = lead_answer(req, &newest) {
+        return (said, Plan::default());
+    }
     if newest.contains(ASKS) {
         return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{CHAT}"}},"type":"inquiry","text":"{QUESTION}","kind":"single","options":["red","blue"]}}}}"#), Plan::default());
     }
@@ -83,9 +124,31 @@ fn messages(stub: &Mock, i: usize) -> Vec<Value> {
     stub.passes().get(i).and_then(|p| p.body.as_ref()).and_then(|b| b["messages"].as_array().cloned()).unwrap_or_default()
 }
 
+/// Every stored history row of chat `id`, oldest first: the newest page, then back with `before`.
+async fn history_of(rig: &Rig, id: &str) -> Result<Vec<Value>> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut ask = json!({"type": "history"});
+    loop {
+        let r = rig.cell_call(id, ask).await?;
+        let mut page = r["rows"].as_array().cloned().unwrap_or_default();
+        let older = r["next"].as_i64().filter(|_| !page.is_empty());
+        page.append(&mut out);
+        out = page;
+        match older {
+            Some(before) => ask = json!({"type": "history", "before": before}),
+            None => return Ok(out),
+        }
+    }
+}
+
 /// The chat's stored history rows.
 async fn history(rig: &Rig) -> Result<Vec<Value>> {
-    Ok(rig.cell_call(CHAT, json!({"type": "history"})).await?["rows"].as_array().cloned().unwrap_or_default())
+    history_of(rig, CHAT).await
+}
+
+/// The rows of `rows` that say a reply was stopped.
+fn stops(rows: &[Value]) -> Vec<&Value> {
+    rows.iter().filter(|x| x["kind"] == "stopped").collect()
 }
 
 /// The folds a `context_fold` made that end the model's view, from the chat's whole rows: each
@@ -117,6 +180,42 @@ async fn shorter(ui: &Ui<'_>, n: usize) -> Result<bool> {
     let chat = ui.chat_of(CHAT);
     let want = format!("{n} rows set aside · show");
     ui.until(30.0, || async { Ok(chat.sequence().await? == [("user".to_string(), ASKED[0].to_string())] && chat.part("aside-line")?.text().await?.as_deref() == Some(want.as_str())) }).await
+}
+
+/// How many rows the one line stands for, once the transcript is the first message alone and the line
+/// stands for more rows than `than`; `None` when that does not come.
+async fn back_at_first(ui: &Ui<'_>, than: usize) -> Result<Option<usize>> {
+    let chat = ui.chat_of(CHAT);
+    let there = ui
+        .until(30.0, || async { Ok(chat.sequence().await? == [("user".to_string(), ASKED[0].to_string())] && aside_count(ui).await?.is_some_and(|n| n > than)) })
+        .await?;
+    Ok(if there { aside_count(ui).await? } else { None })
+}
+
+/// The number of rows the closed line says it stands for; `None` while there is no such line.
+async fn aside_count(ui: &Ui<'_>) -> Result<Option<usize>> {
+    let line = ui.chat_of(CHAT).part("aside-line")?;
+    if !line.present().await? {
+        return Ok(None);
+    }
+    Ok(line.text().await?.and_then(|t| t.strip_suffix(" rows set aside · show")?.parse().ok()))
+}
+
+/// The transcript is the first message, `question` and its reply.
+async fn went_on(ui: &Ui<'_>, question: &str) -> Result<bool> {
+    let want = [("user", ASKED[0].to_string()), ("user", question.to_string()), ("assistant", reply_to(question))];
+    let chat = ui.chat_of(CHAT);
+    ui.until(30.0, || async {
+        let seq = chat.sequence().await?;
+        Ok(seq.len() == want.len() && seq.iter().zip(&want).all(|((role, text), (r, t))| role == r && text.trim() == t))
+    })
+    .await
+}
+
+/// The messages of the first request after the stub's first `since` passes whose newest message says
+/// `question`: the lead's own requests reach the same stub.
+fn request_for(stub: &Mock, since: usize, question: &str) -> Vec<Value> {
+    (since..stub.passes().len()).map(|i| messages(stub, i)).find(|m| m.last().is_some_and(|x| text_of(x).contains(question))).unwrap_or_default()
 }
 
 /// `question` sent and answered: the stub's passes then.
@@ -205,14 +304,13 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     r.set("E349: f) a second rewind takes the first one's fold whole: one line, and the next request holds nothing of the exchange between them", short && made.len() == 2 && before_second > after_first && goes_on(&first, &next, ASKED[3], &gone2));
 
     // g) while a reply streams: stopped first
-    let stops = |rows: &[Value]| rows.iter().filter(|x| x["kind"] == "stopped").count();
-    let before = stops(&history(rig).await?);
+    let before = stops(&history(rig).await?).len();
     let served = stub.passes().len();
     chat.say(HELD).await?;
     let held = stub.until(|s| s.passes().len() > served, Duration::from_secs(30)).await;
     let live = held && ui.until(30.0, || async { Ok(["thinking", "streaming"].contains(&chat.phase().await?.0.as_str()) && chat.part("stop")?.shown().await?) }).await?;
     back_to_first(&ui).await?;
-    let stopped = ui.until(30.0, || async { Ok(stops(&history(rig).await?) > before && rewinds(rig).await?.len() == 3) }).await?;
+    let stopped = ui.until(30.0, || async { Ok(stops(&history(rig).await?).len() > before && rewinds(rig).await?.len() == 3) }).await?;
     let line = chat.part("aside-line")?.text().await?;
     let n = ask(&ui, stub, ASKED[5]).await?;
     let next = messages(stub, n - 1);
@@ -241,10 +339,44 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     let stays = drawn && gone().await? && open().await? == 0;
     info.insert("asked_then_back".into(), json!({"asked": asked, "quiet": quiet, "closed": closed, "drawn": drawn, "stays": stays, "open": open().await?, "badge": list.badge_kind(CHAT).await?}));
     r.set("E349: i) a question the chat asked after the message is closed when the person goes back to it: its card and the list's mark go, the chat lists none open, also after a reload", asked && quiet && closed && stays);
+
+    // k) another agent takes the chat back while a reply streams, with `stop` and `context_fold`
+    let was = back_at_first(&ui, 0).await?.unwrap_or_default();
+    let made = rewinds(rig).await?;
+    // the view ends with the last rewind's fold: the first row after the first message
+    let from = made.last().copied().ok_or("the case's rewinds left no fold")?;
+    let before = stops(&history(rig).await?).len();
+    let served = stub.passes().len();
+    chat.say(HELD).await?;
+    let held = stub.until(|s| s.passes().len() > served, Duration::from_secs(30)).await;
+    let live = held && ui.until(30.0, || async { Ok(["thinking", "streaming"].contains(&chat.phase().await?.0.as_str()) && chat.part("stop")?.shown().await?) }).await?;
+    let told = rig.cell_call(LEAD, json!({"type": "send", "client_id": "cli", "text": format!("{TAKE_BACK}{from}")})).await?;
+    // its three passes: the stop, the fold, its last word
+    let led = stub.until(|s| s.passes().len() >= served + 4, Duration::from_secs(30)).await;
+    let count = back_at_first(&ui, was).await?;
+    let folds = rewinds(rig).await?;
+    let rows = history(rig).await?;
+    let by_lead = stops(&rows).len() == before + 1 && stops(&rows).last().is_some_and(|x| x["head"].as_str().is_some_and(|h| h.contains(&format!("stopped by {LEAD}"))));
+    let answers = history_of(rig, LEAD).await?;
+    let answered = |verb: &str, says: &str| answers.iter().any(|x| x["head"].as_str().is_some_and(|h| h.contains(&format!("{CHAT} {verb}")) && h.contains(says)));
+    let called = answered(HELD_VERBS[0], r#""stopped":true"#) && answered(HELD_VERBS[1], r#""folded":"#);
+    let since = stub.passes().len();
+    ask(&ui, stub, ASKED[6]).await?;
+    let next = request_for(stub, since, ASKED[6]);
+    let mut gone4 = gone3.clone();
+    gone4.extend([ASKED[5].to_string(), reply_to(ASKED[5]), ASKS.to_string(), QUESTION.to_string()]);
+    let on = went_on(&ui, ASKED[6]).await?;
+    info.insert(
+        "by_an_agent".into(),
+        json!({"told": told, "live": live, "led": led, "line_rows": [was, count], "folds": folds, "stopped_by_lead": by_lead,
+            "lead": answers.iter().map(|x| x["head"].clone()).collect::<Vec<_>>(), "request": next.iter().map(text_of).collect::<Vec<_>>(), "sequence": chat.sequence().await?}),
+    );
+    r.set("E349: k) another agent calls `stop`, then `context_fold`, while a reply streams: the reply is stopped in its name, and the page draws the shorter conversation with no press", told.get("error").is_none() && live && led && called && by_lead && count.is_some() && folds.len() == made.len() + 1);
+    r.set("E349: k) after the agent's rewind the next request begins with the first one byte for byte, then the fold and the new message; nothing set aside is in it", goes_on(&first, &next, ASKED[6], &gone4) && on);
     Ok(())
 }
 
-/// THE CASE: its page, a) to g) on it, then the page closed with its storage cleared.
+/// THE CASE: its page, a) to k) on it, then the page closed with its storage cleared.
 ///
 /// # Errors
 /// The page could not be opened or driven.
@@ -259,4 +391,36 @@ pub async fn case(w: &mut super::World) -> Result<()> {
     res?;
     r.set("E349: h) no page error", errs.is_empty());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(texts: &[&str]) -> String {
+        responder(&json!({"messages": texts.iter().map(|t| json!({"role": "user", "content": t})).collect::<Vec<_>>()})).0
+    }
+
+    #[test]
+    fn the_lead_stops_the_chat_then_folds_from_the_row_it_was_given() {
+        let asked = format!("{TAKE_BACK}412");
+        let stop: Value = serde_json::from_str(&said(&[&asked])).unwrap();
+        assert_eq!(stop["arguments"], json!({"type": "stop", "routing": {"target_id": CHAT}}));
+        let stopped = format!("[reply to 7 · {CHAT} stop · ↑6]\n{{\"stopped\":true}}");
+        let fold: Value = serde_json::from_str(&said(&[&asked, "calls", &stopped])).unwrap();
+        assert_eq!(fold["arguments"], json!({"type": "context_fold", "from": 412, "summary": TAKEN_BACK, "routing": {"target_id": CHAT}}));
+        let folded = format!("[reply to 9 · {CHAT} context_fold · ↑8]\n{{\"folded\":413}}");
+        assert_eq!(said(&[&asked, "calls", &stopped, "calls", &folded]), "the chat is back");
+    }
+
+    #[test]
+    fn a_request_goes_on_only_from_the_same_bytes_with_nothing_set_aside() {
+        let m = |t: &str| json!({"role": "user", "content": t});
+        let first = [m("system"), m("alpha")];
+        let gone = ["bravo".to_string()];
+        assert!(goes_on(&first, &[m("system"), m("alpha"), m("fold"), m("hotel")], "hotel", &gone));
+        assert!(!goes_on(&first, &[m("system"), m("alpha "), m("fold"), m("hotel")], "hotel", &gone));
+        assert!(!goes_on(&first, &[m("system"), m("alpha"), m("fold, bravo"), m("hotel")], "hotel", &gone));
+        assert!(!goes_on(&first, &[m("system"), m("alpha"), m("hotel")], "hotel", &gone));
+    }
 }
