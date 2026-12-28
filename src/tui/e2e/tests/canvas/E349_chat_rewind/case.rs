@@ -13,13 +13,18 @@
 //! i) the chat asks the person a question (its card in the chat, the `?` on its row in the agents list), then the person goes back to the first message: the question is closed (#1260): the card and the row's mark go, the chat lists no open question, and a reload shows the same;
 //! k) ANOTHER AGENT starts it: a second chat, played by the scripted model, holds `stop` and `context_fold` on the first one and is asked to take it back while a reply streams there. It calls `stop`, then `context_fold` from the row it was given: the reply is stopped in that agent's name, the page that watches draws the shorter conversation with no press, and the next request begins with the first one byte for byte and holds nothing set aside.
 //!
+//! Then the page is closed, THE KERNEL RESTARTS on the same project, and a new page is opened:
+//! l) the rows set aside stay so: the same transcript, the same line with the same count, the same folds, every row still stored;
+//! m) the chat goes on from the point it was taken back to: the next request is the last one before the restart byte for byte, its answer, then the new message, and holds nothing set aside;
+//! n) the way back still works: the line shows its rows and hides them, and "back to here" on the first message takes the conversation back once more.
+//!
 //! Runs as a case of E157's group (#925): the group's host (`../E157_chat_view_renders/probe.rs`)
 //! seeds the chat at its one launch and calls [`case`]; each check is named `E349: <its name>`.
 //! The group's stub served the cases before: "the first request" is the first one of this case.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
-use fantastic_e2e::browser::rig::{chat_cells, Rig};
+use fantastic_e2e::browser::rig::{chat_cells, Rig, RigPage};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::lines::call;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan};
@@ -53,7 +58,7 @@ pub fn script(stub: &Mock) {
 }
 
 /// The person's messages, in the order they are first sent; the reply to [`HELD`] is held mid-generation.
-const ASKED: [&str; 7] = ["alpha question", "bravo question", "charlie question", "delta question", "echo question", "foxtrot question", "hotel question"];
+const ASKED: [&str; 9] = ["alpha question", "bravo question", "charlie question", "delta question", "echo question", "foxtrot question", "hotel question", "india question", "juliett question"];
 const HELD: &str = "echo question";
 const HELD_PARTIAL: &str = "writing the echo reply";
 /// How long the stub holds the held reply open after its first line.
@@ -230,7 +235,8 @@ async fn ask(ui: &Ui<'_>, stub: &Mock, question: &str) -> Result<usize> {
 }
 
 /// The request `after` begins with `first`'s messages byte for byte, then holds one message more
-/// (the fold) and one that says `question`; none of `gone` is in it.
+/// (the fold after a rewind; the answer to `first` when the chat just goes on) and one that says
+/// `question`; none of `gone` is in it.
 fn goes_on(first: &[Value], after: &[Value], question: &str, gone: &[String]) -> bool {
     let n = first.len();
     let same = n > 0 && after.len() == n + 2 && first.iter().zip(after.iter()).all(|(a, b)| serde_json::to_vec(a).ok() == serde_json::to_vec(b).ok());
@@ -238,7 +244,27 @@ fn goes_on(first: &[Value], after: &[Value], question: &str, gone: &[String]) ->
     same && after.last().is_some_and(|m| text_of(m).contains(question)) && gone.iter().all(|g| !texts.contains(g))
 }
 
-async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+/// What the case holds of the chat when its first page is closed: the restart is measured against it.
+struct Before {
+    /// The messages of the case's first request.
+    first: Vec<Value>,
+    /// The messages of the last request.
+    last: Vec<Value>,
+    /// The texts set aside.
+    gone: Vec<String>,
+    /// The rows the one line stands for.
+    aside: usize,
+    /// The folds of the rewinds.
+    folds: Vec<i64>,
+    /// The ids of the stored rows.
+    rows: Vec<Value>,
+}
+
+fn ids(rows: &[Value]) -> Vec<Value> {
+    rows.iter().map(|x| x["id"].clone()).collect()
+}
+
+async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<Before> {
     let ui = Ui::new(pg);
     let chat = ui.chat_of(CHAT);
     ui.expect("the chat drew", 30.0, || async { chat.drawn().await }).await?;
@@ -373,21 +399,75 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     );
     r.set("E349: k) another agent calls `stop`, then `context_fold`, while a reply streams: the reply is stopped in its name, and the page draws the shorter conversation with no press", told.get("error").is_none() && live && led && called && by_lead && count.is_some() && folds.len() == made.len() + 1);
     r.set("E349: k) after the agent's rewind the next request begins with the first one byte for byte, then the fold and the new message; nothing set aside is in it", goes_on(&first, &next, ASKED[6], &gone4) && on);
+    Ok(Before { first, last: next, gone: gone4, aside: count.unwrap_or_default(), folds, rows: ids(&history(rig).await?) })
+}
+
+/// The new page after the kernel's restart (l, m, n).
+async fn after_restart(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, was: &Before) -> Result<()> {
+    let ui = Ui::new(pg);
+    let chat = ui.chat_of(CHAT);
+    ui.expect("the chat drew after the restart", 30.0, || async { chat.drawn().await }).await?;
+
+    // l) what was set aside stays set aside
+    let same = went_on(&ui, ASKED[6]).await?;
+    let (count, folds, rows) = (aside_count(&ui).await?, rewinds(rig).await?, ids(&history(rig).await?));
+    info.insert("restarted".into(), json!({"sequence": chat.sequence().await?, "line_rows": [was.aside, count], "folds": [was.folds, folds], "rows": [was.rows.len(), rows.len()]}));
+    r.set("E349: l) after a kernel restart the rows set aside stay so: the same transcript, line, folds and stored rows", same && was.aside > 0 && count == Some(was.aside) && folds == was.folds && rows == was.rows);
+
+    // m) the chat goes on from there
+    let since = stub.passes().len();
+    ask(&ui, stub, ASKED[7]).await?;
+    let next = request_for(stub, since, ASKED[7]);
+    info.insert("restarted_request".into(), json!(next.iter().map(text_of).collect::<Vec<_>>()));
+    r.set("E349: m) after the restart the next request is the last one before it byte for byte, its answer and the new message; nothing set aside is in it", goes_on(&was.last, &next, ASKED[7], &was.gone) && next.iter().any(|m| text_of(m).contains(&reply_to(ASKED[6]))));
+
+    // n) the way back: the line shows its rows and hides them, and the control goes back once more
+    let line = chat.part("aside-line")?;
+    line.click().await?;
+    let aside = chat.part("aside-rows")?;
+    let open = ui.until(15.0, || async { Ok(aside.shown().await? && chat.aside_texts().await?.iter().any(|t| t.as_str().is_some_and(|t| t.contains(HELD)))) }).await?;
+    line.click().await?;
+    let hidden = ui.until(10.0, || async { Ok(!aside.shown().await?) }).await?;
+    back_to_first(&ui).await?;
+    let more = back_at_first(&ui, was.aside).await?;
+    let folds = rewinds(rig).await?;
+    let since = stub.passes().len();
+    ask(&ui, stub, ASKED[8]).await?;
+    let next = request_for(stub, since, ASKED[8]);
+    let mut gone = was.gone.clone();
+    gone.extend([ASKED[6].to_string(), reply_to(ASKED[6]), ASKED[7].to_string(), reply_to(ASKED[7])]);
+    info.insert("restarted_back".into(), json!({"open": open, "hidden": hidden, "line_rows": more, "folds": folds, "request": next.iter().map(text_of).collect::<Vec<_>>()}));
+    r.set("E349: n) after the restart the line shows its rows and hides them, and the way back takes the conversation to the first message once more", open && hidden && more.is_some() && folds.len() == was.folds.len() + 1 && goes_on(&was.first, &next, ASKED[8], &gone));
     Ok(())
 }
 
-/// THE CASE: its page, a) to k) on it, then the page closed with its storage cleared.
+/// One page of the case closed with its storage cleared; its errors.
+async fn close(rig: &mut Rig, page: &mut Option<RigPage>) -> Result<Vec<String>> {
+    let Some(rp) = page.take() else {
+        return Ok(Vec::new());
+    };
+    let errs = page_errors(&rp.logs());
+    reset::clear_page(rig, rp).await?;
+    Ok(errs)
+}
+
+/// THE CASE: its page, a) to k) on it, the page closed with its storage cleared; the kernel
+/// restarted on the same project; l) to n) on a new page, closed the same way. The restart is what
+/// the case measures, no reset: the group's launch goes on in the new process.
 ///
 /// # Errors
-/// The page could not be opened or driven.
+/// A page could not be opened or driven, or the host did not come back.
 pub async fn case(w: &mut super::World) -> Result<()> {
     let super::World { rig, stub, page, r, info, .. } = w;
     let rp = page.insert(rig.page(1400, 900, &[]).await?);
     let res = drive(rig, stub, rp, r, info).await;
-    let errs = page_errors(&rp.logs());
-    if let Some(rp) = page.take() {
-        reset::clear_page(rig, rp).await?;
-    }
+    let mut errs = close(rig, page).await?;
+    let before = res?;
+    rig.stop().await;
+    rig.start().await?;
+    let rp = page.insert(rig.page(1400, 900, &[]).await?);
+    let res = after_restart(rig, stub, rp, r, info, &before).await;
+    errs.extend(close(rig, page).await?);
     res?;
     r.set("E349: h) no page error", errs.is_empty());
     Ok(())
