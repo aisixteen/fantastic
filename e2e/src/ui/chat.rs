@@ -83,6 +83,14 @@ pub const COMPOSER_NOTED: &str = r#"(async () => {
   return w.seen.splice(0);
 })()"#;
 
+/// JS: what the composer's height comes from, for a run whose field stopped growing: whether the box around the
+/// field holds the field's text (`same`; `value` and `copy` are their lengths), and how high the browser drew
+/// that copy (`drawn`) and the box (`grow`).
+pub const COMPOSER_COPY: &str = r#"(() => {
+  const t = one(['[data-part="text"]']), g = t.parentElement;
+  return {same: t.value === g.dataset.text, value: t.value.length, copy: (g.dataset.text ?? '').length, drawn: getComputedStyle(g, '::after').height, grow: g.offsetHeight};
+})()"#;
+
 /// The expression (true or null) that says whether agent `id`'s frame has drawn its chat: for a page with no
 /// CDP ([`Chat::drawn`] reads a Chrome page).
 #[must_use]

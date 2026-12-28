@@ -18,7 +18,7 @@ use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::kernel_fx;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan};
-use fantastic_e2e::ui::chat::{drawn_expr, Chat, COMPOSER_NOTED, NOTE_COMPOSER};
+use fantastic_e2e::ui::chat::{drawn_expr, Chat, COMPOSER_COPY, COMPOSER_NOTED, NOTE_COMPOSER};
 use fantastic_e2e::ui::{js, Ui, Q};
 use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
 use fantastic_e2e::value::truthy;
@@ -368,7 +368,10 @@ async fn composer(
         at.text("y").await?;
     }
     let full = at.noted(&mut Vec::new()).await?;
-    info.insert(format!("E281: {tag} composer"), json!({"heights": [one, two, three], "words": words, "backs": backs, "states": seen.len(), "text_moved": text_moved, "off_end": off_end, "full": full}));
+    let copy = at
+        .js("the composer's copy of its text", COMPOSER_COPY)
+        .await?;
+    info.insert(format!("E281: {tag} composer"), json!({"heights": [one, two, three], "words": words, "backs": backs, "states": seen.len(), "text_moved": text_moved, "off_end": off_end, "full": full, "copy": copy}));
     r.set(&format!("E281: {tag}: e1) the composer grows by a line at a wrap and at Shift+Enter, and shrinks back to one line"), still && one > 0 && two > one && three > two && shrunk);
     r.set(&format!("E281: {tag}: e2) in every painted frame of it the text stands at the top of a field as high as the text"), text_moved.is_empty());
     r.set(
