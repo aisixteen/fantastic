@@ -1050,6 +1050,26 @@ impl<'p> Part<'p> {
         }
         Ok(())
     }
+
+    /// Mark this very element, unseen on the page: an element drawn in its place later has no mark
+    /// ([`Part::marked`]). False when it is absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn mark(&self) -> crate::Result<bool> {
+        let v = self
+            .eval("(e) => { e.__e2e_mark = true; return true; }")
+            .await?;
+        Ok(v.as_bool() == Some(true))
+    }
+
+    /// Whether the element there now is the one [`Part::mark`] marked; false when it is absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn marked(&self) -> crate::Result<bool> {
+        Ok(self.eval("(e) => e.__e2e_mark === true").await?.as_bool() == Some(true))
+    }
 }
 
 /// THE CANVAS (`canvas.js`).

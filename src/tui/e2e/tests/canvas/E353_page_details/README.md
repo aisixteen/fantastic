@@ -10,5 +10,7 @@ Scripted (a stub vLLM model, no key), with a browser (`costs: free`).
 | | 2 | the rows of the older pages are drawn above, out of the view |
 | `E353_finished` (#983) | 1 | a chat has an exec agent run a command; the message that says the command ended is one muted row at the left, and the person's own bubble beside it is at the right, on another background |
 | | 2 | that row holds its head on a line of its own, then the command's result, one field a line |
+| `E353_steady` (#989) | 1 | the model's server refuses three requests, so the chat says `retrying` once per try; after one of these that the page received while the row said it already, the row and its spinning badge in the agent list are the elements they were |
+| | 2 | the phase that comes next is drawn: the row says done |
 
-The old rows are messages sent to the chat before any page is open, until the history the view reads comes in three pages. What new rows do to a view that is open is E157's (`12c` and the scroll checks after it). The order in which the pages are put together is a JS unit too (`src/tui/web/canvas/tests/`), as is how an end message that holds no JSON is shown.
+The old rows are messages sent to the chat before any page is open, until the history the view reads comes in three pages. What new rows do to a view that is open is E157's (`12c` and the scroll checks after it). The order in which the pages are put together is a JS unit too (`src/tui/web/canvas/tests/`), as is how an end message that holds no JSON is shown. In `E353_steady` the element is marked, not pictured: a row drawn anew is another element, and its animation starts again. That a row redrawn for another reason takes its animation up where it was is a JS unit.

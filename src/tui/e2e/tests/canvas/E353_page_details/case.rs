@@ -6,6 +6,9 @@
 //!
 //! E353_finished (#983): a chat runs a command through an exec agent; the message the exec agent sends it when the
 //! command has ended is a muted row with its result laid out, beside the person's own bubble.
+//!
+//! E353_steady (#989): the model's server is out for a while, so a chat at work says `retrying` once per try. Each of those
+//! reaches the page, and the chat's row in the agent list stays the very element it was, so its animation runs on.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
@@ -27,6 +30,10 @@ const EXEC: &str = "e353_exec";
 const PRINTS: &str = "e353-the-job-ran";
 /// The person's message that has [`RUNS`] start it.
 const RUN_IT: &str = "e353 run the command";
+/// The chat of [`steady`], how many of its requests the model's server refuses, and what its row says meanwhile.
+const TRIES: &str = "chat_e353_tries";
+const REFUSED: u32 = 3;
+const RETRYING: &str = "retrying";
 /// Where every chat stands: one is shown at a time.
 const AT: [i64; 4] = [300, 200, 440, 520];
 /// How many rows the view asks its chat's history for (`historyTail`'s `keep`, `chat_renderer.js`).
@@ -42,6 +49,7 @@ pub fn shown(id: &str) -> &'static [&'static str] {
     match id {
         "E353_newest" => &[LONG],
         "E353_finished" => &[RUNS],
+        "E353_steady" => &[TRIES],
         _ => &[],
     }
 }
@@ -64,6 +72,7 @@ pub fn seeds(url: &str) -> (Vec<Value>, Vec<(String, Value)>) {
     let chats = [
         chat(url, LONG, json!({}), json!({})),
         chat(url, RUNS, json!({EXEC: {"call": ["start"]}}), json!({})),
+        chat(url, TRIES, json!({}), json!({"transport_retries": REFUSED})),
     ];
     let (mut cells, agents): (Vec<_>, Vec<_>) = chats.into_iter().unzip();
     cells.push(json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^echo {PRINTS}$")]}));
@@ -86,10 +95,12 @@ pub async fn case(
     } else {
         0
     };
+    let url = rig.url.clone();
     let rp = rig.page(1600, 1000, &[]).await?;
     let res = match id {
         "E353_newest" => newest(&rp, page, r, info).await,
         "E353_finished" => finished(stub, &rp, r, info).await,
+        "E353_steady" => steady(stub, &url, &rp, r, info).await,
         other => Err(format!("{other}: no such case in this group").into()),
     };
     reset::clear_page(rig, rp).await?;
@@ -292,6 +303,75 @@ async fn finished(
     r.set(
         "E353_finished: 2 its result is laid out under its head, a field a line",
         head.ends_with(" ended]") && laid_out && fields["exit_code"] == json!(0),
+    );
+    Ok(())
+}
+
+/// How many times the page was told that chat `id` is in `phase` (the agent list's `status_changed`).
+fn told(pg: &Page, id: &str, phase: &str) -> usize {
+    pg.ws_received()
+        .iter()
+        .filter_map(|f| serde_json::from_str::<Value>(f).ok())
+        .filter(|f| {
+            let p = &f["payload"];
+            p["type"] == "status_changed" && p["agent"] == id && p["phase"] == phase
+        })
+        .count()
+}
+
+/// #989: the chat says the phase it already has while its row's badge spins.
+async fn steady(
+    stub: &Mock,
+    url: &str,
+    pg: &Page,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    stub.set_script(|_| ("back".to_string(), Plan::default()));
+    // the page's frames are kept from its first one on
+    pg.cdp("Network.enable", json!({})).await?;
+    pg.keep_ws_received();
+    pg.open(url).await?;
+    let ui = Ui::new(pg);
+    let (chat, list) = (ui.chat_of(TRIES), ui.agents_list());
+    let (row, badge) = (list.row(TRIES), list.row(TRIES).part("row-badge"));
+    let up = chat.wait_drawn(30.0).await? && ui.until(30.0, || async { row.shown().await }).await?;
+    if !up {
+        return Err(
+            format!("the chat view {TRIES} or its row in the agent list never drew").into(),
+        );
+    }
+    stub.error(503, None, Some(REFUSED));
+    chat.say("go").await?;
+    let says = |word: &'static str, kind: &'static str| async move {
+        Ok(list.badge_kind(TRIES).await?.as_deref() == Some(kind)
+            && list.word_of(TRIES).await?.as_deref() == Some(word))
+    };
+    if !ui.until(30.0, || says(RETRYING, "active")).await? {
+        return Err(format!("the row of {TRIES} never said {RETRYING}").into());
+    }
+    let marked = row.mark().await? && badge.mark().await?;
+    let before = told(pg, TRIES, RETRYING);
+    let again = ui
+        .until(30.0, || async { Ok(told(pg, TRIES, RETRYING) > before) })
+        .await?;
+    pg.settled().await?;
+    let same = row.marked().await? && badge.marked().await?;
+    let still = says(RETRYING, "active").await?;
+    info.insert(
+        "E353_steady: told".into(),
+        json!({"at the mark": before, "after": told(pg, TRIES, RETRYING), "row": row.marked().await?, "badge": badge.marked().await?}),
+    );
+    r.set(
+        "E353_steady: 1 a chat at work says the phase it already has: its row and its spinning badge are the same elements",
+        marked && again && same && still,
+    );
+    // the next phase is drawn: the list still follows the chat
+    let done = ui.until(45.0, || says("done", "done")).await?;
+    stub.clear_error();
+    r.set(
+        "E353_steady: 2 the phase after it is drawn: the row says done",
+        done,
     );
     Ok(())
 }
