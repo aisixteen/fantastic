@@ -152,7 +152,7 @@ mod tests {
     use fantastic_e2e::mocks::Kind;
 
     fn pass(body: Value) -> Request {
-        Request { method: "POST".into(), path: "/v1/chat/completions".into(), headers: Default::default(), body: Some(body), raw: Vec::new(), key: None, kind: Kind::Pass, answered: 200, reply: None }
+        Request { method: "POST".into(), path: "/v1/chat/completions".into(), headers: Default::default(), body: Some(body), raw: Vec::new(), key: None, kind: Kind::Pass, answered: 200, reply: None, at: std::time::Instant::now() }
     }
 
     #[test]
