@@ -9,6 +9,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 - Fixed, terminal UI (#512): the `@` and `/` palettes draw their last option; with one match nothing was shown, and "nothing matches" was cut short.
 - Fixed, canvas (#222): the folders open in a file tree are open again after a page reload.
 - Fixed (#1330): a refusal names an infinite or not-a-number value `float`; it said `int`.
+- Internal (#1286): `e2e/in-container.sh` runs the end-to-end tests in a rootless podman container that holds neither the home folder nor the tests' sources.
 - Internal (#760, #1251, #351): the check for new prose reads the terminal UI's shared crates; new end-to-end tests for the terminal's keys, small promises of the page, a missing folder, images on two more providers and a question answered from an MCP client.
 - Fixed, canvas (#994): a chat view that is mounted again draws new rows, and one that went writes nothing more. The page had stopped updating until a reload.
 - Internal (#923, #515): the page's logic lives in state modules with unit tests, with one end-to-end check for each control; a chat's embedded card and a canvas cell show an agent the same way, a refusal included.
