@@ -97,12 +97,13 @@ pub(crate) async fn terminal_renderer(
     done: Done<Value>,
 ) {
     if !TERMINAL_RENDERERS.contains(&a.value.as_str()) {
+        let value = format!("{:?}", a.value);
         return done(refusal(
             BAD_ARG,
             text(
                 "page.terminal_renderer",
                 &[
-                    ("value", &format!("{:?}", a.value)),
+                    ("value", &value),
                     ("values", &TERMINAL_RENDERERS.join(", ")),
                 ],
             ),

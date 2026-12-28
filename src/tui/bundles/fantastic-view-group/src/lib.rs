@@ -39,6 +39,11 @@ fn text(key: &str, params: &[(&str, &str)]) -> String {
     TEXTS.render(key, params)
 }
 
+/// An id as the refusals quote it.
+fn quoted(id: &str) -> String {
+    format!("{id:?}")
+}
+
 /// THE RENDERER: the ES module the page mounts in the group's frame.
 const RENDERER: &str = include_str!("view_group_renderer.js");
 
@@ -75,7 +80,7 @@ async fn dock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Dock) -> Value {
             NOT_FOUND,
             text(
                 "dock.no_member",
-                &[("target", &format!("{:?}", a.target)), ("id", id.as_str())],
+                &[("target", &quoted(&a.target)), ("id", id.as_str())],
             ),
         );
     }
@@ -88,10 +93,7 @@ async fn dock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Dock) -> Value {
             BAD_ARG,
             text(
                 "dock.cannot",
-                &[
-                    ("id", &format!("{:?}", a.id)),
-                    ("target", &format!("{:?}", a.target)),
-                ],
+                &[("id", &quoted(&a.id)), ("target", &quoted(&a.target))],
             ),
         ),
     }
@@ -107,7 +109,7 @@ async fn undock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Undock) -> Value {
             NOT_FOUND,
             text(
                 "undock.no_member",
-                &[("member", &format!("{:?}", a.id)), ("id", id.as_str())],
+                &[("member", &quoted(&a.id)), ("id", id.as_str())],
             ),
         );
     }
