@@ -17,7 +17,11 @@ What it proves (details in `probe.rs`'s docstring):
   down, and says `not_found` for what is not there;
 - `watch` arms a view's relay once: a second `watch` of the same view is the same relay;
 - live, over the `ws` face: a file view emits `changed` after an on-disk edit, and a
-  folder view emits `added` for an entry made in it and `removed` for that entry deleted.
+  folder view emits `added` for an entry made in it and `removed` for that entry deleted;
+- a write of 8 MiB over `web_rest` gives its result, three times (#1400): the call is
+  mirrored to the socket that watches the `rest` leg and fills its queue of live events,
+  and the settle behind it still arrives; so does the refusal of a write of that size the
+  file view refuses at once.
 
 The canvas drop and the TUI views are the page's, unit-tested in
 `src/tui/web/canvas/tests/file_agents.test.js` and, for the TUI's ratatui views, `src/lib/rust/crates/bundles/fantastic-file/src/tests_ratatui.rs`; this

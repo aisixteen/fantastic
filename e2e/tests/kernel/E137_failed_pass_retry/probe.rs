@@ -12,7 +12,10 @@
 //!   2. a stream cut at `max_tokens` (`finish_reason: length`): no link failure, so one
 //!      request; the history holds an `error` row naming `max_tokens`; the chain settles;
 //!   3. HTTP 500 on every request: exactly 1 + transport_retries (2) requests, then the
-//!      pass fails — the agent goes idle and no further request arrives.
+//!      pass fails — the agent goes idle and no further request arrives;
+//!   4. an HTTP 429 that states `Retry-After: 4` (#1320), then a plain `done`: the retry
+//!      reaches the server no earlier than 4 s after the refused request (the chat's own
+//!      first backoff is 2 s), it answers, and no `error` row is added.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::{idle, last_user, passes_at_least};
@@ -32,6 +35,8 @@ const AI: &str = "ai";
 const PROV: &str = "prov";
 const MODEL: &str = "mock-failing";
 const RETRIES: usize = 1;
+/// What the server's `Retry-After` states, in seconds: more than the chat's first backoff (2 s).
+const STATED: u64 = 4;
 const CUT: &str = "<cut>";
 const B60: Duration = Duration::from_secs(60);
 
@@ -128,5 +133,23 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     c.need(n == 1 + RETRIES, format!("3: exactly 1 + transport_retries ({}) requests before the marker, no hang, none after the failure: {n}", 1 + RETRIES));
     let k = error_rows(hk).await?.len();
     c.need(k == 2, format!("3: the failed pass wrote its error row: {k}"));
+
+    // ── 4 · the server states when to ask again ───────────────────────
+    m.clear();
+    m.error_retry_after(429, STATED, Some(1)).reply(&[&format!("Recovered.\n{DONE}")]);
+    say(hk, c, "fourth").await?;
+    passes_at_least(m, 2, B60).await;
+    c.need(idle(hk, &[AI], B60).await?, "4: the chain settles");
+    let passes = m.passes();
+    c.need(passes.first().is_some_and(|p| p.answered == 429), "4: the first request was answered 429 with Retry-After");
+    let gap = match (passes.first(), passes.get(1)) {
+        (Some(a), Some(b)) => Some(b.at.duration_since(a.at)),
+        _ => None,
+    };
+    c.need(gap.is_some_and(|g| g >= Duration::from_secs(STATED) && g < Duration::from_secs(STATED + 10)),
+           format!("4: the retry came no earlier than the {STATED} s the server stated: {gap:?} after the refused request"));
+    c.need(passes.get(1).is_some_and(|p| p.answered == 200), "4: the retry was answered");
+    let k = error_rows(hk).await?.len();
+    c.need(k == 2, format!("4: the retried pass answered, no new error row: {k}"));
     Ok(())
 }

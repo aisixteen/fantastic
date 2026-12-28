@@ -20,6 +20,10 @@
 //!      view is the same relay, not a second one;
 //!   5. LIVE, over the ws face: a file view emits `changed` after an on-disk edit; a folder
 //!      view emits `added` and then `removed` for an entry made and deleted in it.
+//!   6. a write of 8 MiB over `web_rest` gives its result, three times (#1400): the call is
+//!      mirrored to the socket that watches the `rest` leg and fills its queue of live
+//!      events, and the settle behind it still arrives; so does the refusal of a write of
+//!      that size the file view refuses at once.
 //!
 //! The canvas drop and the TUI's views are the page's; this probe pins the kernel contract
 //! they both stand on.
@@ -227,6 +231,38 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     Ok(c.outcome(&ctx.runtime))
 }
 
+/// A LARGE WRITE OVER REST GIVES ITS RESULT (#1400). A REST call answers with an ack and its
+/// result is the settle the `rest` leg tells on its own stream; the harness reads it as a
+/// page does, over a socket that watches the leg. The call is mirrored to that socket too,
+/// and a call of 8 MiB fills the socket's queue of live events past its bound: the settle
+/// behind it must still arrive. Three writes, each with its result and the file on disk;
+/// then a write of the same size the file view refuses at once (a version that is not the
+/// file's): its result is ready before the mirrored call has left for the socket, so the
+/// settle stands right behind it in the queue.
+async fn large_write(hk: &HostKernel, boxd: &Path, c: &mut Checks) -> Result<()> {
+    let text = format!("{}\n", &"0123456789abcdef".repeat(4)[..63]).repeat(16384 * 8);
+    for n in 1..=3 {
+        let _ = std::fs::remove_file(boxd.join("docs/big.txt"));
+        let w = hk.send_timeout("fb", json!({"type": "write", "path": "docs/big.txt", "bytes": text}), Duration::from_secs(15)).await;
+        let on_disk = std::fs::metadata(boxd.join("docs/big.txt")).map_or(0, |m| m.len());
+        let told = match &w {
+            Ok(r) => cut(&r.data.to_string(), 160),
+            Err(e) => format!("no result: {e}"),
+        };
+        c.need(w.as_ref().is_ok_and(|r| !truthy(&r.data["error"]) && !truthy(&r.data["reason"])) && on_disk == text.len() as u64,
+               format!("a write of {} B over REST, number {n}, gives its result ({on_disk} B on disk): {told}", text.len()));
+    }
+    let before = read(&boxd.join("docs/a.md"));
+    let w = hk.send_timeout(FILE_VIEW, json!({"type": "write", "bytes": text, "if_match": "not-the-version"}), Duration::from_secs(15)).await;
+    let told = match &w {
+        Ok(r) => cut(&r.data.to_string(), 160),
+        Err(e) => format!("no result: {e}"),
+    };
+    c.need(w.as_ref().is_ok_and(|r| refused(&r.data, &[])) && read(&boxd.join("docs/a.md")) == before,
+           format!("a write of {} B the view refuses at once gives its refusal, disk untouched: {told}", text.len()));
+    Ok(())
+}
+
 #[allow(clippy::too_many_lines)]
 async fn steps(hk: &HostKernel, boxd: &Path, c: &mut Checks) -> Result<()> {
     let s = |v: &Value, n: usize| cut(&v.to_string(), n);
@@ -326,6 +362,8 @@ async fn steps(hk: &HostKernel, boxd: &Path, c: &mut Checks) -> Result<()> {
     let evs = dw.events()?;
     c.need(n == 1, format!("a folder view emits one `removed` for one deleted entry (got {n}): {:?}", evs.iter().rev().take(3).collect::<Vec<_>>()));
     c.need(evs.iter().all(|e| e["path"].as_str().unwrap_or("").starts_with("docs")), "a folder view's events name only its folder's entries");
+    // 6 · a large write over REST gives its result
+    large_write(hk, boxd, c).await?;
     Ok(())
 }
 

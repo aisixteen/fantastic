@@ -114,6 +114,8 @@ pub struct Request {
     pub answered: u16,
     /// The text a pass answered.
     pub reply: Option<String>,
+    /// When it arrived.
+    pub at: std::time::Instant,
 }
 
 impl Request {
@@ -221,6 +223,8 @@ struct Fail {
     status: u16,
     body: Option<Value>,
     left: Option<u32>,
+    /// Headers the error answer carries beside the provider's own (`Retry-After`).
+    headers: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -359,6 +363,19 @@ impl Mock {
             status,
             body,
             left: times,
+            headers: Vec::new(),
+        });
+        self
+    }
+
+    /// [`Mock::error`] whose answer states when to ask again: it carries `Retry-After:
+    /// <secs>`, as a provider's 429 or 503 does.
+    pub fn error_retry_after(&self, status: u16, secs: u64, times: Option<u32>) -> &Self {
+        self.st().error = Some(Fail {
+            status,
+            body: None,
+            left: times,
+            headers: vec![("Retry-After".into(), secs.to_string())],
         });
         self
     }
@@ -691,10 +708,10 @@ fn usage(i: &Inner, text: &str) -> (u64, u64) {
     (st.prompt_tokens, out)
 }
 
-fn take_error(i: &Inner) -> Option<(u16, Option<Value>)> {
+fn take_error(i: &Inner) -> Option<(u16, Option<Value>, Vec<(String, String)>)> {
     let mut st = i.state.lock().expect("mock state");
     let e = st.error.as_mut()?;
-    let out = (e.status, e.body.clone());
+    let out = (e.status, e.body.clone(), e.headers.clone());
     if let Some(left) = e.left.as_mut() {
         *left = left.saturating_sub(1);
         if *left == 0 {
@@ -735,6 +752,7 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
             kind: Kind::Other,
             answered: 0,
             reply: None,
+            at: std::time::Instant::now(),
         });
         (st.requests.len() - 1, st.key.clone())
     };
@@ -808,10 +826,11 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     if !i.opts.pace.is_zero() {
         tokio::time::sleep(i.opts.pace).await;
     }
-    if let Some((status, ebody)) = take_error(i) {
+    if let Some((status, ebody, stated)) = take_error(i) {
         done(status, Kind::Pass);
         let b = ebody.unwrap_or_else(|| error_body(i, status, &format!("mock: HTTP {status}")));
-        let _ = conn.json(status, &b, &extra).await;
+        let headers: Vec<(String, String)> = extra.iter().cloned().chain(stated).collect();
+        let _ = conn.json(status, &b, &headers).await;
         return;
     }
     let reqbody = body.filter(Value::is_object).unwrap_or_else(|| json!({}));

@@ -11,6 +11,9 @@ PACKAGED host of `RUNTIME`, over `web_rest`: an `ai_chat.tools` chat naming a `v
 3. HTTP 500 on EVERY request: exactly `1 + transport_retries` (2) requests, then the
    pass fails (the agent is idle, no request follows). The `failed` status event
    itself is not readable over `web_rest`; the unit tests assert it.
+4. HTTP 429 stating `Retry-After: 4` (#1320), then a plain `done`: the retry reaches the
+   server no earlier than 4 s after the refused request (the chat's own first backoff is
+   2 s), it answers, and no `error` row is added.
 
 ```sh
 # from the repo root

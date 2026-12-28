@@ -21,6 +21,9 @@
 //! restart the store holds EXACTLY those rows (ids and content); the second request to
 //! the model carries the first token; the new rows have ids above the old maximum;
 //! `stores/hist.db` is a file and the store's `reflect` says `durable` with the path.
+//! The provider's `usage` (#1321): the requests and tokens counted before the stop are the
+//! totals the new process shows, with nothing yet under `usage_since_boot`; pass two adds
+//! to both.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::idle;
@@ -61,6 +64,11 @@ async fn owners(hk: &HostKernel) -> Result<Vec<String>> {
     o.sort();
     o.dedup();
     Ok(o)
+}
+
+/// The provider's counts from its `usage` reply: requests, input and output tokens.
+fn counts(u: &Value) -> [i64; 3] {
+    ["requests", "input_tokens", "output_tokens"].map(|k| u[k].as_i64().unwrap_or(-1))
 }
 
 fn ids(rows: &[Value]) -> Vec<i64> {
@@ -124,6 +132,10 @@ async fn steps(hk: &mut HostKernel, spec: &fantastic_e2e::host::KernelSpec, m: &
     let old_owners = owners(hk).await?;
     c.need(old_owners.iter().any(|o| o.ends_with(&format!("|{AI}"))), format!("rows are keyed by the agent: {old_owners:?}"));
 
+    let used = hk.send(PROV, json!({"type": "usage"})).await?.data;
+    let old_counts = counts(&used);
+    c.need(old_counts[0] >= 1 && old_counts[1] > 0 && old_counts[2] > 0, format!("the provider counted pass one (requests, input, output): {old_counts:?}"));
+
     // ── stop the process, boot a NEW one on the same dir; nothing is injected
     let old_pid = hk.pid();
     hk.close().await;
@@ -138,6 +150,10 @@ async fn steps(hk: &mut HostKernel, spec: &fantastic_e2e::host::KernelSpec, m: &
     );
     let now_owners = owners(hk).await?;
     c.need(now_owners == old_owners, format!("the same owners (same guid): {now_owners:?} vs {old_owners:?}"));
+
+    let used = hk.send(PROV, json!({"type": "usage"})).await?.data;
+    c.need(counts(&used) == old_counts, format!("the provider's usage totals are the ones before the restart: {:?} vs {old_counts:?}", counts(&used)));
+    c.need(counts(&used["usage_since_boot"]) == [0, 0, 0], format!("…and the new process has counted nothing of its own yet: {}", short(&used["usage_since_boot"], 200)));
 
     // ── pass two: the agent hydrated its history
     let seen = m.pass_count();
@@ -160,6 +176,11 @@ async fn steps(hk: &mut HostKernel, spec: &fantastic_e2e::host::KernelSpec, m: &
     let nt = Value::Array(new.clone()).to_string();
     c.need(nt.contains(&q2) && nt.contains(&a2), format!("the second pass's rows were appended: {} new rows", new.len()));
     c.need(ids(&new).first().is_some_and(|i| *i > old_max), format!("new ids are above the old maximum {old_max}: {:?}", ids(&new)));
+
+    let used = hk.send(PROV, json!({"type": "usage"})).await?.data;
+    let (total, boot) = (counts(&used), counts(&used["usage_since_boot"]));
+    c.need(boot[0] >= 1 && (0..3).all(|i| total[i] == old_counts[i] + boot[i]),
+           format!("pass two adds to the total and to the new process's own counts: total {total:?} = before {old_counts:?} + since boot {boot:?}"));
 
     // ── the store says what it is
     let refl = hk.send(STORE, json!({"type": "reflect"})).await?;
