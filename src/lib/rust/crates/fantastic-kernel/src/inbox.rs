@@ -39,6 +39,10 @@ pub struct InboxItem {
     /// The raw bytes and their slot within `payload`, for a payload carrying
     /// bytes.
     pub body: Option<Blob>,
+    /// A CALL'S RESULT, told by the wire leg that took the call ([`Self::as_result`]).
+    /// In memory only: it is no part of the payload, so nothing a caller sends or emits
+    /// can set it, and it goes with the item to every watcher's inbox.
+    result: bool,
 }
 
 impl InboxItem {
@@ -54,6 +58,7 @@ impl InboxItem {
         Self {
             payload,
             body: None,
+            result: false,
         }
     }
 
@@ -64,7 +69,34 @@ impl InboxItem {
         Self {
             payload: Arc::new(payload),
             body: Some(body),
+            result: false,
         }
+    }
+
+    /// A payload another holder shares, with the raw bytes of its slot.
+    #[must_use]
+    pub fn shared_binary(payload: Arc<Value>, body: Option<Blob>) -> Self {
+        Self {
+            payload,
+            body,
+            result: false,
+        }
+    }
+
+    /// THIS ITEM IS A CALL'S RESULT: the settle a wire leg tells on its own stream for a
+    /// call it took (a REST call's only answer). A reader that may drop live events
+    /// under load (a socket's bounded queue) must not drop it: a state event can be
+    /// read again, a call's result cannot. Only a leg's own code marks an item so.
+    #[must_use]
+    pub fn as_result(mut self) -> Self {
+        self.result = true;
+        self
+    }
+
+    /// Whether a wire leg marked this item as a call's result ([`Self::as_result`]).
+    #[must_use]
+    pub fn is_result(&self) -> bool {
+        self.result
     }
 
     /// The payload, owned: moved out when this item holds the last reference,

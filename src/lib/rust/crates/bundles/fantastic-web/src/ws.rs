@@ -278,11 +278,17 @@ async fn forward_event(
         None => json!({"type": "event", "payload": item.payload}),
         Some(s) => json!({"type": "event", "src": s, "payload": item.payload}),
     };
-    // A LIVE EVENT: the one frame kind the bounded queue may drop (#1227).
+    // A CALL'S RESULT (a REST leg's settle on its own stream, #1400) is the call's only
+    // answer: it is queued as a reply is, behind what was queued before it.
+    let result = item.is_result();
     let out = match item.body {
         None => Out::Text(encode_frame(&frame)),
         Some(body) => Out::Binary(binary_out(frame, &body, INBOUND_PAYLOAD_KEY)),
     };
+    if result {
+        return out_tx.send(out).is_ok();
+    }
+    // A LIVE EVENT: the one frame kind the bounded queue may drop (#1227).
     out_tx.send_event(out).is_ok()
 }
 

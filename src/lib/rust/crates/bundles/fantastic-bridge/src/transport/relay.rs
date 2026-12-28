@@ -24,6 +24,7 @@
 //! connects in the background. A keepalive task sends the relay's `keepalive`
 //! verb to stay `green`.
 
+use super::ws::{self, LastHeard};
 use super::{BridgeTransport, Frame, TransportError};
 use async_trait::async_trait;
 use fantastic_io_bridge::codec::{decode_binary_frame, encode_binary_frame, BinaryFrame};
@@ -42,9 +43,9 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{connect_async_with_config, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::WebSocketStream;
 
-type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type WsStream = WebSocketStream<ws::Heard<TcpStream>>;
 type WsSink = SplitSink<WsStream, Message>;
 /// The one live writer, behind a lock. Generic in the sink so the bounded-write
 /// path can be driven by a test sink that never completes — the stalled-peer
@@ -72,6 +73,13 @@ pub const SUBPROTOCOL: &str = "fantastic.relay.v1";
 pub const DIRECTORY_SRC: &str = "relay";
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// THE LEG PINGS THE RELAY this often. The relay sends nothing by itself and answers the
+/// leg's `keepalive` with nothing, so a quiet living socket and one whose relay vanished
+/// without a close would look the same; the relay answers a WebSocket Ping with a Pong,
+/// and that Pong is the arrival the silence limit ([`ws::SILENCE_LIMIT`]) waits for. It
+/// tells that the relay is there, not that the partner is.
+const PING_EVERY: Duration = Duration::from_secs(30);
 
 /// The write DEADLINE on the relay sink.
 ///
@@ -254,7 +262,11 @@ async fn open_ws(url: &str, token: &str) -> Result<WsStream, TransportError> {
             })?,
         );
     }
-    let dial = connect_async_with_config(req, Some(super::ws_config()), false);
+    // tokio-tungstenite's `connect_async_with_config`, over a socket that notes its arrivals
+    let dial = async {
+        let socket = ws::dial_heard(&req, LastHeard::new()).await?;
+        tokio_tungstenite::client_async_with_config(req, socket, Some(super::ws_config())).await
+    };
     match tokio::time::timeout(HANDSHAKE_TIMEOUT, dial).await {
         Ok(Ok((stream, _resp))) => Ok(stream),
         Ok(Err(e)) => Err(TransportError::Other(
@@ -326,9 +338,10 @@ impl RelayTransport {
                 Box::pin(async move {
                     let initial = match dialed {
                         Ok(stream) => {
+                            let heard = stream.get_ref().last();
                             let (s, source) = stream.split();
                             sup.up(s).await;
-                            Some(source)
+                            Some((source, heard))
                         }
                         Err(e) => {
                             if sup.reconnect_secs <= 0.0 {
@@ -431,23 +444,42 @@ impl RelayTransport {
     }
 }
 
-/// Pump one WS source until it ends, or until a failed write ended the socket
-/// (`connected` false). Classifies each frame: a relay-level
+/// Pump one WS source until it ends, until a failed write ended the socket (`connected`
+/// false), or until the relay was silent for the limit: the pump pings it every
+/// [`PING_EVERY`] and its pongs are heard, so only a relay that is gone is that silent.
+/// Classifies each frame: a relay-level
 /// `reply` resolves a pending directory request; a `source:"relay"` event is
 /// surfaced as a bridge `event` (the engine re-emits it on the connector inbox);
 /// a `source:partner` delivery is unwrapped to the inner bridge frame.
-async fn pump(
-    mut source: SplitStream<WsStream>,
-    partner: &str,
-    relay_pending: &RelayPending,
-    tx: &mpsc::Sender<Result<Frame, TransportError>>,
-    connected: &Up,
-) {
+async fn pump(mut source: SplitStream<WsStream>, heard: &LastHeard, sup: &Sup) {
+    let (partner, relay_pending, tx, connected) =
+        (&sup.partner, &sup.relay_pending, &sup.tx, &*sup.connected);
     let mut up = connected.subscribe();
+    // under a test's short limit the pings keep their place inside it
+    let limit = ws::silence_limit(&sup.url);
+    let every = PING_EVERY.mul_f64(limit.as_secs_f64() / ws::SILENCE_LIMIT.as_secs_f64());
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // the ping being written: reading goes on beside it
+    let mut pinging: Option<futures_util::future::BoxFuture<'_, ()>> = None;
     loop {
         let msg = tokio::select! {
-            msg = source.next() => msg,
+            // what has arrived is read before the silence is judged
+            biased;
             () = async { let _ = up.wait_for(|up| !*up).await; } => break,
+            msg = source.next() => msg,
+            // the relay went silent: the socket is lost, as on a drop
+            () = heard.silent_for(limit) => break,
+            () = async { if let Some(w) = pinging.as_mut() { w.await } }, if pinging.is_some() => {
+                pinging = None;
+                continue;
+            }
+            _ = ping.tick(), if pinging.is_none() => {
+                pinging = Some(Box::pin(async {
+                    let _ = send_bounded(&sup.sink, connected, Message::Ping(Vec::new())).await;
+                }));
+                continue;
+            }
         };
         let Some(msg) = msg else { break };
         let frame = match msg {
@@ -468,6 +500,8 @@ async fn pump(
             if tx.send(Ok(f)).await.is_err() {
                 return;
             }
+            // while the engine took its time no ping went out: that was not the relay's silence
+            heard.now();
         }
     }
 }
@@ -609,21 +643,18 @@ impl Sup {
 /// EAGER dial re-dials AT ONCE (`recv()` finds no socket and
 /// the reconnect dials before any sleep) — the backoff only follows a failure or a
 /// drop.
-fn supervise(sup: Arc<Sup>, source: Option<SplitStream<WsStream>>, dial_now: bool) {
+fn supervise(
+    sup: Arc<Sup>,
+    source: Option<(SplitStream<WsStream>, Arc<LastHeard>)>,
+    dial_now: bool,
+) {
     let running = sup.running.clone();
     // the step is known as the running one before it does anything
     let (go, gate) = oneshot::channel::<()>();
     let h = fantastic_kernel::spawn_inherit(async move {
         let _ = gate.await;
-        if let Some(source) = source {
-            pump(
-                source,
-                &sup.partner,
-                &sup.relay_pending,
-                &sup.tx,
-                &sup.connected,
-            )
-            .await;
+        if let Some((source, heard)) = source {
+            pump(source, &heard, &sup).await;
             sup.connected.send_replace(false);
             *sup.sink.lock().await = None;
             if sup.reconnect_secs <= 0.0 {
@@ -652,6 +683,7 @@ fn supervise(sup: Arc<Sup>, source: Option<SplitStream<WsStream>>, dial_now: boo
                     }
                     match dialed {
                         Ok(stream) => {
+                            let heard = stream.get_ref().last();
                             let (s, source) = stream.split();
                             sup.up(s).await;
                             // On socket open again: re-beat, then re-advertise and
@@ -667,7 +699,7 @@ fn supervise(sup: Arc<Sup>, source: Option<SplitStream<WsStream>>, dial_now: boo
                                     send_bounded(&sup.sink, &sup.connected, Message::Text(watch))
                                         .await;
                             }
-                            supervise(sup, Some(source), false);
+                            supervise(sup, Some((source, heard)), false);
                         }
                         Err(_) if sup.reconnect_secs <= 0.0 => sup.finish().await,
                         Err(_) => supervise(sup, None, false),
