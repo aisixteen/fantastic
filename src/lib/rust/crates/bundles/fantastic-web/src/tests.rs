@@ -3468,6 +3468,11 @@ mod page_socket;
 #[path = "tests_binary_path.rs"]
 mod binary_path;
 
+/// A socket that goes frees the terminal job its backlog paused (#1317).
+#[cfg(unix)]
+#[path = "tests_viewer_leaves.rs"]
+mod viewer_leaves;
+
 /// The ws leg negotiates and speaks permessage-deflate
 #[path = "tests_ws_deflate.rs"]
 mod ws_deflate;

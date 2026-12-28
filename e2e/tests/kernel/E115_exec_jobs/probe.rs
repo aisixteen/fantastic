@@ -19,6 +19,8 @@
 //!      its `lines`, #1291), `printed` counts all; `stream` filters stdout/stderr;
 //!   4. a PTY job: `write` reaches it, `tail` and `output` read it, `job_done` is
 //!      exactly {type, job_id, exit_code, ok}, `status` carries cols/rows;
+//!      a viewer's socket that closes on a PTY job its backlog paused frees the job,
+//!      which reads on to its end (#1317);
 //!   5. kernel `cancel task_id=<job_id>` on a running job: `ps` listed it, the OS
 //!      process is gone, the row settles `stopped` and leaves `ps`;
 //!   6. `status` shape: one job (with `cwd`) and the summary (every job, `{job_id, status, exit_code, started_at, pty}`).
@@ -32,7 +34,7 @@ use fantastic_e2e::kernel_fx::poll;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{short, truthy};
 use fantastic_e2e::verdict::{Checks, Outcome};
-use fantastic_e2e::ws::{collect, EventLog};
+use fantastic_e2e::ws::{collect, EventLog, WsWatcher};
 use fantastic_e2e::{oslayer, Result};
 use regex::Regex;
 use serde_json::{json, Value};
@@ -53,6 +55,8 @@ const BIG_W: i64 = 32;
 const RING: i64 = 256 * 1024;
 const KEPT: i64 = RING / (BIG_W + 1);
 const BIG: &str = "import sys; o = sys.stdout.buffer\nfor i in range(1, 20000 + 1): o.write(b'line %06d xxxxxxxxxxxxxxxxxxxx\\n' % i)";
+// past the 100 000 unacked chars that pause a terminal job a viewer acked
+const FLOOD: &str = "import sys; sys.stdout.write('x' * 500000 + '\\nLAST\\n')";
 const ONE_TWO: &str = "import sys; sys.stdout.buffer.write(b'one\\ntwo\\n')";
 const DONE_KEYS: [&str; 6] = ["type", "job_id", "exit_code", "ok", "lines", "last_line"];
 const PTY_DONE_KEYS: [&str; 4] = ["type", "job_id", "exit_code", "ok"];
@@ -607,6 +611,45 @@ async fn steps(
     c.need(
         o["output"].as_str().is_some_and(|s| s.contains("got:zz")),
         format!("output replays the PTY ring: {}", short(&o, 160)),
+    );
+
+    // 4b · a viewer that leaves holds nothing: its socket watched the terminal, the
+    // output it never acked paused the job, and the socket closes (a closed page, a
+    // lost connection). The probe's own watch on `ex` stays the whole time.
+    let viewer = WsWatcher::connect(hk.port, "ex", true).await?;
+    let jv = fx
+        .started(FLOOD, json!({"pty": {"cols": 100, "rows": 30}}))
+        .await?;
+    let held = pollv("the viewer's backlog to pause the terminal", 30.0, || async {
+        let a = fx
+            .ex(json!({"type": "ack", "job_id": jv, "chars": 0}), "ex")
+            .await?;
+        Ok((a["paused"] == true).then_some(a))
+    })
+    .await?;
+    c.need(
+        held.is_some(),
+        format!("an unacked flood pauses the PTY job {jv} while a viewer watches"),
+    );
+    viewer.close().await;
+    let sv = pollv("the paused PTY job to end", 30.0, || async {
+        let s = fx.status(&jv).await?;
+        Ok((s["status"] != "running").then_some(s))
+    })
+    .await?
+    .unwrap_or(json!({}));
+    let tv = fx
+        .ex(json!({"type": "tail", "job_id": jv, "lines": 3}), "ex")
+        .await?;
+    c.need(
+        sv["status"] == "done"
+            && line_list(&tv)
+                .iter()
+                .any(|l| plain(&esc, l.as_str().unwrap_or("")) == "LAST"),
+        format!(
+            "the viewer's socket closed and the job read on to its end: {sv} · {}",
+            short(&tv["lines"], 160)
+        ),
     );
 
     // 5 · cancel a running job

@@ -16,6 +16,8 @@ What it proves (details in `probe.rs`'s header):
   256 KiB (line bytes + 1 each), `dropped`/`printed`/`scanned` count exactly, the oldest
   kept line is found and the newest dropped one is not; `stream` filters stdout/stderr;
 - a PTY job: `write` reaches it, `tail`/`output` read it, `status` carries cols/rows;
+- a viewer that leaves: a PTY job paused by the output a watching socket never acked reads on
+  to its end once that socket closes, while another watch stays (#1317);
 - kernel `cancel task_id=<job_id>`: `ps` listed the job, the OS process dies, the row
   settles `stopped` and leaves `ps`;
 - `status` shape for one job (with `cwd`) and for the summary (every job, `{job_id, status, exit_code, started_at, pty}`); a string

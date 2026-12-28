@@ -78,7 +78,7 @@ impl fantastic_kernel::Handler for Capture {
 /// web `<web>` + its ws and rest legs (`<web>_ws`, `<web>_rest`, open), an
 /// exec_bridge `term` and a `cap`ture agent both legs may call. A web id is
 /// process-wide (its server is), so each test names its own.
-async fn stage(tmp: &TempDir, web: &str) -> (Arc<Kernel>, u16) {
+pub(super) async fn stage(tmp: &TempDir, web: &str) -> (Arc<Kernel>, u16) {
     let ws_leg = format!("{web}_ws");
     let rest_leg = format!("{web}_rest");
     let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
