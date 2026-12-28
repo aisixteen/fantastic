@@ -17,7 +17,7 @@ use super::passes::Watch;
 use super::{ask, provider, py_dumps};
 use crate::host::{Faces, HostKernel, KernelSpec};
 use crate::lines;
-use crate::mocks::{Mock, Opts, Provider, DONE as MOCK_DONE};
+use crate::mocks::{Mock, Opts, Provider};
 use crate::value::{cut, short};
 use crate::verdict::Checks;
 use crate::Result;
@@ -32,8 +32,6 @@ pub const AI: &str = "ai";
 pub const PROV: &str = "prov_ai";
 /// The model name.
 pub const MODEL: &str = "mock-scripted";
-/// The answer that ends a chain.
-pub const DONE: &str = MOCK_DONE;
 /// The summariser's ask when the stretch has no line.
 pub const FOLD_ASK: &str = "Write a summary of a part of our conversation";
 /// The summariser's ask for the body alone (a line titles the fold).

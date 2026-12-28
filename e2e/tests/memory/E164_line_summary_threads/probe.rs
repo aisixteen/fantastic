@@ -89,7 +89,7 @@ async fn steps(rig: &mut Rig, rt: &str, token: &str, summariser_title: &str) -> 
     rig.need(!stale, format!("C: the new thread holds none of thread A's rows: {ids:?}"));
 
     // ── R · a range that holds the clear row is refused, with the hint ────
-    rig.exchange("B0 first step", &format!("B0 first step noted.\n{DONE}")).await?;
+    rig.exchange("B0 first step", "B0 first step noted.").await?;
     let rows = rig.history().await?;
     let to = rows.iter().rev().find(|x| x["role"] == "assistant").and_then(|x| x["id"].as_i64());
     let r = rig.hk.send(AI, json!({"type": "context_fold", "from": cleared, "to": to, "summary": "x"})).await?;
