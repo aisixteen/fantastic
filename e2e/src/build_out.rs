@@ -5,6 +5,8 @@
 //! * `fantastic-rust-<profile>.tar.gz` — the packaged kernel with its probe switch
 //!   ([`artifacts::build_kernel`], the recipe a local run stages with);
 //! * `fantastic` — the CLI product, the binary a release ships (`scripts/build/cli.sh`);
+//! * `fantastic-debug` — a debug build of the CLI, whatever `--profile` says: the browser tests
+//!   that read the debug page hook run it ([`artifacts::DEBUG_CLI`]);
 //! * `screenshot` — the CLI's PTY rig, the shell's e2e driver (never shipped);
 //! * `embedder` — the CLI crate's test-only embedder example (E153);
 //! * `fantastic-tui-<features|none>` — the shell built with exactly the cargo features
@@ -156,6 +158,12 @@ pub fn build(repo: &Path, o: &Opts) -> Result<(), String> {
         &format!("the CLI product ({target}, {p})"),
     )?;
     copy(&built.join("fantastic"), &out.join("fantastic"))?;
+    // the CLI product links the default features, so a debug one is the debug CLI already
+    if p != "debug" {
+        cargo_build(repo, &target, "debug", &["-p", "fantastic-tui"])?;
+    }
+    let debug = repo.join("src/target").join(&target).join("debug");
+    copy(&debug.join("fantastic"), &out.join(artifacts::DEBUG_CLI))?;
 
     cargo_build(
         repo,

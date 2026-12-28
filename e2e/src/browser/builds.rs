@@ -109,6 +109,19 @@ pub fn prebuilt(var: &str) -> Option<PathBuf> {
     Some(p.canonicalize().unwrap_or(p))
 }
 
+/// The run's prebuilt debug CLI ([`crate::artifacts::DEBUG_CLI`] in `E2E_ARTIFACTS`), when it
+/// has one.
+#[must_use]
+pub fn prebuilt_debug() -> Option<PathBuf> {
+    crate::artifacts::prebuilt_dir().and_then(|d| debug_cli_in(&d))
+}
+
+/// The debug CLI in the artifacts' directory `dir`, when it is there.
+fn debug_cli_in(dir: &Path) -> Option<PathBuf> {
+    let p = oslayer::exe(&dir.join(crate::artifacts::DEBUG_CLI));
+    p.is_file().then_some(p)
+}
+
 /// Build the product (`fantastic-tui`) and copy it to `into/fantastic`.
 ///
 /// # Errors
@@ -155,6 +168,18 @@ mod tests {
                 .await
                 .is_ok()
         );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_debug_cli_is_taken_only_where_it_is() {
+        let d = oslayer::mkdtemp("e2e-unit-debug-cli-").unwrap();
+        // the CLI of the run's own profile is not taken for it: it may be a release build
+        std::fs::write(oslayer::exe(&d.join("fantastic")), "").unwrap();
+        assert_eq!(debug_cli_in(&d), None);
+        let cli = oslayer::exe(&d.join(crate::artifacts::DEBUG_CLI));
+        std::fs::write(&cli, "").unwrap();
+        assert_eq!(debug_cli_in(&d), Some(cli));
         let _ = std::fs::remove_dir_all(d);
     }
 

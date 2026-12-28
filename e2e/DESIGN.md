@@ -192,6 +192,6 @@ The binary leg out (`send_blob`) is an octet body, with the rest of the envelope
 `fantastic-e2e build --out <dir> [--profile debug|release] [--target <triple>]` writes what
 `E2E_ARTIFACTS=<dir>` consumes (`src/build_out.rs`): the kernel tarball with the probe
 switch (built by `scripts/build/rust.sh`, the recipe a local run stages with), the
-`fantastic` CLI (`scripts/build/cli.sh`), `screenshot`, `embedder`
+`fantastic` CLI (`scripts/build/cli.sh`), `fantastic-debug` (its debug build), `screenshot`, `embedder`
 and one `fantastic-tui-<features|none>` per tui scenario feature set. CI and the GPU
 launcher build once with it and run the suite on exactly those.
