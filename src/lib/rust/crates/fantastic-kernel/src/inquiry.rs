@@ -4,7 +4,13 @@
 //! verbs `inquiry`, `inquiries` and `answer_inquiry` (the structs below) calls
 //! [`ask`], [`list`] and [`answer`]. The open list lives on the agent's own record,
 //! written through the kernel's ordinary meta update, so it survives a restart.
+//!
+//! WHO ANSWERED. Every frame of a page runs as the page's wire leg, so an answer from a
+//! person's page has an origin like any agent's. The transport notes which of its hand-ins
+//! came from which agent's own page ([`from_page`]), and a holder that takes answers from
+//! a person only asks for it ([`answering_page`]).
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use schemars::JsonSchema;
@@ -12,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::refusal::{self, refusal};
-use crate::{AgentId, Asker, Item, Kernel};
+use crate::{AgentId, Asker, Item, Kernel, Outcome, TaskId};
 
 /// The shapes a question takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -396,6 +402,48 @@ fn reopen(kernel: &Arc<Kernel>, who: &AgentId, at: usize, q: Held) {
         list.insert(at.min(list.len()), q);
         store(kernel, who, &list);
     }
+}
+
+/// The live hand-ins that came from a page, by their execution: the agent each page was
+/// opened on. Kept on the kernel in RAM and never on a record, so no call can write it.
+#[derive(Default)]
+struct PageAnswers(tokio::sync::Mutex<HashMap<TaskId, AgentId>>);
+
+fn page_answers(kernel: &Kernel) -> Arc<PageAnswers> {
+    kernel.extension::<PageAnswers>("inquiry.page_answers")
+}
+
+/// THE TRANSPORT'S NOTE that the frame `launch` hands to its leg came from the page opened
+/// on `page`. `launch` is that one hand-in and returns its ack; an accepted one is noted
+/// under the leg execution it started. For a transport's loop only: a kernel's connection
+/// is no page, and neither is an agent that drives a leg with its own call.
+///
+/// The notes are locked from before the launch until the ack is noted, so the handler the
+/// frame reaches never looks ([`answering_page`]) before the note is there.
+pub async fn from_page(
+    kernel: &Arc<Kernel>,
+    page: &AgentId,
+    launch: impl std::future::Future<Output = Outcome>,
+) -> Outcome {
+    let notes = page_answers(kernel);
+    let mut held = notes.0.lock().await;
+    let ack = launch.await;
+    held.retain(|t, _| kernel.tasks.contains(t));
+    if let (crate::Status::Accepted, Some(pid)) = (ack.status, ack.pid) {
+        held.insert(pid, page.clone());
+    }
+    ack
+}
+
+/// The agent whose own page made the running call, or `None`: the call was made by an
+/// agent, by a connected kernel or over another wire. Only the call the page itself sent
+/// counts, never one made further down by an agent the page called.
+pub async fn answering_page(kernel: &Arc<Kernel>) -> Option<AgentId> {
+    // the running call, then the leg's hand-in that made it
+    let hand_in = *kernel.tasks.carriers(crate::current_task()).get(1)?;
+    let notes = page_answers(kernel);
+    let held = notes.0.lock().await;
+    held.get(&hand_in).cloned()
 }
 
 #[cfg(test)]

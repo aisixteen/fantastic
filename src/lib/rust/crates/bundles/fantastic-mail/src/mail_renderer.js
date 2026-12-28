@@ -5,6 +5,9 @@
 // MVVM (#1100): `MailVM` holds the account, the unseen counts, the waiting sends and the
 // recent ones; `render` draws them as TEXT; an event the agent publishes reads again only
 // what it names.
+// A WAITING SEND IS ANSWERED HERE: "Send" and "Do not send" on its card. The kernel takes the
+// answer only from the page opened on this agent; a refusal, or a mail that could not go after
+// the yes, is shown above the cards.
 import { ViewModel, batch, computed, signal, view } from "@fantastic/client/vm.js";
 
 const CSS = `
@@ -21,6 +24,9 @@ h2{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;
 .err{color:var(--fc-color-status-error)}
 .mono{font-family:var(--fc-font-family-mono);font-size:12px;color:var(--fc-color-text-code)}
 pre{white-space:pre-wrap;margin:6px 0 0;font:inherit}
+.acts{display:flex;gap:8px;margin-top:10px}
+button{background:transparent;border:1px solid color-mix(in srgb, var(--fc-color-accent-base) 40%, transparent);color:var(--fc-color-accent-base);border-radius:var(--fc-radius-control);font:inherit;cursor:pointer;padding:2px 12px}
+button:disabled{opacity:.5;cursor:default}
 `;
 
 /** What an unseen count shows: its text and its badge's class. */
@@ -45,15 +51,18 @@ export function rereadOf(ev, id) {
 const when = (ts) => (typeof ts === "number" ? new Date(ts * 1000).toLocaleString() : "");
 
 //   inputs     account (the last reflect, or {}), counts (mailbox -> unseen), sends (the reflect's
-//              recent sends), pending (the `inquiries` reply's list, or null before it landed)
+//              recent sends), pending (the `inquiries` reply's list, or null before it landed),
+//              answering (the `re` of each answer on its way), refused (why the last answer did not do it)
 //   outputs    shown: the name, the sign-in, the mailboxes with their badges, the sends, the waiting ones
-//   commands   read(), count(mailbox), readSends(), readPending()
+//   commands   read(), count(mailbox), readSends(), readPending(), answer(re, yes)
 //   services   agent (ctx.agent: call, reflect, on), id, page (ctx.page: onReconnect)
 export class MailVM extends ViewModel {
   account = signal(null);
   counts = signal({});
   sends = signal([]);
   pending = signal(null);
+  answering = signal([]);
+  refused = signal("");
   shown = computed(() => {
     const r = this.account.value;
     if (r === null) return null;
@@ -145,6 +154,28 @@ export class MailVM extends ViewModel {
       () => {},
     );
   }
+
+  /** The person's answer to the waiting send `re`: yes sends the mail, no drops it. One answer at a
+   *  time per send; the waiting sends are read again after it. */
+  answer(re, yes) {
+    if (this.answering.value.includes(re)) return Promise.resolve();
+    batch(() => {
+      this.answering.value = [...this.answering.value, re];
+      this.refused.value = "";
+    });
+    const settled = (why) => {
+      if (this.disposed) return;
+      batch(() => {
+        this.answering.value = this.answering.value.filter((x) => x !== re);
+        if (why) this.refused.value = "re " + re + ": " + why;
+      });
+      void this.readPending();
+    };
+    return this.agent.call({ type: "answer_inquiry", re, answer: yes }).then(
+      (r) => settled(r && typeof r === "object" && typeof r.error === "string" ? r.error : ""),
+      (e) => settled(String((e && e.message) || e)),
+    );
+  }
 }
 
 function recent(r) {
@@ -174,6 +205,18 @@ export function render(root, vm) {
   };
   const row = (a, b) => card("row", [a, b]);
   const sendCard = (x) => card("card", [row(el("span", "", x.subject), el("span", "sub", x.when)), el("div", "sub", x.to)]);
+  const answers = (re) => {
+    const act = (label, yes) => {
+      const b = el("button", "", label);
+      b.type = "button";
+      b.disabled = vm.answering.value.includes(re);
+      b.onclick = () => void vm.answer(re, yes);
+      return b;
+    };
+    return card("acts", [act("Send", true), act("Do not send", false)]);
+  };
+  // the raw `re` of each waiting send, in the order `s.pending` shows them
+  const res = (vm.pending.value || []).map((i) => i.re);
   root.replaceChildren();
   if (s === null || s.failed) {
     root.append(part("h1", "name", "", s === null ? [] : [s.name]), part("div", "login", "sub"), el("h2", "", "Mailboxes"), part("div", "boxes"), el("h2", "", "Waiting for approval"), part("div", "pending"), el("h2", "", "Recent sends (since start)"), part("div", "sends"));
@@ -185,7 +228,8 @@ export function render(root, vm) {
     el("h2", "", "Mailboxes"),
     part("div", "boxes", "", s.boxes.length ? s.boxes.map((b) => card("card", [row(el("span", "", b.name), el("span", b.cls, b.text))])) : [empty("no mailbox is allowed")]),
     el("h2", "", "Waiting for approval"),
-    part("div", "pending", "", s.pending === null ? [] : s.pending.length ? s.pending.map((i) => card("card warn", [el("div", "mono", i.re), el("pre", "", i.text)])) : [empty("nothing waiting")]),
+    part("div", "refused", "err", vm.refused.value ? [vm.refused.value] : []),
+    part("div", "pending", "", s.pending === null ? [] : s.pending.length ? s.pending.map((i, n) => card("card warn", [el("div", "mono", i.re), el("pre", "", i.text), answers(res[n])])) : [empty("nothing waiting")]),
     el("h2", "", "Recent sends (since start)"),
     part("div", "sends", "", s.sends.length ? s.sends.map(sendCard) : [empty("nothing sent since start")]),
   );
