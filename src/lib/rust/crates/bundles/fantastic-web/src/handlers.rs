@@ -474,7 +474,8 @@ async fn rest_post(
 /// `{type: "settle", re: <pid>, status, data}` (a reply body rides as a binary
 /// event, at its slot of `data`); a client watches the leg (over its ws face) and
 /// reads it there. Emitted QUIET: the settle reaches the leg's watchers and not the
-/// state stream. It rides the leg's inbox (a full one makes it wait), and every watcher of the leg
+/// state stream. MARKED A CALL'S RESULT (#1400): a watcher's socket queues it as it
+/// queues a reply, never as a live event it may drop. It rides the leg's inbox (a full one makes it wait), and every watcher of the leg
 /// sees it (the owner's accepted caveat).
 async fn rest_call(state: &AppState, owner: &AgentId, hand: Value, body: Option<Blob>) -> Response {
     let (kernel, leg) = (Arc::clone(&state.kernel), owner.clone());
@@ -494,7 +495,7 @@ async fn rest_call(state: &AppState, owner: &AgentId, hand: Value, body: Option<
                     fantastic_kernel::inbox::InboxItem::binary(payload, at)
                 }
             };
-            kernel.emit_item_quiet(&leg, item).await;
+            kernel.emit_item_quiet(&leg, item.as_result()).await;
         },
     )
     .await;

@@ -3942,6 +3942,10 @@ async fn shutdown_returns_with_the_listeners_port_free() {
 #[path = "tests_rest_ingress_order.rs"]
 mod rest_ingress_order;
 
+/// A REST call's settle is never dropped from a client's socket (#1400).
+#[path = "tests_rest_settle.rs"]
+mod rest_settle;
+
 /// The listener's address is the record's `bind`, else its `host`, else loopback; the
 /// guard's identity (`host`) is not moved by a `bind`.
 #[test]
