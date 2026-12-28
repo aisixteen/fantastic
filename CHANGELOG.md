@@ -6,7 +6,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 ## [Unreleased]
 
 - Fixed, terminal UI: with the root agent selected it read the kernel's log without a pause, about a thousand times a second, and every read added rows to that log.
-- Fixed, terminal UI (#512): the `@` and `/` palettes draw their last option; with one match nothing was shown.
+- Fixed, terminal UI (#512): the `@` and `/` palettes draw their last option; with one match nothing was shown, and "nothing matches" was cut short.
 - Fixed, canvas (#222): the folders open in a file tree are open again after a page reload.
 - Fixed (#1330): a refusal names an infinite or not-a-number value `float`; it said `int`.
 - Internal (#760, #1251, #351): the check for new prose reads the terminal UI's shared crates; new end-to-end tests for the terminal's keys, small promises of the page, a missing folder, images on two more providers and a question answered from an MCP client.
