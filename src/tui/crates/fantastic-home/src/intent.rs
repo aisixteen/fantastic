@@ -136,6 +136,50 @@ mod tests {
         }
     }
 
+    /// Each intent is reduced as its own event, with its own data; the ones that carry a time
+    /// carry 0, which the OS layer replaces with its clock.
+    #[test]
+    fn each_intent_is_its_own_event_unstamped() {
+        let paths = vec![Opened {
+            path: "/a".into(),
+            workdir: Some("/w".into()),
+        }];
+        let id = || "g".to_string();
+        let cases = [
+            (
+                Intent::Open {
+                    paths: paths.clone(),
+                },
+                Event::Open { paths, now_ms: 0 },
+            ),
+            (
+                Intent::Start { id: id() },
+                Event::Start {
+                    id: id(),
+                    now_ms: 0,
+                },
+            ),
+            (Intent::Stop { id: id() }, Event::Stop { id: id() }),
+            (Intent::Forget { id: id() }, Event::Forget { id: id() }),
+            (Intent::Select { id: None }, Event::Select { id: None }),
+            (
+                Intent::Select { id: Some(id()) },
+                Event::Select { id: Some(id()) },
+            ),
+            (
+                Intent::SelectPage { index: 2 },
+                Event::SelectPage { index: 2 },
+            ),
+            (
+                Intent::ClosePage { id: id() },
+                Event::ClosePage { id: id() },
+            ),
+        ];
+        for (intent, event) in cases {
+            assert_eq!(intent.clone().event(), event, "{intent:?}");
+        }
+    }
+
     #[test]
     fn an_unknown_field_or_verb_is_not_an_intent() {
         for wire in [

@@ -1028,6 +1028,27 @@ mod tests {
         })
     }
 
+    /// The home answers with the config it was made with, its own folder included, and nothing
+    /// that happens to it changes that.
+    #[test]
+    fn the_config_is_the_one_the_home_was_made_with() {
+        let made = Config::new(Mode::Canvas).own_folder("/home/.fantastic".into());
+        let mut home = Home::new(made.clone());
+        assert_eq!(home.config(), &made);
+        home.reduce(Event::RegistryRead {
+            now_ms: 1,
+            entries: vec![entry("g", "/w/g", None, None, 1)],
+        });
+        assert_eq!(
+            home.config(),
+            &Config {
+                mode: Mode::Canvas,
+                launch_grace_ms: Config::DEFAULT_LAUNCH_GRACE_MS,
+                own_folder: Some("/home/.fantastic".into()),
+            }
+        );
+    }
+
     fn canvas(port: u16) -> Canvas {
         Canvas {
             url: format!("http://127.0.0.1:{port}/"),

@@ -116,17 +116,25 @@ pub(super) fn on_pass(
             .into_iter()
             .map(|t| chunk(json!({"reasoning_content": t}), Value::Null)),
     );
-    // a held answer: its first line, then (after the pause) the rest
+    // a held answer: its first line (in frames, when they are sized), then (after the pause)
+    // the rest
     let held = !plan.stall_mid.is_zero();
+    let mut pause_at = None;
     let parts = if held {
-        match answer.split_once('\n') {
-            Some((h, t)) => vec![format!("{h}\n"), t.to_string()],
-            None => vec![answer.clone(), String::new()],
-        }
+        let (first, rest) = match answer.split_once('\n') {
+            Some((h, t)) => (format!("{h}\n"), t.to_string()),
+            None => (answer.clone(), String::new()),
+        };
+        let mut parts = match m.opts.frame_chars {
+            0 => vec![first],
+            n => frames(&first, n),
+        };
+        pause_at = Some((out.len() + parts.len(), plan.stall_mid));
+        parts.push(rest);
+        parts
     } else {
         frames(&answer, m.opts.frame_chars)
     };
-    let pause_at = held.then(|| (out.len() + 1, plan.stall_mid));
     out.extend(
         parts
             .into_iter()

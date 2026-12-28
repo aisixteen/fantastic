@@ -15,13 +15,22 @@
 //! operator's vLLM — `VLLM_ENDPOINT` and `FANTASTIC_AI_MODEL` from the environment
 //! (`{vllm_endpoint}` / `{vllm_model}` in the scenario), the key from `VLLM_API_KEY` or
 //! the file `VLLM_API_KEY_FILE` names, handed to the shell's environment only — never
-//! printed. A run may `seed:` host records before it starts (`[{path, record}]`, paths
+//! printed.
+//!
+//! A scenario with a chat and no model declares `mock: <model>`: a scripted vLLM server
+//! ([`crate::mocks`]) runs beside it (`{mock_endpoint}` / `{mock_model}` in the scenario),
+//! and a run's `replies:` are its answers, one per pass, in order. A reply is a text, or
+//! `{text, rest_after: <frame label>}`: its first line is sent, and the rest only once the
+//! script has shot that frame, so the frame shows an answer that is still being written.
+//!
+//! A run may `seed:` host records before it starts (`[{path, record}]`, paths
 //! under the work dir), `remove:` paths under the work dir before it starts (a record's
 //! folder: the agent and its subtree are gone from the next launch), and set its own
 //! `timeout` (seconds; default 180).
 
 use crate::mcp::disk::{self, row_count, rows_text, tail};
 use crate::mcp::{client, is_executable, wait_for};
+use crate::mocks::{Mock, Opts, Provider};
 use crate::oslayer;
 use crate::probe::Ctx;
 use crate::verdict::Outcome;
@@ -442,6 +451,49 @@ pub fn remove(cwd: &Path, items: &Value) -> crate::Result<()> {
     Ok(())
 }
 
+// ── a scripted model server ──────────────────────────────────────────────────
+
+/// The scenario's scripted vLLM server (`mock: <model>`). It streams as a model does, a
+/// few characters at a time: a chat holds a part's first text back until more of it comes,
+/// so a first line sent whole would wait there for the rest.
+async fn mock_server(model: &str) -> crate::Result<Mock> {
+    let opts = Opts {
+        frame_chars: 12,
+        gap: Duration::from_millis(60),
+        ..Opts::default()
+    };
+    Mock::start_with(Provider::Vllm, model, opts).await
+}
+
+/// Queue a run's `replies` on `mock`. For each reply with a `rest_after`, a task opens its
+/// gate once the frame of that label is in `frames`; dropping the set ends them.
+fn queue_replies(
+    mock: &Mock,
+    replies: &Value,
+    frames: &Path,
+    timeout: Duration,
+) -> crate::Result<tokio::task::JoinSet<()>> {
+    let mut gates = tokio::task::JoinSet::new();
+    for r in replies.as_array().into_iter().flatten() {
+        let text = r
+            .as_str()
+            .or_else(|| r["text"].as_str())
+            .ok_or("a reply has no text")?;
+        mock.reply(&[text]);
+        if let Some(label) = r["rest_after"].as_str() {
+            let gate = mock.hold_rest(text);
+            let (dir, label) = (frames.to_path_buf(), label.to_string());
+            gates.spawn(async move {
+                let shot = || frames_by_label(&dir).contains_key(&label);
+                if crate::fswatch::until(&dir, shot, timeout.as_secs_f64()).await {
+                    gate.notify_one();
+                }
+            });
+        }
+    }
+    Ok(gates)
+}
+
 fn list(v: &Value) -> Vec<String> {
     v.as_array()
         .into_iter()
@@ -643,6 +695,15 @@ async fn scenario_in(
             std::env::var("FANTASTIC_AI_MODEL").unwrap_or_default()
         );
     }
+    let mock = match sc["mock"].as_str() {
+        Some(model) => {
+            let m = mock_server(model).await?;
+            subst.push(("{mock_endpoint}".to_string(), m.url()));
+            subst.push(("{mock_model}".to_string(), model.to_string()));
+            Some(m)
+        }
+        None => None,
+    };
     let cwd = tmp.join("work");
     std::fs::create_dir(&cwd)?;
     let (rows, cols) = (
@@ -708,7 +769,17 @@ async fn scenario_in(
             host = Some(h);
         }
         let timeout = Duration::from_secs(run["timeout"].as_u64().unwrap_or(180));
+        // `replies`: what the scripted server answers in this run (none left from the last)
+        let gates = match &mock {
+            Some(m) => {
+                std::fs::create_dir_all(&frames_dir)?;
+                m.clear();
+                Some(queue_replies(m, &run["replies"], &frames_dir, timeout)?)
+            }
+            None => None,
+        };
         let ran = run_rig(&rig, &binary, &script, &frames_dir, &env, timeout).await;
+        drop(gates);
         if let Some(mut h) = host {
             let _ = crate::mcp::stop_host(&mut h).await;
         }
@@ -848,6 +919,26 @@ mod tests {
             "a refused path deletes nothing"
         );
         std::fs::remove_dir_all(&cwd).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_reply_with_a_rest_goes_on_once_its_frame_is_shot() {
+        let d = oslayer::mkdtemp("e2e-unit-replies-").unwrap();
+        let (m, limit) = (mock_server("m").await.unwrap(), Duration::from_secs(60));
+        let replies = json!(["whole", {"text": "first\nrest", "rest_after": "seen"}]);
+        let mut gates = queue_replies(&m, &replies, &d, limit).unwrap();
+        assert_eq!(gates.len(), 1, "only the second reply waits for a frame");
+        std::fs::write(d.join("00_other.txt"), "x").unwrap();
+        let early = tokio::time::timeout(Duration::from_millis(200), gates.join_next()).await;
+        assert!(early.is_err(), "another frame opened the gate");
+        std::fs::write(d.join("01_seen.txt"), "x").unwrap();
+        let open = tokio::time::timeout(Duration::from_secs(5), gates.join_next()).await;
+        assert!(matches!(open, Ok(Some(Ok(())))), "{open:?}");
+        let err = queue_replies(&m, &json!([{"rest_after": "seen"}]), &d, limit)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("a reply has no text"), "{err}");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

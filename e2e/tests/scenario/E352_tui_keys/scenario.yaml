@@ -1,0 +1,284 @@
+# THE SCENARIO — data, one copy. No model: the actor is a scripted keyboard in a
+# pseudo-terminal (the shell's own PTY rig, src/tui/e2e/screenshot.rs), and
+# every key and every expected frame is written below. The chat's provider is a scripted
+# vLLM server (`mock:`), and what it answers is a run's `replies:`.
+#
+# Runs are sequential processes over ONE temp directory; the first one's launch seeds it.
+# A step waits on what the screen shows (`until`), never on a guessed time.
+#
+# On this screen a click at 80 36 puts the keys into the composer, one at 80 10 into
+# the open agent's panel (the page is right of the two sidebar lists, columns 0 to 36).
+
+id: tui_keys
+title: fantastic — the terminal UI's keys, an agent's own view, an answer drawn as it is written
+runtimes: [tui]
+costs: free
+features: [vllm]
+mock: mock-scripted
+
+screen: {rows: 40, cols: 120}
+
+runs:
+  # ── the palettes (#512): `@` lists the agents, `/` the selected agent's verbs. Backspace
+  #    takes letters off the query with the palette open; it closes with its trigger, and
+  #    what is typed next is a plain line. An option is drawn right after the palette's
+  #    border (`│ store`): the agent tree has a dot there, a panel's verb list an indent ──
+  - name: palette
+    script: |
+      until 30000 ● memory
+      click 80 36
+      type @sto
+      until 20000 │ store
+      shot agents
+      key backspace
+      key backspace
+      key backspace
+      until 20000 │ memory
+      shot agents_trigger
+      key backspace
+      type done
+      until 20000 › done
+      shot agents_gone
+      key backspace
+      key backspace
+      key backspace
+      key backspace
+      type @exe
+      until 20000 │ exec
+      key enter
+      until 20000 VERBS
+      type /sta
+      until 20000 │ start
+      shot verbs
+      key backspace
+      key backspace
+      key backspace
+      until 20000 │ clear
+      shot verbs_trigger
+      key backspace
+      type done
+      until 20000 › done
+      shot verbs_gone
+      key backspace
+      key backspace
+      key backspace
+      key backspace
+      key ctrl-c
+      wait 150
+      key ctrl-c
+      exit 8000
+    frames:
+      agents: {contains: ["› @sto", "│ agents", "│ store"], lacks: ["│ memory"]}
+      # the letters are gone and the trigger is not: every agent is offered again
+      agents_trigger: {contains: ["› @", "│ agents", "│ store", "│ memory"], lacks: ["› @s"]}
+      agents_gone: {contains: ["› done"], lacks: ["│ agents", "│ memory", "nothing matches"]}
+      verbs: {contains: ["/ /sta", "│ verbs", "│ start", "│ status"], lacks: ["│ clear"]}
+      verbs_trigger: {contains: ["/ /", "│ verbs", "│ start", "│ clear"], lacks: ["/ /s"]}
+      verbs_gone: {contains: ["› done"], lacks: ["│ verbs", "│ clear", "nothing matches"]}
+    after_exit:
+      exit_code: 0
+      lock_released: true
+
+  # ── a list scrolled back (#1242): the conversation is longer than its panel. Three
+  #    pages up it holds its place with the mark at its bottom edge; a question and its
+  #    answer arrive below and move nothing; End goes back to the last row. The answer's
+  #    first line stands until `arriving` is shot: the pass is seen to run, so what
+  #    `generating false` says after it is about this pass ──
+  - name: scrolled_back
+    seed:
+      - path: .fantastic/agents/model_server/agent.yaml
+        record:
+          id: model_server
+          handler_module: vllm_backend.tools
+          endpoint: '{mock_endpoint}'
+          model: '{mock_model}'
+          context_window: 262144
+          kv_slots: 4
+          kv_overflow: evict
+          max_tokens: 8192
+          memory_store_id: memory
+          can:
+            memory: {call: [append, read]}
+      - path: .fantastic/agents/talk/agent.yaml
+        record:
+          id: talk
+          handler_module: ai_chat.tools
+          provider_id: model_server
+          model: '{mock_model}'
+          context_window: 262144
+          memory_store_id: memory
+          file_bridge_id: prompt_file
+          system_prompt_file: prompt.md
+          can:
+            memory: {call: [append, read, copy, search]}
+            model_server: {call: [complete, watch, capabilities]}
+            prompt_file: {call: [read, watch]}
+    replies:
+      - |-
+        count 01
+        count 02
+        count 03
+        count 04
+        count 05
+        count 06
+        count 07
+        count 08
+        count 09
+        count 10
+        count 11
+        count 12
+        count 13
+        count 14
+        count 15
+        count 16
+        count 17
+        count 18
+        count 19
+        count 20
+        count 21
+        count 22
+        count 23
+        count 24
+        count 25
+        count 26
+        count 27
+        count 28
+        count 29
+        count 30
+        count 31
+        count 32
+        count 33
+        count 34
+        count 35
+        count 36
+        count 37
+        count 38
+        count 39
+        count 40
+      - text: "almost almost almost almost\nthe newest answer"
+        rest_after: arriving
+    script: |
+      until 30000 ● talk
+      click 80 36
+      type @tal
+      until 20000 │ talk
+      key enter
+      until 20000 Conversation
+      type List them
+      key enter
+      until 60000 count 40
+      until 60000 generating false
+      shot end
+      click 80 10
+      key pageup
+      key pageup
+      key pageup
+      until 20000 ↓ new
+      shot back
+      click 80 36
+      type One more
+      key enter
+      until 60000 almost
+      shot arriving
+      until 60000 generating false
+      shot arrived
+      click 80 10
+      key end
+      until 20000 the newest answer
+      shot newest
+      key ctrl-c
+      wait 150
+      key ctrl-c
+      exit 8000
+    frames:
+      end: {contains: ["Conversation", "count 30", "count 40", "generating false"], lacks: ["↓ new", "count 10"]}
+      back: {contains: ["↓ new", "count 20"], lacks: ["count 40"]}
+      arriving: {contains: ["almost", "generating true"], lacks: ["the newest answer"]}
+      arrived: {contains: ["↓ new", "count 20", "generating false"], lacks: ["count 40", "the newest answer"]}
+      newest: {contains: ["count 40", "the newest answer"], lacks: ["↓ new", "count 10"]}
+    after_exit:
+      exit_code: 0
+      lock_released: true
+
+  # ── an agent's own terminal view (#453): two agents of a bundle that ships none. One
+  #    record's `view.ratatui` is drawn, its read included, and not the default view; the
+  #    other's names a list with nothing to list, and its panel says what is wrong ──
+  - name: own_view
+    seed:
+      - path: .fantastic/agents/own_view/agent.yaml
+        record:
+          id: own_view
+          handler_module: exec_bridge.tools
+          view:
+            ratatui:
+              layout: {direction: Vertical, constraints: [{Fill: 1}]}
+              blocks:
+                - id: card
+                  widget: paragraph
+                  title: A view of its own
+                  read: {verb: reflect}
+                  lines: [[{text: "drawn from the record of "}, {path: id}]]
+      - path: .fantastic/agents/bad_view/agent.yaml
+        record:
+          id: bad_view
+          handler_module: exec_bridge.tools
+          view:
+            ratatui:
+              layout: {direction: Vertical, constraints: [{Fill: 1}]}
+              blocks:
+                - {id: card, widget: list, title: A list of nothing, read: {verb: reflect}}
+    script: |
+      until 30000 ● own_view
+      click 80 36
+      type @own_
+      until 20000 │ own_view
+      key enter
+      until 20000 drawn from the record of own_view
+      shot own
+      type @bad_
+      until 20000 │ bad_view
+      key enter
+      until 20000 ratatui view
+      shot refused
+      key ctrl-c
+      wait 150
+      key ctrl-c
+      exit 8000
+    frames:
+      own: {contains: ["A view of its own", "drawn from the record of own_view"], lacks: ["LINES · may reach", "VERBS"]}
+      refused: {contains: ["ratatui view: block `card` (List): needs `items` and `item`"], lacks: ["LINES · may reach", "VERBS", "A list of nothing"]}
+    after_exit:
+      exit_code: 0
+      lock_released: true
+
+  # ── an answer drawn as it is written (#1026): the server sends the first line, and the
+  #    rest only once `first_part` is shot, so that frame can hold the first line only if
+  #    the panel draws an answer before it is whole ──
+  - name: streamed
+    replies:
+      - text: "part-one part-one part-one part-one part-one\npart-two"
+        rest_after: first_part
+    script: |
+      until 30000 ● talk
+      click 80 36
+      type @tal
+      until 20000 │ talk
+      key enter
+      until 20000 Conversation
+      type Write it in parts
+      key enter
+      until 60000 part-one
+      shot first_part
+      until 60000 part-two
+      until 60000 generating false
+      shot whole
+      key ctrl-c
+      wait 150
+      key ctrl-c
+      exit 8000
+    frames:
+      first_part: {contains: ["part-one", "generating true"], lacks: ["part-two"]}
+      whole: {contains: ["part-one", "part-two", "generating false"]}
+    after_exit:
+      exit_code: 0
+      lock_released: true
