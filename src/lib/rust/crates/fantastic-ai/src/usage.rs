@@ -616,6 +616,77 @@ mod tests {
         );
     }
 
+    /// THE SAME REQUEST COSTS THE SAME in the provider's `usage` and on the chat's row (#1321),
+    /// whatever cache prices the entry names, and the chat's passes sum to the ledger's cost.
+    #[test]
+    fn a_request_costs_the_same_in_the_usage_and_in_the_chat() {
+        let report = |prompt: i64, write: i64, read: i64, output: i64| {
+            json!({"prompt_tokens": prompt, "completion_tokens": output,
+                   "prompt_tokens_details": {"cache_write_tokens": write, "cached_tokens": read}})
+        };
+        // one request reads the cache, one writes it, one does both
+        let requests = [
+            report(1000, 0, 600, 50),
+            report(1000, 300, 0, 50),
+            report(1000, 200, 700, 50),
+        ];
+        // each entry, and by hand the USD per million of the three requests at it
+        for (entry, want) in [
+            // no cache price: 1000 * 3 + 50 * 15 each
+            (
+                json!({"input": 3.0, "output": 15.0}),
+                [3750.0, 3750.0, 3750.0],
+            ),
+            // a read price alone: the reads at 0.3, the writes at the input price
+            (
+                json!({"input": 3.0, "output": 15.0, "cache_read": 0.3}),
+                [2130.0, 3750.0, 1860.0],
+            ),
+            // a write price alone: the writes at 3.75, the reads at the input price
+            (
+                json!({"input": 3.0, "output": 15.0, "cache_write_5m": 3.75}),
+                [3750.0, 3975.0, 3900.0],
+            ),
+            // both
+            (
+                json!({"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write_5m": 3.75}),
+                [2130.0, 3975.0, 2010.0],
+            ),
+        ] {
+            let record = json!({"model": "m", "prices": {"m": entry}});
+            let meta = record.as_object().unwrap();
+            // the cost the chat puts on the row of a pass of this one request
+            let on_the_row = |usage: &Value| {
+                let cell = crate::provider::ReportCell::default();
+                crate::think::note_openai_usage(&json!({"usage": usage}), &cell);
+                let counts = crate::used::Counts::of(&cell.lock().unwrap());
+                match crate::row_attrs::cost(counts.as_ref(), meta, "m", None) {
+                    Some(crate::row_attrs::PassCost::Priced { cost, .. }) => cost,
+                    other => panic!("{usage} at {record}: {other:?}"),
+                }
+            };
+            let near = |got: f64, want: f64, what: &str| {
+                assert!(
+                    (got - want).abs() < 1e-12,
+                    "{what} at {record}: {got}, not {want}"
+                );
+            };
+            let (all, mut sum) = (Counter::default(), 0.0);
+            for (usage, want) in requests.iter().zip(want) {
+                let one = Counter::default();
+                for c in [&one, &all] {
+                    c.for_pass(Some("m"), None).add_openai(usage);
+                }
+                let v = shown(&one.lifetime(), meta, "openai_backend");
+                near(v["cost_usd"].as_f64().unwrap(), want / 1e6, "the usage");
+                near(on_the_row(usage).total(), want / 1e6, "the chat");
+                sum += want / 1e6;
+            }
+            let v = shown(&all.lifetime(), meta, "openai_backend");
+            near(v["cost_usd"].as_f64().unwrap(), sum, "the three");
+        }
+    }
+
     // ─── the usage file (#1321) ─────────────────────────────────────────────────────
 
     /// A kernel whose agent `p` has `dir` as its own directory: a process over the record.
