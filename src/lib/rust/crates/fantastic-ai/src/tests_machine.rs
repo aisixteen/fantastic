@@ -43,7 +43,7 @@ fn is_task(msgs: &[Value]) -> bool {
         // a fold's summary is asked at the end of the chat's own request (#1401)
         || msgs
             .iter()
-            .any(|m| text_of(m).starts_with("FOLD this finished piece of work"))
+            .any(|m| text_of(m).starts_with("Write a summary of a part of our conversation"))
         || msgs
             .last()
             .map_or("", text_of)
@@ -2532,7 +2532,7 @@ fn fold_asks(s: &MockScript) -> Vec<Vec<Value>> {
         .into_iter()
         .filter(|m| {
             m.iter()
-                .any(|x| text_of(x).starts_with("FOLD this finished piece of work"))
+                .any(|x| text_of(x).starts_with("Write a summary of a part of our conversation"))
         })
         .collect()
 }
@@ -2595,7 +2595,7 @@ async fn s20_a_folds_summary_is_asked_at_the_end_of_the_chats_own_request() {
     assert_eq!(first_difference(&bare(&all[at - 1]), &bare(before)), None);
     assert!(before.len() > all[at - 1].len(), "the rows since are in it");
     assert_eq!(ask["role"], json!("user"));
-    assert!(text_of(ask).starts_with("FOLD this finished piece of work"));
+    assert!(text_of(ask).starts_with("Write a summary of a part of our conversation"));
     // every turn so far is in it whole
     let text = serde_json::to_string(before).unwrap();
     let whole = "padding words go here ".repeat(60);
@@ -2613,14 +2613,14 @@ async fn s20_a_folds_summary_is_asked_at_the_end_of_the_chats_own_request() {
     assert!(
         !serde_json::to_string(&rows)
             .unwrap()
-            .contains("FOLD this finished piece of work"),
+            .contains("Write a summary of a part of our conversation"),
         "the ask is a row"
     );
     for (k, r) in rig.chats().iter().enumerate() {
         assert!(
             !serde_json::to_string(r)
                 .unwrap()
-                .contains("FOLD this finished piece of work"),
+                .contains("Write a summary of a part of our conversation"),
             "chat request {k} carries the ask"
         );
     }

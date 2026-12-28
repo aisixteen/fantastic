@@ -241,7 +241,7 @@ async fn a_fold_summary_that_never_fits_tells_the_asker() {
             .any(|m| {
                 m["content"]
                     .as_str()
-                    .is_some_and(|c| c.starts_with("FOLD this finished piece of work"))
+                    .is_some_and(|c| c.starts_with("Write a summary of a part of our conversation"))
             })
             .then(|| format!("TITLE\n\n{}", "far too long ".repeat(4000)))
     }));

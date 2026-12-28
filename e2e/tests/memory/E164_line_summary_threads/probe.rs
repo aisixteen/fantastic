@@ -12,8 +12,9 @@
 //!   C   the person clears the context (`context_clear`): a new thread starts at the clear row;
 //!   B1  thread B: answers write NO line until a fold lands: that fold has no line, so it keeps the
 //!       summariser's title (asked for a title line), never an A line, and holds no A row;
-//!   B2  thread B goes on, each answer writing `line_summary` B-<k>, until a second fold lands: its
-//!       title is the latest B line its members write, and it holds no A row;
+//!   B2  thread B goes on, each answer writing `line_summary` B-<k>, until a fold lands that holds
+//!       a row which wrote a line: its title is the latest B line its members write, and it holds
+//!       no A row;
 //!   V   the view: the chat published every line of both threads, each once and in order;
 //!       reflect returns the latest B line.
 
@@ -101,16 +102,33 @@ async fn steps(rig: &mut Rig, rt: &str, token: &str, summariser_title: &str) -> 
 
     // ── B2 · thread B with lines: its own line titles its fold ────────────
     let b_from = written.len();
-    let mut lined_b = |k: usize| {
+    // the steps are numbered through every fold of B2: each line is written once
+    let mut step = 0usize;
+    let mut lined_b = |_: usize| {
+        let k = step;
+        step += 1;
         let text = format!("B-{token}-{k}");
         written.push(text.clone());
         (format!("B step {k}: {}", filler(&format!("B{k}"))), format!("{}\nB step {k} noted.\n{DONE}", line(&text)))
     };
-    let Some(fb2) = rig.until_fold("B2", &mut known, &mut lined_b).await? else {
-        return Ok(Some(Outcome::Fail(format!("{rt}: no second fold in thread B"))));
+    // a fold takes the oldest rows first: the first ones after B1 may still hold only rows
+    // that wrote no line, or only folds, so thread B goes on until a fold holds an answer
+    // that wrote one
+    let mut lined = None;
+    for _ in 0..4 {
+        let Some(id) = rig.until_fold("B2", &mut known, &mut lined_b).await? else {
+            return Ok(Some(Outcome::Fail(format!("{rt}: no second fold in thread B"))));
+        };
+        let f = rig.fold(id).await?;
+        if Rig::last_line(&f.members).is_some() {
+            lined = Some((id, f));
+            break;
+        }
+    }
+    let Some((fb2, f)) = lined else {
+        return Ok(Some(Outcome::Fail(format!("{rt}: no fold of thread B's lined rows"))));
     };
     let b_lines: Vec<String> = written[b_from..].to_vec();
-    let f = rig.fold(fb2).await?;
     let want = Rig::last_line(&f.members);
     println!("  info B2: fold {fb2}: {} refs, members {:?}", f.refs, f.members.iter().map(|m| m.id).collect::<Vec<_>>());
     rig.need(want.as_ref().is_some_and(|w| b_lines.contains(w)) && f.title == want,

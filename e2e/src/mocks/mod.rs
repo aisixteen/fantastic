@@ -73,7 +73,7 @@ pub enum Provider {
 pub const SUMMARY_TASK_HEAD: &str = "Summarize the conversation excerpt below concisely";
 /// The fold ask (ai-core `strategies::fold`), asked at the end of the chat's own request: a
 /// fold is a scenario's own scripted answer, never a pre-send summary task.
-pub const FOLD_ASK_HEAD: &str = "FOLD this finished piece of work";
+pub const FOLD_ASK_HEAD: &str = "Write a summary of a part of our conversation";
 /// What the mock answers a summary task with.
 pub const TASK_SUMMARY: &str = "SUMMARY-BY-TASK";
 

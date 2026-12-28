@@ -760,7 +760,7 @@ async fn folds_at_a_small_window_and_every_pass_answers() {
             .unwrap_or("")
             .trim_start()
             .to_string();
-        if all.contains("FOLD this finished piece of work") {
+        if all.contains("Write a summary of a part of our conversation") {
             Some(S8_SUMMARY.to_string())
         } else if last.starts_with("You are rebuilding your own working context") {
             seen.fetch_add(1, Ordering::SeqCst);

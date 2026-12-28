@@ -113,29 +113,18 @@ macro_rules! fold_sections {
     };
 }
 
-/// Which part of the conversation the ask is about: `{from}` and `{to}` the first words of
-/// the stretch's first and last message, `{after}` how many messages stand between the
-/// stretch and the ask.
-macro_rules! fold_piece {
-    () => {
-        include_str!("../res/fold_piece.txt")
-    };
-}
-
-/// The fold ask, `{budget}` filled in.
+/// The fold ask. Its head names the part of the conversation it is about: `{budget}` the
+/// summary's tokens, `{from}` and `{to}` the first words of the stretch's first and last
+/// message, `{after}` how many messages stand between the stretch and the ask.
 pub const FOLD_PROMPT: &str = concat!(
     include_str!("../res/fold_head_titled.txt"),
-    fold_sections!(),
-    fold_piece!()
+    fold_sections!()
 );
 
 /// The fold ask for a stretch whose title is its latest `line_summary` (#709): the
 /// summariser writes only the body.
-pub const FOLD_BODY_PROMPT: &str = concat!(
-    include_str!("../res/fold_head_body.txt"),
-    fold_sections!(),
-    fold_piece!()
-);
+pub const FOLD_BODY_PROMPT: &str =
+    concat!(include_str!("../res/fold_head_body.txt"), fold_sections!());
 
 /// The first words of a message an ask points at, at most this many chars of its first
 /// line.
@@ -181,10 +170,6 @@ fn opening(pass: &Pass, message: &Value) -> String {
 
 /// The one re-summarise for an OVERSIZED summary.
 pub const RESUMMARIZE: &str = include_str!("../res/fold_resummarize.txt");
-
-/// The one re-summarise for a summary that leaves out ids or paths its members name
-/// (`{missing}`, `{budget}`).
-pub const RESUMMARIZE_STATE: &str = include_str!("../res/fold_state_missing.txt");
 
 /// The one re-summarise for a CUT summary.
 pub const RESUMMARIZE_CUT: &str = include_str!("../res/fold_resummarize_cut.txt");
@@ -335,27 +320,6 @@ fn named(text: &str) -> (Vec<String>, Vec<String>) {
 /// The most files and identifiers a check or an index names.
 const FILES: usize = 30;
 const IDENTS: usize = 20;
-
-/// The ids and paths the members of `chain` name and `summary` lacks: the STATE items it
-/// dropped. The summariser was shown every member whole (#1401). An id counts only with a letter
-/// AND a digit — a bare number or a word is not state; a path only with a directory in it
-/// (`out/result.md`) — a bare name with an extension may be a word (`Node.js`). The chat's
-/// `own` id, which its calls to itself name, is no state.
-fn dropped_state<R: AsRow>(rows: &[R], chain: &[usize], own: &str, summary: &str) -> Vec<String> {
-    let (files, idents) = named_in(rows, chain);
-    files
-        .into_iter()
-        .filter(|f| f.contains('/'))
-        .take(FILES)
-        .chain(
-            idents
-                .into_iter()
-                .filter(|i| i != own && is_state_id(i))
-                .take(IDENTS),
-        )
-        .filter(|item| !summary.contains(item.as_str()))
-        .collect()
-}
 
 /// What a fold must never lose, extracted WITHOUT the model: the files and the
 /// identifiers its members name, and what the USER said, verbatim (newest kept
@@ -579,7 +543,7 @@ pub(crate) fn summarize<R: AsRow>(
     let asked = |after: usize| {
         let after = after.to_string();
         let text = filled(
-            prompt,
+            prompt.trim_end(),
             &[
                 ("budget", budget_text.as_str()),
                 ("from", from.as_str()),
@@ -627,13 +591,9 @@ pub(crate) fn summarize<R: AsRow>(
     said.push(says("assistant", &text));
     let mut got = estimate_one(&json!({"role": "user", "content": text}));
     let mut retries = 0usize;
-    let mut dropped = dropped_state(rows, chain, &pass.own, &text);
-    while cut || got > budget || !dropped.is_empty() {
-        if retries == asking.retries && !(cut || got > budget) {
-            // Only STATE items missing after every retry: kept as is — the mechanical
-            // index beside the summary still names them.
-            break;
-        }
+    // ONLY A SUMMARY THAT IS TOO LONG OR CUT OFF IS ASKED AGAIN (#1401): one that leaves
+    // out a name is taken, the mechanical index beside it still names it
+    while cut || got > budget {
         if retries == asking.retries {
             return Err(FoldFail::Summary(FoldSummaryError(crate::REFUSALS.render(
                 "fold.failed",
@@ -656,10 +616,6 @@ pub(crate) fn summarize<R: AsRow>(
         retries += 1;
         let tell = if cut {
             resummarize_cut.replace("{budget}", &budget.to_string())
-        } else if got <= budget {
-            RESUMMARIZE_STATE
-                .replace("{missing}", &dropped.join(", "))
-                .replace("{budget}", &budget.to_string())
         } else {
             resummarize
                 .replace("{got}", &got.to_string())
@@ -668,13 +624,6 @@ pub(crate) fn summarize<R: AsRow>(
         // THE RE-ASK FOLLOWS THE ANSWER IT IS ABOUT, in the same request
         said.push(says("user", tell.trim_end()));
         let (again, again_cut) = ask(&said)?;
-        if got <= budget
-            && !cut
-            && (again_cut || estimate_one(&json!({"role": "user", "content": again})) > budget)
-        {
-            // A STATE retry that no longer fits is dropped: the acceptable summary stands.
-            break;
-        }
         cut = again_cut;
         if again.is_empty() {
             // an ask that got no text is not left standing: the next one takes its place
@@ -684,7 +633,6 @@ pub(crate) fn summarize<R: AsRow>(
             text = again;
         }
         got = estimate_one(&json!({"role": "user", "content": text}));
-        dropped = dropped_state(rows, chain, &pass.own, &text);
     }
     match line {
         Some(title) => match body_only(&text) {
@@ -1178,7 +1126,7 @@ mod tests {
             "the first ask and the default ten after it"
         );
         assert!(asked[1..].iter().all(|a| a.1.contains("Rewrite it to fit")));
-        assert!(asked[0].1.contains("AT MOST ~1024 tokens") && asked[0].1.contains("ERRORS:"));
+        assert!(asked[0].1.contains("in at most ~1024 tokens:") && asked[0].1.contains("ERRORS:"));
     }
 
     /// A stretch of a hundred long messages, each with a mark at its head, its middle and
@@ -1228,7 +1176,7 @@ mod tests {
         }
         let ask = ask["content"].as_str().unwrap();
         assert_eq!(sent[0].last().unwrap()["role"], json!("user"));
-        assert!(ask.starts_with("FOLD this finished piece of work in AT MOST ~1024 tokens."));
+        assert!(ask.starts_with("Write a summary of a part of our conversation, in at most ~1024 tokens: from the message that begins \"head-0-mark lorem"));
         assert!(
             ask.contains("from the message that begins \"head-0-mark lorem")
                 && ask.contains("to the message that begins \"head-99-mark lorem")
@@ -1307,7 +1255,11 @@ mod tests {
         assert_eq!(body, "short summary");
         let asked = p.asked.lock().unwrap();
         assert_eq!(asked.len(), 2, "over 300 tokens is asked again");
-        assert!(asked[0].1.contains("AT MOST ~300 tokens"), "{}", asked[0].1);
+        assert!(
+            asked[0].1.contains("in at most ~300 tokens:"),
+            "{}",
+            asked[0].1
+        );
         assert!(asked[1].1.contains("the budget is 300."), "{}", asked[1].1);
         assert_eq!(asked[0].0, Some(300 + crate::constants::THINK_ALLOWANCE));
         // the same answer under the default budget is taken at once
@@ -1498,7 +1450,7 @@ mod tests {
         assert!(
             asked[0]
                 .1
-                .starts_with("FOLD this finished piece of work in AT MOST ~1024 tokens. Its title is written already"),
+                .contains("\n\nIts title is written already: write only these sections,"),
             "the body-only ask"
         );
         assert!(!asked[0].1.contains("First line:"));
@@ -1563,7 +1515,6 @@ mod tests {
         for p in [FOLD_PROMPT, FOLD_BODY_PROMPT] {
             assert!(p.contains("STATE:") && p.contains("open task ids"), "{p}");
         }
-        assert!(RESUMMARIZE_STATE.contains("STATE"));
     }
 
     /// Rows that create an agent, start a task and write a path.
@@ -1576,103 +1527,25 @@ mod tests {
         ]
     }
 
+    /// ONLY TOO LONG OR CUT OFF IS ASKED AGAIN (#1401): a summary that leaves out the ids
+    /// and paths its stretch names is taken as it is, in one request.
     #[tokio::test]
-    async fn a_state_retry_that_overflows_leaves_the_acceptable_summary() {
-        let big = format!("T\n\nSTATE: a1b2c3d4e5f6\n{}", "word ".repeat(5000));
-        let p = Scripted::new(&["T\n\nDONE: all\nSTATE: none", &big, &big, &big], 0);
+    async fn a_summary_that_leaves_out_names_is_taken_as_it_is() {
+        let p = Scripted::new(
+            &["T\n\nDONE: all\nSTATE: none", "T\n\nSTATE: asked again"],
+            0,
+        );
         let dp = Pass::for_test(p.clone());
         let (_, body, degraded) = summarize(&dp, &working_rows(), &[1, 2, 3], None)
             .await
             .unwrap();
         assert!(!degraded);
-        assert!(body.contains("STATE: none"), "{body}");
-        assert_eq!(
-            p.asked.lock().unwrap().len(),
-            2,
-            "the overflow ends the retries"
-        );
-    }
-
-    #[test]
-    fn bare_numbers_and_words_are_not_state_ids() {
-        let rows = vec![
-            json!({"role": "assistant", "id": 1, "content": "at 1700000000 the defaced page, id a1b2c3d4e5f6"}),
-        ];
-        assert_eq!(
-            dropped_state(&rows, &[0], "ai", ""),
-            vec!["a1b2c3d4e5f6".to_string()]
-        );
-    }
-
-    /// A word with an extension is no path: only a name with a directory in it is
-    /// demanded in STATE.
-    #[test]
-    fn words_with_an_extension_are_not_state_paths() {
-        let rows = vec![
-            json!({"role": "assistant", "id": 1, "content": "built on Node.js and Next.js, wrote out/result.md"}),
-        ];
-        assert_eq!(
-            dropped_state(&rows, &[0], "ai", ""),
-            vec!["out/result.md".to_string()]
-        );
-    }
-
-    /// An id and a path in the middle of a long row are shown to the summariser like the
-    /// rest of it (#1401): a summary that leaves them out is asked again, naming them.
-    #[tokio::test]
-    async fn state_items_in_the_middle_of_a_long_row_are_asked_for() {
-        let pad = "word ".repeat(6000);
-        let rows = vec![
-            json!({"role": "user", "id": 1, "content": "goal"}),
-            json!({"role": "assistant", "id": 2, "content": format!("{pad} started task 0badcafe1234, wrote out/hidden.md {pad}")}),
-        ];
-        let full = "T\n\nSTATE: task 0badcafe1234 open, out/hidden.md";
-        let p = Scripted::new(&["T\n\nDONE: all\nSTATE: none", full], 0);
-        let dp = Pass::for_test(p.clone());
-        summarize(&dp, &rows, &[0, 1], None).await.unwrap();
-        let asked = p.asked.lock().unwrap();
-        assert_eq!(asked.len(), 2, "one re-summarise");
-        assert!(
-            asked[1].1.contains("0badcafe1234") && asked[1].1.contains("out/hidden.md"),
-            "{}",
-            asked[1].1
-        );
-    }
-
-    #[tokio::test]
-    async fn a_summary_that_drops_state_items_is_asked_again() {
-        let full = "STATE: agent a1b2c3d4e5f6 (row 2), task 0badcafe1234 open (row 3), out/result.md (row 4)";
-        let p = Scripted::new(&["T\n\nDONE: all\nSTATE: none", full], 0);
-        let dp = Pass::for_test(p.clone());
-        let (_, body, _) = summarize(&dp, &working_rows(), &[1, 2, 3], None)
-            .await
-            .unwrap();
-        assert!(
-            body.contains("a1b2c3d4e5f6") && body.contains("out/result.md"),
-            "{body}"
-        );
-        let asked = p.asked.lock().unwrap();
-        assert_eq!(asked.len(), 2, "one re-summarise");
-        assert!(
-            asked[1].1.contains("0badcafe1234") && asked[1].1.contains("out/result.md"),
-            "{}",
-            asked[1].1
-        );
-    }
-
-    #[tokio::test]
-    async fn a_summary_that_keeps_every_state_item_is_accepted() {
-        let full = "T\n\nSTATE: agent a1b2c3d4e5f6 (row 2), task 0badcafe1234 open (row 3), out/result.md (row 4)";
-        let p = Scripted::new(&[full], 0);
-        let dp = Pass::for_test(p.clone());
-        summarize(&dp, &working_rows(), &[1, 2, 3], None)
-            .await
-            .unwrap();
-        assert_eq!(p.asked.lock().unwrap().len(), 1);
+        assert_eq!(body, "DONE: all\nSTATE: none");
+        assert_eq!(p.asked.lock().unwrap().len(), 1, "it was asked again");
     }
 
     /// A path at the start of a line is the path itself (#1319): the line break before it is
-    /// no part of it, so a summary that names it is taken at once.
+    /// no part of it in the index.
     #[tokio::test]
     async fn a_path_that_opens_a_line_is_read_as_it_is() {
         let rows = vec![
@@ -1695,8 +1568,6 @@ mod tests {
         let p = Scripted::new(&[&format!("T\n\nSTATE: {named}")], 0);
         let dp = Pass::for_test(p.clone());
         summarize(&dp, &rows, &[0, 1, 2], None).await.unwrap();
-        let asked = p.asked.lock().unwrap();
-        assert_eq!(asked.len(), 1, "asked for a false path: {asked:?}");
         let mut files: Vec<&str> = named.split(", ").collect();
         files.sort_unstable();
         assert_eq!(
@@ -1706,9 +1577,9 @@ mod tests {
     }
 
     /// The ids of agents and tasks as the kernel mints them and the chat names them (#1319):
-    /// one the summary drops is asked for, and the index names it.
+    /// one the summary drops is not asked for (#1401), and the index names it.
     #[tokio::test]
-    async fn an_agent_and_a_task_the_summary_drops_are_asked_for() {
+    async fn an_agent_and_a_task_the_summary_drops_are_named_by_the_index() {
         let call = crate::tests::call_text(
             "send",
             json!({"target_id": "helper_0d4e5f", "payload": {"type": "reflect"}})
@@ -1725,29 +1596,10 @@ mod tests {
         let dp = Pass::for_test(p.clone());
         summarize(&dp, &rows, &[0, 1, 2], None).await.unwrap();
         let asked = p.asked.lock().unwrap();
-        assert_eq!(asked.len(), 2, "one re-summarise");
+        assert_eq!(asked.len(), 1, "one request");
         let index = mechanical_index(&rows, &[0, 1, 2]);
         for id in ["worker_1a2b3c", "helper_0d4e5f", "fix-12"] {
-            assert!(asked[1].1.contains(id), "{id}: {}", asked[1].1);
             assert!(index.contains(id), "{id}: {index}");
         }
-    }
-
-    /// The chat's own id, which its calls to itself name, is no state to keep (#1319): a
-    /// summary without it is taken at once.
-    #[tokio::test]
-    async fn the_chats_own_id_is_not_asked_for() {
-        let p = Scripted::new(&["T\n\nSTATE: none"], 0);
-        let mut dp = Pass::for_test(p.clone());
-        dp.own = "ai_0d4e5f".to_string();
-        let call = crate::tests::call_text(
-            "send",
-            json!({"target_id": dp.own, "payload": {"type": "context_status"}})
-                .as_object()
-                .unwrap(),
-        );
-        let rows = vec![json!({"role": "assistant", "id": 1, "content": call})];
-        summarize(&dp, &rows, &[0], None).await.unwrap();
-        assert_eq!(p.asked.lock().unwrap().len(), 1, "asked for its own id");
     }
 }
