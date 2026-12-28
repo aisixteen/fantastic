@@ -1,16 +1,16 @@
 //! THE STARTERS: a program an agent is born from. A record naming `starter` (and the
-//! `folder` the program goes in) holds no program yet; at its first boot the agent writes
-//! the starter's files into that folder (a new one) and takes the starter's program
+//! `folder` the program goes in) holds no program yet; at its first boot the agent has the
+//! file agent its record names write the starter's files into that folder (a new one,
+//! #935: py_agent writes no file itself) and takes the starter's program
 //! settings on its own record (`command`, `args`, `verbs`, `renderer`, an ordinary write of
 //! its own), then runs it. A starter sets nothing else: never a grant, never the
 //! environment.
 
-use std::path::Path;
 use std::sync::Arc;
 
-use fantastic_kernel::refusal::{refusal, BAD_ARG, MISSING_ARG, TRANSPORT_ERROR};
+use fantastic_kernel::refusal::{refusal, BAD_ARG, NOT_FOUND, TRANSPORT_ERROR};
 use fantastic_kernel::{AgentId, Kernel};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 /// The fields a starter may set on the agent's record.
 const SETS: [&str; 4] = ["command", "args", "verbs", "renderer"];
@@ -82,73 +82,78 @@ pub(crate) fn check(record: &Map<String, Value>) -> Result<(), String> {
         .ok_or_else(|| crate::TEXTS.text("starter_name").to_string())?;
     patch_of(find(name)?.0)?;
     match record.get("folder").and_then(Value::as_str) {
-        Some(f) if !f.is_empty() => Ok(()),
+        Some(f) if !f.is_empty() => crate::places(record).map(|_| ()),
         _ => Err(crate::TEXTS.text("starter_folder").to_string()),
     }
 }
 
-/// Write `files` into `folder`, a NEW folder: one that exists is refused.
-fn write_files(folder: &Path, files: &[(&str, &str)]) -> Result<(), String> {
-    if folder.exists() {
-        return Err(crate::TEXTS.render(
-            "folder_exists",
-            &[("folder", &folder.display().to_string())],
-        ));
+/// Write `files` into `folder`, a NEW folder, through the file agent `bridge`: a folder
+/// it lists is refused. `Err` is the refusal the start answers.
+async fn write_files(
+    id: &AgentId,
+    kernel: &Arc<Kernel>,
+    bridge: &str,
+    folder: &str,
+    files: &[(&str, &str)],
+) -> Result<(), Value> {
+    let asked = |verb: &'static str, payload: Value| async move {
+        let r = crate::ask(kernel, bridge, payload).await.result;
+        if fantastic_kernel::is_refused(&r) {
+            return Err(crate::bridge_refused(id, bridge, verb, &r));
+        }
+        Ok(r)
+    };
+    let there = crate::ask(kernel, bridge, json!({"type": "list", "path": folder}))
+        .await
+        .result;
+    if !fantastic_kernel::is_refused(&there) {
+        let text = crate::TEXTS.render("folder_exists", &[("folder", folder)]);
+        return Err(refusal(TRANSPORT_ERROR, format!("{}: {text}", id.as_str())));
     }
-    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    if there.get("reason").and_then(Value::as_str) != Some(NOT_FOUND) {
+        return Err(crate::bridge_refused(id, bridge, "list", &there));
+    }
+    asked("mkdir", json!({"type": "mkdir", "path": folder})).await?;
+    let folder = folder.trim_end_matches('/');
     for (f, body) in files {
-        std::fs::write(folder.join(f), body)
-            .map_err(|e| format!("{}/{f}: {e}", folder.display()))?;
+        asked(
+            "write",
+            json!({"type": "write", "path": format!("{folder}/{f}"), "bytes": body}),
+        )
+        .await?;
     }
     Ok(())
 }
 
 /// The first boot of an agent born from a starter: its files are written into its
-/// `folder`, its settings on its own record, and once that write settles its program runs.
-pub(crate) async fn seed(id: &AgentId, kernel: &Arc<Kernel>, record: &Map<String, Value>) -> Value {
-    if let Err(e) = check(record) {
-        return refusal(BAD_ARG, format!("{}: {e}", id.as_str()));
-    }
+/// `folder` by the file agent its record names, then its settings on its own record.
+/// `Err` is the refusal the start answers.
+pub(crate) async fn seed(
+    id: &AgentId,
+    kernel: &Arc<Kernel>,
+    record: &Map<String, Value>,
+) -> Result<(), Value> {
+    let bad = |e: String| refusal(BAD_ARG, format!("{}: {e}", id.as_str()));
+    check(record).map_err(bad)?;
     let name = record
         .get("starter")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let Ok((settings, files)) = find(name) else {
-        return refusal(BAD_ARG, format!("{}: starter `{name}`", id.as_str()));
-    };
-    let Ok(patch) = patch_of(settings) else {
-        return refusal(BAD_ARG, format!("{}: starter `{name}`", id.as_str()));
-    };
-    let Some(folder) = record.get("folder").and_then(Value::as_str) else {
-        return refusal(MISSING_ARG, format!("{}: folder", id.as_str()));
-    };
-    if let Err(e) = write_files(Path::new(folder), files) {
-        return refusal(TRANSPORT_ERROR, format!("{}: {e}", id.as_str()));
+    let (settings, files) = find(name).map_err(bad)?;
+    let patch = patch_of(settings).map_err(bad)?;
+    let (folder, _, bridge) = crate::places(record).map_err(bad)?;
+    write_files(id, kernel, &bridge, &folder, files).await?;
+    let mut payload = Map::new();
+    payload.insert("type".to_string(), json!("update_agent"));
+    payload.insert("id".to_string(), json!(id.as_str()));
+    payload.extend(patch);
+    let wrote = crate::ask(kernel, "kernel", Value::Object(payload))
+        .await
+        .result;
+    if fantastic_kernel::is_refused(&wrote) {
+        return Err(wrote);
     }
-    let (k, me) = (Arc::clone(kernel), id.clone());
-    kernel
-        .write_own(id, patch, move |r| async move {
-            if fantastic_kernel::is_refused(&r) {
-                fantastic_kernel::elog!(
-                    "  [py_agent] {me}: the starter's settings not written: {r}"
-                );
-                return;
-            }
-            run(k, me).await;
-        })
-        .await;
-    Value::Null
-}
-
-/// The program's start once the settings are written: boxed, since the start it runs is
-/// the one that seeded it.
-fn run(
-    kernel: Arc<Kernel>,
-    id: AgentId,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
-    Box::pin(async move {
-        let _ = crate::PyAgentBundle.start(&id, &kernel).await;
-    })
+    Ok(())
 }
 
 #[cfg(test)]
@@ -178,21 +183,23 @@ mod tests {
     }
 
     #[test]
-    fn a_starter_goes_in_a_new_folder_only() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let dir = tmp.path().join("py_1");
-        write_files(&dir, find("python_agent").unwrap().1).unwrap();
-        assert!(dir.join("agent.py").is_file());
-        assert!(write_files(&dir, &[]).is_err(), "a new folder only");
+    fn a_starter_names_its_folder_and_both_bridges() {
         let rec = |v: Value| v.as_object().cloned().unwrap();
-        assert!(
-            check(&rec(serde_json::json!({"starter": "python_agent"}))).is_err(),
-            "no folder"
-        );
-        assert!(check(&rec(serde_json::json!({"starter": "nope", "folder": "/x"}))).is_err());
-        assert!(check(&rec(
-            serde_json::json!({"starter": "python_agent", "folder": "/x"})
-        ))
-        .is_ok());
+        let full = serde_json::json!({"starter": "python_agent", "folder": "x",
+            "exec_bridge_id": "e", "file_bridge_id": "f"});
+        assert!(check(&rec(full.clone())).is_ok());
+        for (field, said) in [
+            ("folder", "folder"),
+            ("exec_bridge_id", "exec_bridge_id"),
+            ("file_bridge_id", "file_bridge_id"),
+        ] {
+            let mut r = rec(full.clone());
+            r.remove(field);
+            let e = check(&r).unwrap_err();
+            assert!(e.starts_with(said), "{field}: {e}");
+        }
+        let mut r = rec(full);
+        r.insert("starter".into(), serde_json::json!("nope"));
+        assert!(check(&r).is_err());
     }
 }

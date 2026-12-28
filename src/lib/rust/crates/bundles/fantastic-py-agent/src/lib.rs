@@ -1,42 +1,49 @@
 //! py_agent — a program run as an agent.
 //!
 //! An agent is created straight with `create_agent handler_module=py_agent.tools`;
-//! its own record names its program (`command`, `args`, run with cwd = `folder`) and
-//! its verbs (`verbs`: verb → {doc, schema}, the one truth `docs` and `reflect`
-//! read). The kernel starts the program when the agent boots and kills it when the
-//! agent is deleted or the kernel stops; callers reach it only through verbs —
-//! there are no process verbs.
+//! its own record names its program (`command`, `args`), its verbs (`verbs`: verb →
+//! {doc, schema}, the one truth `docs` and `reflect` read) and the two agents it goes
+//! through (#935): `exec_bridge_id` runs the program and `file_bridge_id` serves its
+//! `folder`. py_agent starts no process and touches no file itself: the program is a
+//! job of the exec agent (its `cwd`, its `allowed` list and its environment are the
+//! program's), and the renderer and a starter's files are read and written by the
+//! file agent's own verbs. Every one of those calls is this agent's own call, checked
+//! like any other; with no bridge named, or one that refuses, the start fails and
+//! says which. Callers reach the program only through verbs — there are no process
+//! verbs.
 //!
-//! THE WIRE is the exec_bridge connector channel — the one relay
-//! ([`fantastic_exec::relay::serve`]) with two more ops: child → kernel
-//! `{op:"hello", verbs}` first (must equal the record's `verbs`), kernel → child
-//! `{op:"call", rid, payload}`, child → kernel `{op:"result", rid, result}`.
+//! THE WIRE is the exec agent's connector channel, as it publishes it. The program
+//! takes its agent's mail (`onmessage`), declares one mail verb there (`declare_verbs`:
+//! `call {rid, payload, reply_to}`) and emits `{type: "hello", verbs}` (must equal the
+//! record's `verbs`). A call of this agent then reaches it as that mail, and it answers
+//! by sending `result {rid, result}` to `reply_to` — this agent — AS its exec agent:
+//! only the agent `exec_bridge_id` names is taken for it, and its `can` holds the line.
+//! What the program emits, wrapped as `{type: "event", payload}`, is emitted again on
+//! this agent; the job's end is the exec agent's `job_done`.
 //! Nothing respawns, unless the record says `restart: true`: a program that exits on its
-//! own is then started again after a backoff ([`respawn`]). SECURITY: the program runs with the user's OS rights; the
-//! command is one word, never a shell line.
+//! own is then started again after a backoff ([`respawn`]). SECURITY: the program runs
+//! with the user's OS rights; the command is one word, never a shell line.
 //!
 //! THE WEB SIDE: the record's `renderer` names an ES module in `folder`
-//! ([`Handler::renderer`]); the renderer's `agent.call(payload)` is a call of one of
-//! the program's own verbs, forwarded as any call is.
+//! ([`Handler::renderer`]), read through the file agent and kept in RAM ([`redraw`]);
+//! the renderer's `agent.call(payload)` is a call of one of the program's own verbs,
+//! forwarded as any call is.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use fantastic_bundle::{py_repr_value, quote_str};
-use fantastic_exec::relay::{serve, Extra};
-use fantastic_exec::spawn::{kill_session, spawn_job, NoPath};
+use fantastic_bundle::py_repr_value;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
-    refusal, refusal_hint, with, MISSING_ARG, TRANSPORT_CLOSED, TRANSPORT_ERROR,
+    refusal, refusal_hint, BAD_ARG, MISSING_ARG, TRANSPORT_CLOSED, TRANSPORT_ERROR, UNAUTHORIZED,
 };
-use fantastic_kernel::{AgentId, Kernel, TaskId};
+use fantastic_kernel::{AgentId, Item, Kernel, Outcome, Status, TaskId};
 use fantastic_kernel::{DynVerb, Verb};
 use serde_json::{json, Map, Value};
-use tokio::sync::{mpsc, oneshot, watch, Notify};
+use tokio::sync::{oneshot, watch};
 
 pub mod record;
 mod redraw;
@@ -57,51 +64,11 @@ pub fn security() -> &'static str {
 }
 /// Chars of the program's stderr kept for its instance's reflect.
 pub const STDERR_TAIL: usize = 2000;
-/// Chars of one program output line written to the kernel's log; the rest is cut.
-pub const LOG_LINE: usize = 2000;
+/// The lines of the job's stderr asked of the exec agent when the program exited.
+const STDERR_LINES: u64 = 200;
+/// The mail verb the program declares on its exec agent: a call of this agent.
+const MAIL_VERB: &str = "call";
 
-/// One line the program printed (stdout or stderr), into the kernel's own log:
-/// `  [py_agent <id>] <line>`, cut at [`LOG_LINE`] chars.
-fn log_line(id: &str, line: &str) {
-    use std::io::Write;
-    // a closed or failing stderr loses the line, never the drain
-    let _ = writeln!(std::io::stderr(), "{}", log_text(id, line));
-}
-
-/// Read `pipe` to its end, handing `line` each line (lossy UTF-8, no newline) with at
-/// most [`LOG_LINE`] chars' worth of bytes kept: the rest of a longer line is read and
-/// dropped, so neither a line with no newline nor bytes that are not UTF-8 grow memory
-/// or stop the drain (an undrained pipe blocks the program once it fills).
-async fn drain_lines<R: tokio::io::AsyncRead + Unpin>(mut pipe: R, mut line: impl FnMut(&str)) {
-    use tokio::io::AsyncReadExt;
-    let cap = LOG_LINE * 4;
-    let mut buf = vec![0u8; 65536];
-    let mut cur: Vec<u8> = Vec::new();
-    loop {
-        let n = match pipe.read(&mut buf).await {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
-        };
-        for &b in &buf[..n] {
-            if b == b'\n' {
-                line(&String::from_utf8_lossy(&cur));
-                cur.clear();
-            } else if cur.len() < cap {
-                cur.push(b);
-            }
-        }
-    }
-    if !cur.is_empty() {
-        line(&String::from_utf8_lossy(&cur));
-    }
-}
-
-fn log_text(id: &str, line: &str) -> String {
-    let cut: String = line.chars().take(LOG_LINE).collect();
-    format!("  [py_agent {id}] {cut}")
-}
 /// Is `verb` one the kernel or py_agent answers (a record cannot declare it)? The
 /// declared lists say, not a second copy.
 fn reserved(verb: &str) -> bool {
@@ -111,7 +78,12 @@ fn reserved(verb: &str) -> bool {
 }
 
 /// The `py_agent` bundle: one agent runs one program.
-pub struct PyAgentBundle;
+#[derive(Default)]
+pub struct PyAgentBundle {
+    /// The renderers read so far: [`Handler::renderer`] is given a record and nothing
+    /// else, so what the file agent answered is kept here.
+    renderers: Arc<redraw::Renderers>,
+}
 
 // ─── the record's settings ──────────────────────────────────────────
 
@@ -122,21 +94,40 @@ fn verb_decl(v: &Value) -> bool {
         && v.as_object().is_some_and(|m| m.len() == 2)
 }
 
+/// A field of `meta` that holds a non-empty text.
+fn text_of<'a>(meta: &'a Map<String, Value>, field: &str) -> Option<&'a str> {
+    meta.get(field)
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+}
+
+/// The folder and the two bridges a record names: `(folder, exec, files)`, or the
+/// refusal text naming the field that is missing.
+pub(crate) fn places(meta: &Map<String, Value>) -> Result<(String, String, String), String> {
+    let field = |name: &str, missing: &str| {
+        text_of(meta, name)
+            .map(str::to_string)
+            .ok_or_else(|| TEXTS.text(missing).to_string())
+    };
+    Ok((
+        field("folder", "folder_required")?,
+        field("exec_bridge_id", "exec_required")?,
+        field("file_bridge_id", "files_required")?,
+    ))
+}
+
 /// The program's settings as an agent's own record states them.
 struct Spec {
     argv: Vec<String>,
-    folder: PathBuf,
+    /// The exec agent that runs the program.
+    exec: String,
     verbs: Map<String, Value>,
 }
 
 impl Spec {
     /// Read the settings from `meta`, or the refusal text naming the field.
     fn of(meta: &Map<String, Value>) -> Result<Self, String> {
-        let command = meta
-            .get("command")
-            .and_then(Value::as_str)
-            .filter(|c| !c.is_empty());
-        let Some(command) = command else {
+        let Some(command) = text_of(meta, "command") else {
             return Err(TEXTS.text("command_required").to_string());
         };
         let mut argv = vec![command.to_string()];
@@ -152,13 +143,7 @@ impl Spec {
             }
             Some(_) => return Err(TEXTS.text("args_list").to_string()),
         }
-        let Some(folder) = meta
-            .get("folder")
-            .and_then(Value::as_str)
-            .filter(|f| !f.is_empty())
-        else {
-            return Err(TEXTS.text("folder_required").to_string());
-        };
+        let (_, exec, _) = places(meta)?;
         // an agent whose record names a renderer may declare no verb (`verbs: {}`): its
         // renderer draws what it emits
         let renders = meta
@@ -179,12 +164,21 @@ impl Spec {
         if !taken.is_empty() {
             return Err(TEXTS.render("verbs_reserved", &[("verbs", &taken.join(", "))]));
         }
-        Ok(Self {
-            argv,
-            folder: PathBuf::from(folder),
-            verbs,
-        })
+        Ok(Self { argv, exec, verbs })
     }
+}
+
+/// What the record alone says of a start: nothing when its settings hold (a starter's
+/// come at its first boot), else the refusal naming the field.
+fn settings(id: &AgentId, record: &Map<String, Value>) -> Option<Value> {
+    if record.contains_key("starter") && !record.contains_key("command") {
+        return starter::check(record)
+            .err()
+            .map(|e| refusal(BAD_ARG, format!("{}: {e}", id.as_str())));
+    }
+    Spec::of(record)
+        .err()
+        .map(|e| refusal(MISSING_ARG, format!("{}: {e}", id.as_str())))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -209,19 +203,45 @@ struct Run {
     phase: watch::Sender<Phase>,
     error: Mutex<Option<String>>,
     code: Mutex<Option<i32>>,
+    /// rid → the call that waits for the program's `result`.
     pending: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     rid: AtomicU64,
-    out: mpsc::UnboundedSender<Value>,
-    pid: i32,
-    stop: Arc<Notify>,
+    /// The exec agent that runs the program: `result` is taken from it alone.
+    exec: Mutex<String>,
+    /// The exec agent's job the program is, once its `start` answered.
+    job: watch::Sender<Option<i64>>,
     task_ids: Mutex<HashSet<i64>>,
-    /// The last [`STDERR_TAIL`] chars of the program's stderr — said in reflect. Lines
-    /// that come after the program exited are kept too (its exit settles at once, with
-    /// no wait for them, #1267): the next reflect shows them, and a watcher of the tail
-    /// is told each change.
+    /// The last [`STDERR_TAIL`] chars of the program's stderr, asked of the exec agent
+    /// once the program exited (its exit settles at once, with no wait for them, #1267)
+    /// — said in reflect; a watcher of the tail is told when it comes.
     stderr: watch::Sender<String>,
     /// When the program was started: a run shorter than [`STEADY`] counts toward the backoff.
     started: Instant,
+}
+
+impl Run {
+    fn new() -> Self {
+        Self {
+            phase: watch::Sender::new(Phase::Starting),
+            error: Mutex::new(None),
+            code: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            rid: AtomicU64::new(0),
+            exec: Mutex::new(String::new()),
+            job: watch::Sender::new(None),
+            task_ids: Mutex::new(HashSet::new()),
+            stderr: watch::Sender::new(String::new()),
+            started: Instant::now(),
+        }
+    }
+
+    fn exec(&self) -> String {
+        self.exec.lock().expect("exec").clone()
+    }
+
+    fn stopped(&self) -> bool {
+        *self.phase.borrow() == Phase::Stopped
+    }
 }
 
 /// A run at least this long resets the restart backoff.
@@ -235,13 +255,13 @@ fn quick_exits(kernel: &Kernel) -> Arc<Mutex<HashMap<String, u32>>> {
     kernel.extension::<Mutex<HashMap<String, u32>>>("py_agent.quick_exits")
 }
 
-/// `start`, boxed as a `Send` future: the restart runs inside a run's own task, which
-/// `start` spawns, so the call must not name `start`'s own future type.
-fn start_again(
-    id: AgentId,
-    kernel: Arc<Kernel>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send>> {
-    Box::pin(async move { PyAgentBundle.start(&id, &kernel).await })
+/// A boxed `Send` future: a start runs inside tasks a start itself spawns (the restart, a
+/// starter's first run), so the call must not name `start`'s own future type.
+type Boxed<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>;
+
+/// [`start`], boxed.
+fn start_again(id: AgentId, kernel: Arc<Kernel>, cache: Arc<redraw::Renderers>) -> Boxed<Value> {
+    Box::pin(async move { start(&id, &kernel, &cache).await })
 }
 
 /// THE RESTART of a program that exited on its own, when its record says `restart: true`:
@@ -252,8 +272,14 @@ fn start_again(
 /// and created again). A start that fails before a new run exists is tried again after the
 /// next backoff; a run that starts has its own exit watcher. Runs in the exited run's own
 /// task, so stopping the kernel cancels the wait.
-async fn respawn(kernel: &Arc<Kernel>, id: &AgentId, exited: &Arc<Run>) {
+async fn respawn(
+    kernel: &Arc<Kernel>,
+    id: &AgentId,
+    exited: &Arc<Run>,
+    cache: &Arc<redraw::Renderers>,
+) {
     let mut ran = exited.started.elapsed();
+    let mut last = Arc::clone(exited);
     loop {
         let restarts = |k: &Arc<Kernel>| {
             k.resolve_target(id.as_str()).is_some_and(|a| {
@@ -279,18 +305,21 @@ async fn respawn(kernel: &Arc<Kernel>, id: &AgentId, exited: &Arc<Run>) {
             .emit(id, json!({"type": "status", "phase": "restarting", "attempt": n, "in_seconds": wait.as_secs()}))
             .await;
         tokio::time::sleep(wait).await;
-        let ours = |k: &Arc<Kernel>| run_of(k, id).is_some_and(|r| Arc::ptr_eq(&r, exited));
-        if !restarts(kernel) || !ours(kernel) {
+        let ours =
+            |k: &Arc<Kernel>, r: &Arc<Run>| run_of(k, id).is_some_and(|x| Arc::ptr_eq(&x, r));
+        if !restarts(kernel) || !ours(kernel, &last) {
             return;
         }
-        let reply = start_again(id.clone(), Arc::clone(kernel)).await;
+        let reply = start_again(id.clone(), Arc::clone(kernel), Arc::clone(cache)).await;
         if reply.is_null() {
             return;
         }
         kernel.emit(id, json!({"type": "status", "phase": "stopped", "reason": TEXTS.text("restart_failed"), "error": reply})).await;
-        if !ours(kernel) {
+        // the start that failed left its own stopped run: the next wait is for that one
+        let Some(now) = run_of(kernel, id).filter(|r| r.stopped()) else {
             return;
-        }
+        };
+        last = now;
         ran = Duration::ZERO;
     }
 }
@@ -314,19 +343,435 @@ fn run_of(kernel: &Kernel, id: &AgentId) -> Option<Arc<Run>> {
         .cloned()
 }
 
+/// The record of agent `id` as it stands (empty when the agent is gone).
+fn record_of(kernel: &Kernel, id: &AgentId) -> Map<String, Value> {
+    kernel
+        .resolve_target(id.as_str())
+        .map(|a| a.record().meta)
+        .unwrap_or_default()
+}
+
+// ─── the calls this agent makes ─────────────────────────────────────
+
+/// Call `target` as the running agent and take its settle: what the call answered, a
+/// launch's refusal included. Awaited only from the agent's own tasks.
+pub(crate) async fn ask(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Outcome {
+    let (tx, rx) = oneshot::channel();
+    kernel
+        .call_then(
+            Item::new(AgentId::from(target), payload),
+            move |out| async move {
+                let _ = tx.send(out);
+            },
+        )
+        .await;
+    rx.await.unwrap_or_else(|_| {
+        Outcome::new(
+            None,
+            Status::Errored,
+            refusal(
+                TRANSPORT_CLOSED,
+                format!("{target}: the call never settled"),
+            ),
+        )
+    })
+}
+
+/// Call `target` as the running agent and go on at once: nothing waits for the answer.
+async fn tell(kernel: &Arc<Kernel>, target: &str, payload: Value) {
+    let _ = kernel
+        .call(Item::new(AgentId::from(target), payload), |_| async {})
+        .await;
+}
+
+/// The refusal a bridge answered `verb` with, as this agent's own: it names the bridge
+/// and the verb, and keeps the bridge's reason and hint.
+pub(crate) fn bridge_refused(id: &AgentId, bridge: &str, verb: &str, answer: &Value) -> Value {
+    let error = fantastic_kernel::error_text(answer).unwrap_or_else(|| answer.to_string());
+    let text = TEXTS.render(
+        "bridge_refused",
+        &[
+            ("name", id.as_str()),
+            ("bridge", bridge),
+            ("verb", verb),
+            ("error", &error),
+        ],
+    );
+    let code = answer
+        .get("reason")
+        .and_then(Value::as_str)
+        .filter(|r| fantastic_kernel::refusal::CODES.contains(r))
+        .unwrap_or(TRANSPORT_ERROR);
+    match answer.get("hint").and_then(Value::as_str) {
+        Some(hint) => refusal_hint(code, text, hint),
+        None => refusal(code, text),
+    }
+}
+
+// ─── the program's life ─────────────────────────────────────────────
+
+/// A new run for `id`, unless its program runs already: the look and the new run are one
+/// step, so there is one run at a time.
+fn claim(kernel: &Kernel, id: &AgentId) -> Option<Arc<Run>> {
+    let map = runs(kernel);
+    let mut map = map.lock().expect("py_agent runs");
+    if map.get(id.as_str()).is_some_and(|r| !r.stopped()) {
+        return None;
+    }
+    let run = Arc::new(Run::new());
+    map.insert(id.as_str().to_string(), Arc::clone(&run));
+    Some(run)
+}
+
+/// Start the instance's program (idempotent while it runs): a starter's files first, then
+/// the program as a job of its exec agent. A refusal is kept as the agent's last start
+/// error — a call answers with it — until a start succeeds.
+pub(crate) async fn start(
+    id: &AgentId,
+    kernel: &Arc<Kernel>,
+    cache: &Arc<redraw::Renderers>,
+) -> Value {
+    match claim(kernel, id) {
+        Some(run) => go(id, kernel, &run, cache).await,
+        None => Value::Null,
+    }
+}
+
+/// [`launch`] the claimed `run`, and keep what it answered.
+async fn go(
+    id: &AgentId,
+    kernel: &Arc<Kernel>,
+    run: &Arc<Run>,
+    cache: &Arc<redraw::Renderers>,
+) -> Value {
+    redraw::follow(id, kernel, cache);
+    match launch(id, kernel, run, cache).await {
+        Ok(()) => {
+            start_errors(kernel)
+                .lock()
+                .expect("start errors")
+                .remove(id.as_str());
+            Value::Null
+        }
+        Err(refused) => {
+            // kept before the run stops: a call that waited for this start answers with it
+            start_errors(kernel)
+                .lock()
+                .expect("start errors")
+                .insert(id.as_str().to_string(), refused.clone());
+            let why = fantastic_kernel::error_text(&refused).unwrap_or_else(|| refused.to_string());
+            stop_run(run, why);
+            refused
+        }
+    }
+}
+
+/// The steps of a start, in order: a starter's files and settings, the watch of the exec
+/// agent, the program's `start` there. `Err` is the refusal the start answers.
+async fn launch(
+    id: &AgentId,
+    kernel: &Arc<Kernel>,
+    run: &Arc<Run>,
+    cache: &Arc<redraw::Renderers>,
+) -> Result<(), Value> {
+    // a boot the kernel stopped (a delete, a shutdown) starts nothing
+    if run.stopped() {
+        return Ok(());
+    }
+    let mut record = record_of(kernel, id);
+    if record.contains_key("starter") && !record.contains_key("command") {
+        starter::seed(id, kernel, &record).await?;
+        record = record_of(kernel, id);
+    }
+    let spec =
+        Spec::of(&record).map_err(|e| refusal(MISSING_ARG, format!("{}: {e}", id.as_str())))?;
+    // ONE EXEC AGENT RUNS ONE PROGRAM: its declared mail verb and its inbox are one each
+    let other = runs(kernel)
+        .lock()
+        .expect("py_agent runs")
+        .iter()
+        .find(|(name, r)| name.as_str() != id.as_str() && !r.stopped() && r.exec() == spec.exec)
+        .map(|(name, _)| name.clone());
+    if let Some(other) = other {
+        return Err(refusal(
+            BAD_ARG,
+            TEXTS.render(
+                "exec_taken",
+                &[
+                    ("name", id.as_str()),
+                    ("exec", &spec.exec),
+                    ("other", &other),
+                ],
+            ),
+        ));
+    }
+    *run.exec.lock().expect("exec") = spec.exec.clone();
+    let exec = AgentId::from(spec.exec.as_str());
+    // THE READER REGISTERS FIRST, and the watch is there before the program starts: its
+    // `hello`, its events and the job's end all come on the exec agent's inbox
+    let proxy = AgentId::from(format!("_py_{}", kernel.mint_id()).as_str());
+    let rx = kernel.ensure_inbox(&proxy);
+    if let Some(denied) = kernel.watch(&exec, proxy.clone()).await {
+        kernel.remove_inbox(&proxy);
+        return Err(bridge_refused(id, &spec.exec, "watch", &denied));
+    }
+    // the program answers as its exec agent: with no `result` line there, no call of this
+    // agent would ever be answered
+    if kernel.resolve_target(&spec.exec).is_some() && !kernel.may_call(&exec, "result", id) {
+        kernel.unwatch(&exec, &proxy).await;
+        kernel.remove_inbox(&proxy);
+        return Err(refusal(
+            UNAUTHORIZED,
+            TEXTS.render(
+                "no_result_line",
+                &[("name", id.as_str()), ("exec", &spec.exec)],
+            ),
+        ));
+    }
+    let declared: HashSet<String> = spec.verbs.keys().cloned().collect();
+    let task = kernel.spawn_task(
+        id,
+        "program",
+        relay(
+            Arc::clone(kernel),
+            id.clone(),
+            Arc::clone(run),
+            rx,
+            proxy,
+            declared,
+            Arc::clone(cache),
+        ),
+    );
+    run.task_ids.lock().expect("task ids").insert(task.0);
+    let started = ask(
+        kernel,
+        &spec.exec,
+        json!({"type": "start", "command": spec.argv[0], "args": &spec.argv[1..]}),
+    )
+    .await
+    .result;
+    let Some(job) = started.get("job_id").and_then(Value::as_i64) else {
+        return Err(bridge_refused(id, &spec.exec, "start", &started));
+    };
+    run.job.send_replace(Some(job));
+    // stopped while its start was on the way (a delete, a shutdown): the job goes too
+    if run.stopped() {
+        tell(kernel, &spec.exec, json!({"type": "stop", "job_id": job})).await;
+    }
+    Ok(())
+}
+
+/// The run's job id once the exec agent's `start` answered; `None` when the run stopped
+/// before it did.
+async fn job_of(run: &Run) -> Option<i64> {
+    let mut job = run.job.subscribe();
+    let mut phase = run.phase.subscribe();
+    tokio::select! {
+        j = job.wait_for(Option::is_some) => j.ok().and_then(|j| *j),
+        _ = phase.wait_for(|p| *p == Phase::Stopped) => None,
+    }
+}
+
+/// THE PROGRAM'S SIDE OF A RUN, read off the exec agent's inbox until the run stops or
+/// its job ends: the program's `hello` (its verbs must be the record's), what it emits
+/// (`{type: "event", payload}`, emitted again on this agent) and the job's `job_done`.
+/// Everything else on that inbox (the calls made to the exec agent, its own telemetry)
+/// is not the program's. A job that ended on its own stops the run, settles its calls,
+/// and is started again when the record says so ([`respawn`]).
+async fn relay(
+    kernel: Arc<Kernel>,
+    me: AgentId,
+    run: Arc<Run>,
+    mut rx: fantastic_kernel::inbox::InboxReceiver,
+    proxy: AgentId,
+    declared: HashSet<String>,
+    cache: Arc<redraw::Renderers>,
+) {
+    let exec = run.exec();
+    let mut phase = run.phase.subscribe();
+    let exited = loop {
+        let item = tokio::select! {
+            _ = phase.wait_for(|p| *p == Phase::Stopped) => break None,
+            item = rx.recv() => item,
+        };
+        let Some(item) = item else { break None };
+        match item.payload.get("type").and_then(Value::as_str) {
+            Some("job_done") => {
+                let Some(job) = job_of(&run).await else {
+                    break None;
+                };
+                if item.payload.get("job_id").and_then(Value::as_i64) == Some(job) {
+                    let code = item.payload.get("exit_code").and_then(Value::as_i64);
+                    break Some((job, code.map(|c| c as i32)));
+                }
+            }
+            Some("hello") if *run.phase.borrow() == Phase::Starting => {
+                if let Err(why) = hello(&me, &declared, &item.payload) {
+                    halt(&kernel, &run, why).await;
+                    break None;
+                }
+                run.phase.send_replace(Phase::Running);
+                kernel
+                    .emit(&me, json!({"type": "status", "phase": "running"}))
+                    .await;
+            }
+            Some("event") => {
+                let Some(inner) = item.payload.get("payload").filter(|p| p.is_object()) else {
+                    continue;
+                };
+                // a payload holding bytes is emitted WHOLE: the body at its path
+                let out = match item.body.clone().and_then(|b| b.under("payload")) {
+                    Some(b) => fantastic_kernel::inbox::InboxItem::binary(inner.clone(), b),
+                    None => fantastic_kernel::inbox::InboxItem::text(inner.clone()),
+                };
+                kernel.emit_item(&me, out).await;
+            }
+            _ => {}
+        }
+    };
+    kernel.unwatch(&AgentId::from(exec.as_str()), &proxy).await;
+    kernel.remove_inbox(&proxy);
+    let Some((job, code)) = exited else { return };
+    *run.code.lock().expect("code") = code;
+    let shown = code.map_or_else(|| "None".to_string(), |c| c.to_string());
+    if !stop_run(
+        &run,
+        TEXTS.render("exited", &[("id", me.as_str()), ("code", &shown)]),
+    ) {
+        return;
+    }
+    kernel
+        .emit(
+            &me,
+            json!({"type": "status", "phase": "stopped", "reason": "exited", "code": code}),
+        )
+        .await;
+    // why it died: the end of what it wrote to stderr, as its exec agent kept it
+    let tail = ask(
+        &kernel,
+        &exec,
+        json!({"type": "tail", "job_id": job, "lines": STDERR_LINES, "stream": "stderr"}),
+    )
+    .await
+    .result;
+    if let Some(lines) = tail.get("lines").and_then(Value::as_array) {
+        let mut text = String::new();
+        for l in lines {
+            if let Some(line) = l.get("line").and_then(Value::as_str) {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+        let extra = text.chars().count().saturating_sub(STDERR_TAIL);
+        if extra > 0 {
+            text = text.chars().skip(extra).collect();
+        }
+        if !text.is_empty() {
+            run.stderr.send_replace(text);
+        }
+    }
+    respawn(&kernel, &me, &run, &cache).await;
+}
+
+/// The program's `hello`: the verbs it serves must be the record's. `Err` is the text the
+/// run stops with.
+fn hello(me: &AgentId, declared: &HashSet<String>, m: &Value) -> Result<(), String> {
+    let served = m.get("verbs").and_then(Value::as_array).map(|a| {
+        a.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    });
+    let ok = served.as_ref().is_some_and(|s| {
+        s.len() == m["verbs"].as_array().map_or(0, Vec::len)
+            && s.iter().cloned().collect::<HashSet<_>>() == *declared
+    });
+    if ok {
+        return Ok(());
+    }
+    let got = match &served {
+        Some(s) => {
+            let mut s = s.clone();
+            s.sort();
+            py_repr_value(&json!(s))
+        }
+        None => py_repr_value(m.get("verbs").unwrap_or(&Value::Null)),
+    };
+    let mut want: Vec<&String> = declared.iter().collect();
+    want.sort();
+    Err(TEXTS.render(
+        "serves_mismatch",
+        &[
+            ("name", me.as_str()),
+            ("got", &got.to_string()),
+            ("declared", &py_repr_value(&json!(want))),
+        ],
+    ))
+}
+
+/// The run is over: every in-flight call settles with `why`, the waiters wake. Returns
+/// whether it was still running (a run stops once).
+fn stop_run(run: &Run, why: String) -> bool {
+    // The phase is set and the waiting calls answered under the table's lock: a call
+    // enters the table under it too ([`enter`]), so none starts to wait after this.
+    let mut pending = run.pending.lock().expect("pending");
+    if run.stopped() {
+        return false;
+    }
+    *run.error.lock().expect("error") = Some(why.clone());
+    run.phase.send_replace(Phase::Stopped);
+    for (_, tx) in pending.drain() {
+        let _ = tx.send(refusal(TRANSPORT_CLOSED, why.clone()));
+    }
+    true
+}
+
+/// [`stop_run`], and the program's job stopped through its exec agent (a job whose
+/// `start` has not answered yet is stopped when it does, [`launch`]).
+async fn halt(kernel: &Arc<Kernel>, run: &Run, why: String) {
+    if !stop_run(run, why) {
+        return;
+    }
+    let job = *run.job.borrow();
+    if let Some(job) = job {
+        tell(kernel, &run.exec(), json!({"type": "stop", "job_id": job})).await;
+    }
+}
+
+async fn halt_by_id(kernel: &Arc<Kernel>, id: &AgentId, why: String) {
+    if let Some(r) = run_of(kernel, id) {
+        halt(kernel, &r, why).await;
+    }
+}
+
+/// Enter a call into the run's table of waiting calls: its rid and where its answer
+/// comes. `Err` is the answer of a run that stopped. The phase is read and the call
+/// entered under one lock: [`stop_run`] answers what waits once, so a call entered after
+/// it would never be answered.
+fn enter(id: &AgentId, run: &Run) -> Result<(String, oneshot::Receiver<Value>), Value> {
+    let rid = (run.rid.fetch_add(1, Ordering::SeqCst) + 1).to_string();
+    let (tx, rx) = oneshot::channel();
+    let mut pending = run.pending.lock().expect("pending");
+    if *run.phase.borrow() != Phase::Running {
+        drop(pending);
+        let why = run
+            .error
+            .lock()
+            .expect("error")
+            .clone()
+            .unwrap_or_else(|| TEXTS.render("stopped", &[("id", id.as_str())]));
+        return Err(refusal(TRANSPORT_CLOSED, why));
+    }
+    pending.insert(rid.clone(), tx);
+    Ok((rid, rx))
+}
+
 impl PyAgentBundle {
     fn instance_reflect(&self, kernel: &Arc<Kernel>, id: &AgentId) -> Value {
         let run = run_of(kernel, id);
-        let folder = kernel
-            .resolve_target(id.as_str())
-            .and_then(|a| {
-                a.record()
-                    .meta
-                    .get("folder")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-            .unwrap_or_default();
+        let folder = text_of(&record_of(kernel, id), "folder")
+            .unwrap_or_default()
+            .to_string();
         let mut out = json!({
             "id": id.as_str(),
             "folder": folder,
@@ -348,256 +793,34 @@ impl PyAgentBundle {
         out
     }
 
-    /// Spawn the instance's program (idempotent while it runs). A refusal is kept as the
-    /// agent's last start error — [`PyAgentBundle::call`] answers with it — until a start succeeds.
-    pub(crate) async fn start(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
-        if let Some(a) = kernel.resolve_target(id.as_str()) {
-            redraw::follow(id, kernel, &a.record().meta);
+    /// `boot`: what the record alone refuses is the answer; else the start goes on as the
+    /// agent's own task (its calls to the two bridges are not waited for here), and a call
+    /// made meanwhile waits for it.
+    fn boot(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
+        redraw::follow(id, kernel, &self.renderers);
+        if let Some(refused) = settings(id, &record_of(kernel, id)) {
+            start_errors(kernel)
+                .lock()
+                .expect("start errors")
+                .insert(id.as_str().to_string(), refused.clone());
+            return refused;
         }
-        let reply = self.try_start(id, kernel).await;
-        let errors = start_errors(kernel);
-        let mut errors = errors.lock().expect("start errors");
-        if reply.is_null() {
-            errors.remove(id.as_str());
-        } else {
-            errors.insert(id.as_str().to_string(), reply.clone());
-        }
-        reply
-    }
-
-    async fn try_start(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
-        if let Some(r) = run_of(kernel, id) {
-            if *r.phase.borrow() != Phase::Stopped {
-                return Value::Null;
-            }
-        }
-        let record = kernel
-            .resolve_target(id.as_str())
-            .map(|a| a.record().meta)
-            .unwrap_or_default();
-        if record.contains_key("starter") && !record.contains_key("command") {
-            return starter::seed(id, kernel, &record).await;
-        }
-        let spec = match Spec::of(&record) {
-            Ok(s) => s,
-            Err(e) => return refusal(MISSING_ARG, format!("{}: {e}", id.as_str())),
+        // the run is there before the boot answers: a call that comes next waits for it
+        let Some(run) = claim(kernel, id) else {
+            return Value::Null;
         };
-        let env = fantastic_exec::child_env(&record);
-        let cwd = spec.folder.to_string_lossy().to_string();
-        let name = id.as_str().to_string();
-        let spawned = match spawn_job(&spec.argv, id.as_str(), &env, &cwd) {
-            Ok(s) => s,
-            Err(e) if e.get_ref().is_some_and(|r| r.is::<NoPath>()) => {
-                let mut v = refusal_hint(
-                    MISSING_ARG,
-                    TEXTS.render(
-                        "bare_command",
-                        &[
-                            ("name", &name.to_string()),
-                            ("command", &quote_str(&spec.argv[0])),
-                        ],
-                    ),
-                    TEXTS.text("inherit_env_hint"),
-                );
-                with(&mut v, "arg", json!("PATH"));
-                return v;
-            }
-            Err(e) => {
-                // a missing folder answers as a missing program does: the one that is
-                // missing is named
-                let culprit = if fantastic_exec::sys::cwd_failed(&e, &cwd) {
-                    Path::new(&cwd)
-                } else {
-                    Path::new(&spec.argv[0])
-                };
-                return refusal(
-                    TRANSPORT_ERROR,
-                    TEXTS.render(
-                        "spawn_failed",
-                        &[
-                            ("name", &name.to_string()),
-                            (
-                                "error",
-                                &fantastic_bundle::io_error_str(&e, culprit),
-                            ),
-                        ],
-                    ),
-                );
-            }
-        };
-        let fantastic_exec::spawn::Spawned { mut child, ctrl } = spawned;
-        let pid = child.id().map_or(-1, |p| p as i32);
-        let (rd, wr) = ctrl.into_split();
-        let (in_tx, mut in_rx) = mpsc::unbounded_channel::<Value>();
-        let (out_tx, out_rx) = mpsc::unbounded_channel::<Value>();
-        let (phase, _) = watch::channel(Phase::Starting);
-        let stop = Arc::new(Notify::new());
-        let run = Arc::new(Run {
-            phase,
-            error: Mutex::new(None),
-            code: Mutex::new(None),
-            pending: Mutex::new(HashMap::new()),
-            rid: AtomicU64::new(0),
-            out: out_tx,
-            pid,
-            stop: Arc::clone(&stop),
-            task_ids: Mutex::new(HashSet::new()),
-            stderr: watch::Sender::new(String::new()),
-            started: Instant::now(),
+        let (k, me, cache) = (Arc::clone(kernel), id.clone(), Arc::clone(&self.renderers));
+        kernel.spawn_task(id, "boot", async move {
+            go(&me, &k, &run, &cache).await;
         });
-        runs(kernel)
-            .lock()
-            .expect("py_agent runs")
-            .insert(id.as_str().to_string(), Arc::clone(&run));
-
-        let relay_id = TaskId(kernel.mint_id());
-        let relay = serve(
-            rd,
-            wr,
-            id.clone(),
-            relay_id,
-            Arc::clone(kernel),
-            stop,
-            Some(Extra {
-                inbound: in_tx,
-                outbound: out_rx,
-            }),
-            // a py_agent takes no mail: nothing a program declares is delivered
-            |_, _, _| false,
-        );
-        // the ops py_agent adds to the relay: hello, result
-        let (k, me, r) = (Arc::clone(kernel), id.clone(), Arc::clone(&run));
-        let declared: HashSet<String> = spec.verbs.keys().cloned().collect();
-        let ops = async move {
-            while let Some(m) = in_rx.recv().await {
-                match m.get("op").and_then(Value::as_str) {
-                    Some("hello") => {
-                        let served = m.get("verbs").and_then(Value::as_array).map(|a| {
-                            a.iter()
-                                .filter_map(Value::as_str)
-                                .map(str::to_string)
-                                .collect::<Vec<_>>()
-                        });
-                        let ok = served.as_ref().is_some_and(|s| {
-                            s.len() == m["verbs"].as_array().map_or(0, Vec::len)
-                                && s.iter().cloned().collect::<HashSet<_>>() == declared
-                        });
-                        if !ok {
-                            let got = match &served {
-                                Some(s) => {
-                                    let mut s = s.clone();
-                                    s.sort();
-                                    py_repr_value(&json!(s))
-                                }
-                                None => py_repr_value(m.get("verbs").unwrap_or(&Value::Null)),
-                            };
-                            let mut want: Vec<&String> = declared.iter().collect();
-                            want.sort();
-                            stop_run(
-                                &me,
-                                &r,
-                                TEXTS.render(
-                                    "serves_mismatch",
-                                    &[
-                                        ("name", &name.to_string()),
-                                        ("got", &got.to_string()),
-                                        ("declared", &py_repr_value(&json!(want))),
-                                    ],
-                                ),
-                                false,
-                            );
-                            continue;
-                        }
-                        r.phase.send_replace(Phase::Running);
-                        k.emit(&me, json!({"type": "status", "phase": "running"}))
-                            .await;
-                    }
-                    Some("result") => {
-                        let rid = m
-                            .get("rid")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string();
-                        if let Some(tx) = r.pending.lock().expect("pending").remove(&rid) {
-                            let _ = tx.send(m.get("result").cloned().unwrap_or(Value::Null));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        };
-        // stdout/stderr are PIPES: unread, a chatty program blocks once one fills.
-        // Each line of either goes to the kernel's own log (stderr), prefixed with the
-        // agent id and cut at [`LOG_LINE`] chars, so a program logs by printing.
-        // stderr's tail is also kept for reflect (a crash's traceback is the one thing
-        // that says why it died).
-        let (so, se) = (child.stdout.take(), child.stderr.take());
-        let r3 = Arc::clone(&run);
-        let (me_out, me_err) = (id.as_str().to_string(), id.as_str().to_string());
-        let output = async move {
-            let out = async {
-                if let Some(o) = so {
-                    drain_lines(o, |l| log_line(&me_out, l)).await;
-                }
-            };
-            let err = async {
-                if let Some(e) = se {
-                    drain_lines(e, |l| {
-                        log_line(&me_err, l);
-                        r3.stderr.send_modify(|t| {
-                            t.push_str(l);
-                            t.push('\n');
-                            let extra = t.chars().count().saturating_sub(STDERR_TAIL);
-                            if extra > 0 {
-                                *t = t.chars().skip(extra).collect();
-                            }
-                        });
-                    })
-                    .await;
-                }
-            };
-            tokio::join!(out, err);
-        };
-        let (k2, me2, r2) = (Arc::clone(kernel), id.clone(), Arc::clone(&run));
-        let wait = async move {
-            let code = child
-                .wait()
-                .await
-                .ok()
-                .and_then(fantastic_exec::jobs::exit_code);
-            if *r2.phase.borrow() != Phase::Stopped {
-                *r2.code.lock().expect("code") = code;
-                let shown = code.map_or_else(|| "None".to_string(), |c| c.to_string());
-                stop_run(
-                    &me2,
-                    &r2,
-                    TEXTS.render("exited", &[("id", me2.as_str()), ("code", &shown)]),
-                    true,
-                );
-                k2.emit(
-                    &me2,
-                    json!({"type": "status", "phase": "stopped", "reason": "exited", "code": code}),
-                )
-                .await;
-                respawn(&k2, &me2, &r2).await;
-            }
-        };
-        let tasks = [
-            kernel.spawn_task(id, "relay", relay),
-            kernel.spawn_task(id, "ops", ops),
-            kernel.spawn_task(id, "program", wait),
-            kernel.spawn_task(id, "output", output),
-        ];
-        run.task_ids
-            .lock()
-            .expect("task ids")
-            .extend(tasks.iter().map(|t| t.0));
         Value::Null
     }
 
-    async fn call(&self, id: &AgentId, kernel: &Kernel, payload: &Value) -> Value {
+    /// One call of the program: sent as mail to its exec agent, answered by the program's
+    /// `result`.
+    async fn call(&self, id: &AgentId, kernel: &Arc<Kernel>, payload: Value) -> Value {
         let run = run_of(kernel, id);
-        let Some(run) = run.filter(|r| *r.phase.borrow() != Phase::Stopped) else {
+        let Some(run) = run.filter(|r| !r.stopped()) else {
             if let Some(refused) = start_errors(kernel)
                 .lock()
                 .expect("start errors")
@@ -621,32 +844,38 @@ impl PyAgentBundle {
         };
         let mut rx = run.phase.subscribe();
         let _ = rx.wait_for(|p| *p != Phase::Starting).await;
-        let rid = (run.rid.fetch_add(1, Ordering::SeqCst) + 1).to_string();
-        let (tx, rx) = oneshot::channel();
-        // The phase is read and the call entered under one lock: `stop_run` answers what
-        // waits in `pending` once, after it set `Stopped`, so a call entered after that
-        // would never be answered.
-        let entered = {
-            let mut pending = run.pending.lock().expect("pending");
-            let running = *run.phase.borrow() == Phase::Running;
-            if running {
-                pending.insert(rid.clone(), tx);
+        let (rid, answer) = match enter(id, &run) {
+            Ok(entered) => entered,
+            Err(stopped) => {
+                // a start that failed while this call waited for it: its refusal
+                let refused = start_errors(kernel)
+                    .lock()
+                    .expect("start errors")
+                    .get(id.as_str())
+                    .cloned();
+                return refused.unwrap_or(stopped);
             }
-            running
         };
-        if !entered {
-            let why = run
-                .error
-                .lock()
-                .expect("error")
-                .clone()
-                .unwrap_or_else(|| TEXTS.render("stopped", &[("id", id.as_str())]));
-            return refusal(TRANSPORT_CLOSED, why);
-        }
-        let _ = run
-            .out
-            .send(json!({"op": "call", "rid": rid, "payload": payload}));
-        match rx.await {
+        let exec = run.exec();
+        let mail =
+            json!({"type": MAIL_VERB, "rid": rid, "payload": payload, "reply_to": id.as_str()});
+        // mail the exec agent refuses is the call's answer; taken, the program's `result` is
+        let (me, r, bridge) = (id.clone(), Arc::clone(&run), exec.clone());
+        kernel
+            .call_then(
+                Item::new(AgentId::from(exec.as_str()), mail),
+                move |out| async move {
+                    if !fantastic_kernel::is_refused(&out.result) {
+                        return;
+                    }
+                    let waiting = r.pending.lock().expect("pending").remove(&rid);
+                    if let Some(tx) = waiting {
+                        let _ = tx.send(bridge_refused(&me, &bridge, MAIL_VERB, &out.result));
+                    }
+                },
+            )
+            .await;
+        match answer.await {
             Ok(v) => v,
             Err(_) => refusal(
                 TRANSPORT_CLOSED,
@@ -654,46 +883,26 @@ impl PyAgentBundle {
             ),
         }
     }
-}
 
-/// The text of renderer file `rel` inside `folder`: `rel` is relative and stays in
-/// the folder (no `..`, no root, no link out of it); a missing file is `None`.
-fn renderer_in(folder: &Path, rel: &str) -> Option<String> {
-    let p = Path::new(rel);
-    let plain = !rel.is_empty()
-        && p.components()
-            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-    if !plain {
-        return None;
-    }
-    let real = folder.join(p).canonicalize().ok()?;
-    if !real.starts_with(folder.canonicalize().ok()?) {
-        return None;
-    }
-    std::fs::read_to_string(real).ok()
-}
-
-/// Stop the program (kill its session unless it already exited), settle every
-/// in-flight call with `why`, release the waiters.
-fn stop_run(id: &AgentId, run: &Run, why: String, exited: bool) {
-    let _ = id;
-    if *run.phase.borrow() == Phase::Stopped {
-        return;
-    }
-    *run.error.lock().expect("error") = Some(why.clone());
-    run.phase.send_replace(Phase::Stopped);
-    if !exited && run.pid > 0 {
-        kill_session(run.pid);
-    }
-    for (_, tx) in run.pending.lock().expect("pending").drain() {
-        let _ = tx.send(refusal(TRANSPORT_CLOSED, why.clone()));
-    }
-    run.stop.notify_one();
-}
-
-fn stop_by_id(kernel: &Kernel, id: &AgentId, why: String) {
-    if let Some(r) = run_of(kernel, id) {
-        stop_run(id, &r, why, false);
+    /// `result {rid, result}`: the program's answer to the call `rid`, taken only from the
+    /// exec agent the record names. An answer no call waits for (it timed out, the run
+    /// stopped) is dropped.
+    fn result(&self, id: &AgentId, kernel: &Arc<Kernel>, a: verbs::Answer) -> Value {
+        let record = record_of(kernel, id);
+        let exec = text_of(&record, "exec_bridge_id").unwrap_or_default();
+        let from = fantastic_kernel::current_origin();
+        if exec.is_empty() || from.as_ref().map(AgentId::as_str) != Some(exec) {
+            return refusal(
+                UNAUTHORIZED,
+                TEXTS.render("result_sender", &[("name", id.as_str()), ("exec", exec)]),
+            );
+        }
+        let waiting =
+            run_of(kernel, id).and_then(|r| r.pending.lock().expect("pending").remove(&a.rid));
+        if let Some(tx) = waiting {
+            let _ = tx.send(a.result);
+        }
+        Value::Null
     }
 }
 
@@ -764,13 +973,11 @@ impl Handler for PyAgentBundle {
         Spec::of(&next).err()
     }
 
-    /// The file the record's `renderer` names, read from inside the record's
-    /// `folder`; none when the field is absent, leaves the folder, or the file is missing.
+    /// The file the record's `renderer` names inside its `folder`, as the file agent
+    /// answered it at the agent's boot and at each change since ([`redraw`]); none when
+    /// the field is absent, leaves the folder, or the file is missing or not read yet.
     fn renderer(&self, record: &Map<String, Value>) -> Option<String> {
-        renderer_in(
-            Path::new(record.get("folder")?.as_str()?),
-            record.get("renderer")?.as_str()?,
-        )
+        self.renderers.get(&redraw::Target::of(record)?.key())
     }
 
     async fn handle(
@@ -781,12 +988,13 @@ impl Handler for PyAgentBundle {
     ) -> Result<Reply, BundleError> {
         let reply = match call {
             verbs::Call::Reflect(_) => self.instance_reflect(kernel, agent_id),
-            verbs::Call::Boot(_) => self.start(agent_id, kernel).await,
+            verbs::Call::Boot(_) => self.boot(agent_id, kernel),
             verbs::Call::Shutdown(a) => {
                 let why = format!("{}: {}", agent_id.as_str(), a.reason);
-                stop_by_id(kernel, agent_id, why);
+                halt_by_id(kernel, agent_id, why).await;
                 Value::Null
             }
+            verbs::Call::Answer(a) => self.result(agent_id, kernel, a),
             // one of the program's verbs: forwarded as the call it was
             verbs::Call::Dynamic(c) => {
                 let mut payload = Map::new();
@@ -794,7 +1002,7 @@ impl Handler for PyAgentBundle {
                 if let Value::Object(args) = c.args {
                     payload.extend(args);
                 }
-                self.call(agent_id, kernel, &Value::Object(payload)).await
+                self.call(agent_id, kernel, Value::Object(payload)).await
             }
         };
         if reply.is_null() {
@@ -804,7 +1012,7 @@ impl Handler for PyAgentBundle {
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
-        stop_by_id(kernel, agent_id, format!("{}: deleted", agent_id.as_str()));
+        halt_by_id(kernel, agent_id, format!("{}: deleted", agent_id.as_str())).await;
         redraw::forget(agent_id, kernel);
         // an agent created again under this id starts with no run and no backoff
         runs(kernel)
@@ -822,16 +1030,19 @@ impl Handler for PyAgentBundle {
         Ok(())
     }
 
+    /// The kernel stops: the calls in flight are answered. The program's job ends with its
+    /// exec agent, whose own stop kills every job it runs.
     async fn on_shutdown(
         &self,
         agent_id: &AgentId,
         kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
-        stop_by_id(
-            kernel,
-            agent_id,
-            TEXTS.render("kernel_stopped", &[("id", agent_id.as_str())]),
-        );
+        if let Some(r) = run_of(kernel, agent_id) {
+            stop_run(
+                &r,
+                TEXTS.render("kernel_stopped", &[("id", agent_id.as_str())]),
+            );
+        }
         Ok(())
     }
 
@@ -841,15 +1052,10 @@ impl Handler for PyAgentBundle {
         task_id: &TaskId,
         kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
-        // the program's own task (relay / ops / wait) cancelled: the process goes too
+        // the program's own task cancelled: the job goes too
         if let Some(r) = run_of(kernel, agent_id) {
             if r.task_ids.lock().expect("task ids").contains(&task_id.0) {
-                stop_run(
-                    agent_id,
-                    &r,
-                    format!("{}: cancelled", agent_id.as_str()),
-                    false,
-                );
+                halt(kernel, &r, format!("{}: cancelled", agent_id.as_str())).await;
             }
         }
         Ok(())

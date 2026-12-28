@@ -1958,9 +1958,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fantastic-bundle",
- "fantastic-exec",
  "fantastic-kernel",
- "notify",
  "schemars 0.8.22",
  "serde",
  "serde_json",

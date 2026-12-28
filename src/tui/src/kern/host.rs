@@ -169,7 +169,7 @@ pub(crate) fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) ->
     // program (`command`, `verbs`, `renderer`, `folder`).
     reg.register(
         fantastic_py_agent::HANDLER_MODULE,
-        fantastic_py_agent::PyAgentBundle,
+        fantastic_py_agent::PyAgentBundle::default(),
     );
     reg.register(
         fantastic_mcp_client::HANDLER_MODULE,

@@ -50,8 +50,8 @@ before mount; `ctx.agent.reflect()` reads it again) and `ctx.fit({max_width?})`
       ctx.agent.call({type: "url"}).then((r) => ctx.body.firstChild.src = r.url);
     }
 
-`fa.send(target, payload)` calls another agent AS this agent (its grants decide) and
-returns the answer. Calls run on worker threads, so a handler may itself `send`:
+`fa.send(target, payload)` calls another agent AS the exec agent that runs the program
+(`fa.SELF_ID`; its grants decide) and returns the answer. Calls run on worker threads, so a handler may itself `send`:
 `serve(handlers)` runs one at a time, in order; `serve(handlers, concurrency=N)` runs up
 to N at once (each answered by its own rid), so a long verb does not hold the others
 back — handlers then guard any state they share. The kernel closing the channel ends
@@ -64,7 +64,13 @@ registered); `handler(payload)` runs for each, in order, on one events thread.
 
 Wire: frames `[4-byte BE length | kind | body]` on the inherited fd FANTASTIC_CTRL_FD —
 kind `T` UTF-8 JSON, kind `B` the io_bridge binary frame `[4-byte BE H | H-byte JSON
-header | raw body]` (header `_binary_path` names where the raw body belongs).
+header | raw body]` (header `_binary_path` names where the raw body belongs). The fd is
+the connector channel of the exec agent that runs the program: `serve` takes that agent's
+mail (`onmessage`), declares the mail verb `call` there (`declare_verbs`) and emits
+`{type: "hello", verbs}`; a call then comes as mail `{type: "call", rid, payload,
+reply_to}` and is answered by sending `{type: "result", rid, result}` to `reply_to`;
+`fa.emit(payload)` emits `{type: "event", payload}`, which the agent emits again as its
+own.
 """
 
 from __future__ import annotations
@@ -74,6 +80,7 @@ import os
 import queue
 import socket
 import struct
+import sys
 import threading
 import traceback
 
@@ -137,14 +144,18 @@ def send(target: str, payload: dict | None = None):
         rid = str(_rid[0])
     q: queue.Queue = queue.Queue()
     _pending[rid] = q
-    _write({"op": "send", "rid": rid, "target": target, "payload": payload or {}})
+    try:
+        _write({"op": "send", "rid": rid, "target": target, "payload": payload or {}})
+    except Exception:
+        _pending.pop(rid, None)
+        raise
     return q.get().get("data")
 
 
 def emit(payload: dict) -> None:
     """An event on this agent's inbox — its watchers see it, and so does the
     renderer's `ctx.agent.on`."""
-    _write({"op": "emit", "payload": payload})
+    _write({"op": "emit", "payload": {"type": "event", "payload": payload}})
 
 
 def watch(src: str, handler) -> None:
@@ -172,14 +183,40 @@ def _events_loop() -> None:
             traceback.print_exc()
 
 
+# the mail verb the program takes its calls by, declared on the exec agent that runs it
+_MAIL = {
+    "name": "call",
+    "description": "A call of the program agent, sent by it to its program.",
+    "inputSchema": {"type": "object"},
+}
+
+
+def _refused(answer) -> bool:
+    return isinstance(answer, dict) and answer.get("error") is not None
+
+
 def serve(handlers: dict, concurrency: int = 1) -> None:
     """Say hello with `handlers`' verbs, then answer every call until the kernel
     closes the channel (the renderer's `ctx.agent.call(payload)` among them), up to
     `concurrency` at once."""
     if concurrency < 1:
         raise ValueError("fantastic_agent: concurrency is at least 1")
-    _write({"op": "hello", "verbs": sorted(handlers)})
     calls: queue.Queue = queue.Queue()
+
+    def _hello() -> None:
+        # the mail verb first: a call is sent once the hello is seen
+        declared = send(SELF_ID, {"type": "declare_verbs", "verbs": [_MAIL]})
+        if _refused(declared):
+            sys.stderr.write(f"fantastic_agent: declare_verbs refused: {declared}\n")
+            sys.stderr.flush()
+            os._exit(1)
+        _write({"op": "emit", "payload": {"type": "hello", "verbs": sorted(handlers)}})
+
+    def _answer(m: dict, result) -> None:
+        sent = send(m.get("reply_to"), {"type": "result", "rid": m.get("rid"), "result": result})
+        if _refused(sent):
+            sys.stderr.write(f"fantastic_agent: result refused: {sent}\n")
+            sys.stderr.flush()
 
     def _worker() -> None:
         while True:
@@ -187,19 +224,20 @@ def serve(handlers: dict, concurrency: int = 1) -> None:
             payload = m.get("payload") or {}
             fn = handlers.get(payload.get("type"))
             missing = f"no verb {payload.get('type')!r}"
-            answer = {"op": "result", "rid": m.get("rid")}
             if fn is None:
-                _write({**answer, "result": {"error": missing, "reason": "unhandled"}})
+                _answer(m, {"error": missing, "reason": "unhandled"})
                 continue
             try:
-                _write({**answer, "result": fn(payload)})
+                _answer(m, fn(payload))
             except Exception as e:  # noqa: BLE001 — the raise is the answer
                 traceback.print_exc()
                 error = f"{payload.get('type')} raised {type(e).__name__}: {e}"
                 # a file name that is not UTF-8 in it is no text
                 error = error.encode("utf-8", "replace").decode("utf-8")
-                _write({**answer, "result": {"error": error}})
+                _answer(m, {"error": error})
 
+    _write({"op": "onmessage"})
+    threading.Thread(target=_hello, daemon=True).start()
     for _ in range(concurrency):
         threading.Thread(target=_worker, daemon=True).start()
     threading.Thread(target=_events_loop, daemon=True).start()
@@ -216,8 +254,10 @@ def serve(handlers: dict, concurrency: int = 1) -> None:
         except (ValueError, KeyError, IndexError, struct.error):
             continue
         op = m.get("op")
-        if op == "call":
-            calls.put(m)
+        if op == "inbox":
+            mail = m.get("payload") or {}
+            if mail.get("type") == "call":
+                calls.put(mail)
         elif op == "event":
             _events.put(m)
         elif op == "reply":
