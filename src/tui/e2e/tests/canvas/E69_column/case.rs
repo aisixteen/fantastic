@@ -76,7 +76,8 @@ async fn phone(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
         &format!("{tag}: one_row_of_columns"),
         num_of(&a, "y") == num_of(&b, "y") && num_of(&a, "x") < num_of(&b, "x") && num_of(&a, "width") >= COLUMN_MIN_W && num_of(&b, "width") >= COLUMN_MIN_W,
     );
-    r.set(&format!("{tag}: columns_in_the_canvas_order"), leaves == ["a", "b"]);
+    // the order of the columns is `one_row_of_columns` on the screen (a left of b); the dock's ids in
+    // the canvas's order are the unit tests' (`canvas_state.test.js`, #923)
     // the desktop half of canvas_kept reads a frame's place, which the column view does not draw:
     // here the canvas state alone, read after the columns were drawn (never written back)
     r.set(&format!("{tag}: canvas_kept (the state, after the column view)"), rig.rects(CANVAS).await?.get("a").map(|a| num_of(a, "x")) == Some(900.0));

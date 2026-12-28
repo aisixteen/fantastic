@@ -114,9 +114,11 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     let mut ok = ui.until(30.0, || ui.mode_is("fit")).await?;
     let names = canvas.view_modes().await?.join("|");
     ok &= names == "fit|col|spatial";
-    ok &= choose(&ui, "col").await? && choose(&ui, "spatial").await? && choose(&ui, "fit").await?;
-    r.set(&format!("{tag}: 1 fit at the start; the switch moves fit, col, spatial"), ok);
-    // 2: the browser keeps the choice
+    // ONE PRESS (#923): the switch is wired when a press moves the page; every mode pair is the unit
+    // tests' (`canvas_state.test.js`). The other two buttons are pressed in checks 2 and 8.
+    ok &= choose(&ui, "col").await?;
+    r.set(&format!("{tag}: 1 fit at the start; a press on the switch moves it to col"), ok);
+    // 2: the browser keeps the choice (one reload, #923: which mode is kept is the unit tests')
     let mut ok = choose(&ui, "spatial").await?;
     pg.open(&rig.url).await?;
     // a reload lays the page out again: the sidebar column draws beside the canvas and moves its
@@ -124,10 +126,6 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     ok &= ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
     ok &= ui.until(30.0, || ui.mode_is("spatial")).await?;
     ok &= modes(&ui).await?.0 == "spatial";
-    ok &= choose(&ui, "col").await?;
-    pg.open(&rig.url).await?;
-    ok &= ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
-    ok &= ui.until(30.0, || ui.mode_is("col")).await?;
     r.set(&format!("{tag}: 2 a reload keeps the choice"), ok);
     // the list shows the whole kernel (its Full switch): the agent fit shows, and the sidebar's own row, are rows then
     // the page was reloaded in step 2: the list is drawn again before its switch is pointed at

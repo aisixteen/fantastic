@@ -12,8 +12,8 @@ with its run (`wide: 1 …`). The WebKitGTK run is driven by its own probe (E88)
 
 | run | check | what |
 |---|---|---|
-| wide | 1 | the page starts in `fit`; the switch's buttons move it to `col`, `spatial`, `fit` (the pressed button and the canvas's `data-view` follow) |
-| wide | 2 | a reload keeps the choice (`spatial`, then `col`) |
+| wide | 1 | the page starts in `fit`; a press on the switch moves it to `col` (the pressed button and the canvas's `data-view` follow) |
+| wide | 2 | a reload keeps the choice (`spatial`) |
 | wide | 4 | fit: a click on `b` in the agents list shows `b` alone, filling the pane (less the switch's strip) |
 | wide | 5 | fit: hiding the kernels column then the agents column refits the agent to the wider pane; showing them again gives it back |
 | wide | 8 | the light and the dark skin: the fit agent draws and the switch's text is readable against the page |
@@ -25,3 +25,7 @@ hidden, and no sidebar is drawn (`sideHidden`, `canvas_state.js`), so there is n
 no agents list row and no column to hide; an info note says so.
 
 Every wait is an event of the page (a DOM state), never a beat.
+
+One wiring check per control (#923): the mode pairs and which choice a reload keeps are unit tests
+(`src/tui/web/canvas/tests/canvas_state.test.js`, `canvas_vm.test.js`, `view_mode.test.js`); the
+`spatial` button is pressed in check 2 and the `fit` button in check 8.
