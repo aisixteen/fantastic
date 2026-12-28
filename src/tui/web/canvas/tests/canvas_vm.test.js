@@ -476,3 +476,72 @@ test("under 768px Back hides the views the opened file showed, so the column's d
   w.vm.back();
   assert.deepEqual(w.kernel.sent("c", "hide"), []);
 });
+
+// A HIDDEN VIEW OPENED WHILE OLDER NEWS IS STILL ON ITS WAY: the page sent `show`, and a `state` asked for before it, or
+// a `frame` of the hide before it, still says hidden.
+const HIDDEN = { ...STATE, cells: [...STATE.cells, { id: "view:run.py", display_name: "run.py", handler_module: "h", has_renderer: true, place: { hidden: true } }], order: ["a", "b", "view:run.py"] };
+const withHidden = () => {
+  const kernel = fakeKernel({ replies: { reflect: (id) => ({ kind: "file", path: id.slice(5) }) } });
+  const { vm } = make({ kernel, width: 500 });
+  vm.took(HIDDEN);
+  const frame = (hidden) => kernel.emit("c", { type: "frame", cell: { ...HIDDEN.cells[2], place: { hidden } } });
+  const open = () => vm.openPath({ path: "run.py", among: ["run.py"] }, async () => "never");
+  return { kernel, vm, frame, open };
+};
+
+test("a state asked for before a file was opened does not close it, whichever answer comes first", async () => {
+  for (const showFirst of [false, true]) {
+    const { kernel, vm, open } = withHidden();
+    vm.reload();
+    await open();
+    assert.equal(vm.opened.value?.path, "run.py");
+    if (showFirst) kernel.resolve("show", { ok: true });
+    await flush();
+    kernel.resolve("state", HIDDEN);
+    await flush();
+    assert.equal(vm.opened.value?.path, "run.py", `the show answered ${showFirst ? "before" : "after"} the state`);
+    assert.equal(vm.model.value.cells.get("view:run.py").place.hidden, false);
+  }
+});
+
+test("a frame of the hide before it does not close a file opened again; a hide after it does", async () => {
+  const { kernel, vm, frame, open } = withHidden();
+  await open();
+  frame(true);
+  assert.equal(vm.opened.value?.path, "run.py");
+  frame(false);
+  kernel.resolve("show", { ok: true });
+  await flush();
+  // hidden by someone else, once the show is done
+  frame(true);
+  assert.equal(vm.opened.value, null);
+});
+
+test("a view the person hides while its show is on its way is hidden; a state asked for after the show is taken as it says", async () => {
+  const { kernel, vm, frame, open } = withHidden();
+  await open();
+  vm.controls.close("view:run.py", false);
+  frame(true);
+  assert.equal(vm.opened.value, null);
+  const b = withHidden();
+  await b.open();
+  b.kernel.resolve("show", { ok: true });
+  await flush();
+  b.vm.reload();
+  b.kernel.resolve("state", HIDDEN);
+  await flush();
+  assert.equal(b.vm.opened.value, null);
+  assert.equal(kernel.sent("c", "hide").length, 1);
+});
+
+test("a refused show holds against no news: the state asked for before it is taken as it says", async () => {
+  const { kernel, vm, open } = withHidden();
+  vm.reload();
+  await open();
+  kernel.resolve("show", { error: "refused" });
+  await flush();
+  kernel.resolve("state", HIDDEN);
+  await flush();
+  assert.equal(vm.opened.value, null);
+  assert.equal(vm.toasts.value.at(-1).text, "✕ refused");
+});
