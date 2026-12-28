@@ -576,7 +576,8 @@ async fn job_of(run: &Run) -> Option<i64> {
 /// its job ends: the program's `hello` (its verbs must be the record's), what it emits
 /// (`{type: "event", payload}`, emitted again on this agent) and the job's `job_done`.
 /// Everything else on that inbox (the calls made to the exec agent, its own telemetry)
-/// is not the program's. A job that ended on its own stops the run, settles its calls,
+/// is not the program's. A `job_done` is taken only when the exec agent's `tail` says the
+/// job no longer runs. A job that ended on its own stops the run, settles its calls,
 /// and is started again when the record says so ([`respawn`]).
 async fn relay(
     kernel: Arc<Kernel>,
@@ -600,10 +601,25 @@ async fn relay(
                 let Some(job) = job_of(&run).await else {
                     break None;
                 };
-                if item.payload.get("job_id").and_then(Value::as_i64) == Some(job) {
-                    let code = item.payload.get("exit_code").and_then(Value::as_i64);
-                    break Some((job, code.map(|c| c as i32)));
+                if item.payload.get("job_id").and_then(Value::as_i64) != Some(job) {
+                    continue;
                 }
+                // THE EXEC AGENT SAYS WHETHER THE JOB ENDED: a watcher is also shown the
+                // calls made to the agent it watches, so a `job_done` here may be a call
+                // someone made to the exec agent, not its own word. Its `tail` names the
+                // job's state; one that still runs has not ended.
+                let state = ask(
+                    &kernel,
+                    &exec,
+                    json!({"type": "tail", "job_id": job, "lines": 1}),
+                )
+                .await
+                .result;
+                if state.get("status").and_then(Value::as_str) == Some("running") {
+                    continue;
+                }
+                let code = item.payload.get("exit_code").and_then(Value::as_i64);
+                break Some((job, code.map(|c| c as i32)));
             }
             Some("hello") if *run.phase.borrow() == Phase::Starting => {
                 if let Err(why) = hello(&me, &declared, &item.payload) {

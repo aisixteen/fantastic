@@ -1590,3 +1590,89 @@ async fn an_exec_agent_that_runs_a_program_takes_no_second_one() {
     delete(&kernel, "rs_x2").await;
     delete(&kernel, "rs_x1").await;
 }
+
+/// THE HOST STOPS (its `shutdown` round): a call in flight is answered that the kernel
+/// stopped, and the program is gone with its exec agent's jobs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_stop_answers_the_call_in_flight_and_ends_the_program() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_hs", ECHO);
+    create(&kernel, "rs_hs", fields(&folder, verbs())).await;
+    let pid = echo_pid(&kernel, "rs_hs").await;
+    let k = Arc::clone(&kernel);
+    let slow = tokio::spawn(async move { call(&k, "rs_hs", json!({"type": "slow"})).await });
+    let run = run_of(&kernel, &AgentId::from("rs_hs")).unwrap();
+    wait_for(|| !run.pending.lock().unwrap().is_empty()).await;
+    kernel.shutdown_agents().await;
+    let out = tokio::time::timeout(Duration::from_secs(10), slow)
+        .await
+        .expect("the call in flight is answered")
+        .unwrap();
+    assert_eq!(out["reason"], "transport_closed", "{out}");
+    assert_eq!(out["error"], "rs_hs: the kernel stopped", "{out}");
+    assert!(gone(pid).await, "program {pid} still alive after the stop");
+}
+
+/// A `job_done` SOMEONE SENDS TO THE EXEC AGENT IS NOT ITS WORD: a watcher is shown the
+/// calls made to the agent it watches, so the program agent asks the exec agent whether
+/// the job ended. The program goes on, and its real end is still taken.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_done_sent_to_the_exec_agent_does_not_end_the_program() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_fj", ECHO);
+    create(&kernel, "rs_fj", fields(&folder, verbs())).await;
+    let pid = echo_pid(&kernel, "rs_fj").await;
+    let job = *run_of(&kernel, &AgentId::from("rs_fj"))
+        .unwrap()
+        .job
+        .borrow();
+    let forged = call(
+        &kernel,
+        "rs_fj_exec",
+        json!({"type": "job_done", "job_id": job, "exit_code": 0, "ok": true}),
+    )
+    .await;
+    assert_eq!(forged["reason"], "unhandled", "{forged}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let rf = call(&kernel, "rs_fj", json!({"type": "reflect"})).await;
+    assert_eq!(rf["program"], "running", "{rf}");
+    assert_eq!(echo_pid(&kernel, "rs_fj").await, pid);
+    let out = call(&kernel, "rs_fj", json!({"type": "die"})).await;
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("exited (code 3)"),
+        "{out}"
+    );
+    delete(&kernel, "rs_fj").await;
+}
+
+/// THE HOST'S LAST WALK ALONE (`on_shutdown`, after the `shutdown` round): a call still in
+/// flight then is answered that the kernel stopped. The walk frees nothing of the
+/// program's here: its process is its exec agent's job, and ends by that agent's own hook.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_last_walk_of_a_host_stop_answers_the_call_in_flight() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_hw", ECHO);
+    create(&kernel, "rs_hw", fields(&folder, verbs())).await;
+    echo_pid(&kernel, "rs_hw").await;
+    let k = Arc::clone(&kernel);
+    let slow = tokio::spawn(async move { call(&k, "rs_hw", json!({"type": "slow"})).await });
+    let id = AgentId::from("rs_hw");
+    let run = run_of(&kernel, &id).unwrap();
+    wait_for(|| !run.pending.lock().unwrap().is_empty()).await;
+    Handler::on_shutdown(&PyAgentBundle::default(), &id, &kernel)
+        .await
+        .unwrap();
+    let out = tokio::time::timeout(Duration::from_secs(2), slow)
+        .await
+        .expect("the call in flight is answered")
+        .unwrap();
+    assert_eq!(out["reason"], "transport_closed", "{out}");
+    assert_eq!(out["error"], "rs_hw: the kernel stopped", "{out}");
+    delete(&kernel, "rs_hw").await;
+}
