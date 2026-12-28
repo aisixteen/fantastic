@@ -166,6 +166,54 @@ async fn a_meta_bundle_is_refused_naming_the_field() {
     );
 }
 
+/// Boot with a folder `name` holding `manifest` beside a good one: the good one loads, and
+/// `name` resolves to nothing, no agent of it is made. → the error its catalog row carries.
+async fn refused_beside_a_good_one(name: &str, manifest: &[u8]) -> String {
+    let tmp = TempDir::new().unwrap();
+    let folder = tmp.path().join(".fantastic").join("bundles").join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("bundle.yaml"), manifest).unwrap();
+    let kernel = kernel_with_bundles(&tmp, &[("notes", NOTES)]).await;
+    let good = create(&kernel, json!({"id": "n1", "handler_module": "notes"})).await;
+    assert_eq!(good["id"], json!("n1"), "the other folder loads: {good}");
+    assert!(kernel.bundles.get(name).is_none(), "{name} is no bundle");
+    let r = create(&kernel, json!({"id": "x", "handler_module": name})).await;
+    assert!(
+        r.get("error").is_some() && kernel.resolve_target("x").is_none(),
+        "no agent of a refused bundle: {r}"
+    );
+    let rows = kernel.bundles.folder_rows();
+    let row = rows.iter().find(|r| r["name"] == json!(name)).unwrap();
+    row["error"].as_str().expect("its error").to_string()
+}
+
+/// A `bundle.yaml` that is there and cannot be read as text: the folder is refused with the
+/// read's own error.
+#[tokio::test]
+async fn a_folder_whose_manifest_cannot_be_read_is_refused_with_the_reads_error() {
+    let head = b"base: file_bridge.tools\nsentence: ";
+    let manifest = [&head[..], b"\xff\n"].concat();
+    assert_eq!(
+        refused_beside_a_good_one("unread", &manifest).await,
+        format!(
+            "bundles/unread: 'utf-8' codec can't decode byte 0xff in position {}: \
+             invalid start byte",
+            head.len()
+        )
+    );
+}
+
+/// A `bundle.yaml` that is no valid yaml: the folder is refused with the parser's words, the
+/// line among them.
+#[tokio::test]
+async fn a_folder_whose_manifest_is_no_yaml_is_refused_naming_the_line() {
+    assert_eq!(
+        refused_beside_a_good_one("torn", b"base: [file_bridge.tools\n").await,
+        "bundles/torn: bundle.yaml does not parse: \
+         did not find expected ',' or ']' at line 2, column 1"
+    );
+}
+
 #[tokio::test]
 async fn a_record_loaded_from_disk_inherits_like_a_create() {
     let tmp = TempDir::new().unwrap();
