@@ -15,7 +15,9 @@ passes).
 Checks: the store holds the same rows (same ids, same content) under the same
 `<guid>|<agent>` key after the restart; a second message reaches the model with the
 first pass in its request; the new rows get ids above the old maximum; the file is on
-disk and the store's `reflect` says durable and names the record's `path`. The checks
+disk and the store's `reflect` says durable and names the record's `path`. The provider's
+`usage` (#1321) shows after the restart the requests and tokens counted before it, with
+nothing yet under `usage_since_boot`, and pass two adds to both. The checks
 are listed in `probe.rs`'s header.
 
 NOT part of any CI run: coded, run by hand.
