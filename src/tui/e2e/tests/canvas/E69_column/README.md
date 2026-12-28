@@ -9,5 +9,6 @@ run. `narrow` (390 x 844) is the phone tab: `narrow: mobile_layout_made`, `narro
 (the first cell's column left of the second's; the dock's ids in the canvas's order are a unit test,
 `canvas_state.test.js`, #923), and `narrow: canvas_kept (the state, after the column view)` (the
 canvas state still holds `a` at x 900). `wide` (1400 x 900) is the desktop tab: `wide: canvas_kept` (the
-frame at the canvas rect). Each run ends with `<run>: cells_carry_no_geometry`. The `webkit` run is not
-driven here (E88 drives WebKitGTK).
+frame at the canvas rect). Each run ends with `<run>: cells_carry_no_geometry`. `webkit` (#926) is the
+desktop tab in a WebKitGTK window (Linux): the free canvas picked on the view switch (the window opens in
+the page's default view), then `webkit: canvas_kept`; a machine with no WebKitGTK window notes why.

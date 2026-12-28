@@ -286,23 +286,115 @@ fn css_str(s: &str) -> String {
     out
 }
 
+/// What the driver drives (#926): Chrome's page over CDP, or a WebKitGTK window over WebDriver.
+/// Every read is the page's own JS, the same in both; a click is each one's own real click.
+/// Input only CDP makes (a wheel, a drag, a key, a press at a point) is an error that says so
+/// in a WebKitGTK window: a probe runs those steps in its Chrome runs.
+#[derive(Clone, Copy)]
+enum Under<'p> {
+    Chrome(&'p Page),
+    WebKit(&'p crate::webdriver::WebKitGtk),
+}
+
+impl<'p> Under<'p> {
+    /// Chrome's page, for input only CDP makes (`what`).
+    fn chrome(&self, what: &str) -> crate::Result<&'p Page> {
+        match self {
+            Under::Chrome(pg) => Ok(pg),
+            Under::WebKit(_) => Err(format!(
+                "ui step `{what}` failed: it is Chrome's input (CDP), not made in a WebKitGTK window"
+            )
+            .into()),
+        }
+    }
+
+    async fn js(&self, expr: &str) -> crate::Result<Value> {
+        match self {
+            Under::Chrome(pg) => pg.js(expr).await,
+            Under::WebKit(wk) => wk.js(expr).await,
+        }
+    }
+
+    async fn until_fn<F, Fut>(&self, secs: f64, mut pred: F) -> crate::Result<bool>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = crate::Result<bool>>,
+    {
+        let Under::WebKit(_) = self else {
+            return self.chrome("until")?.until_fn(secs, pred).await;
+        };
+        let end = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
+        loop {
+            if pred().await? {
+                return Ok(true);
+            }
+            if std::time::Instant::now() >= end {
+                return Ok(false);
+            }
+            // NO EVENT: WebDriver pushes no page change; the page is asked again on this grain
+            // (as `WebKitGtk::until`)
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn cdp(&self, method: &str, params: Value) -> crate::Result<Value> {
+        self.chrome(method)?.cdp(method, params).await
+    }
+
+    async fn mouse(
+        &self,
+        typ: &str,
+        x: f64,
+        y: f64,
+        clicks: u32,
+        modifiers: u32,
+    ) -> crate::Result<()> {
+        self.chrome(typ)?.mouse(typ, x, y, clicks, modifiers).await
+    }
+
+    async fn click_at(&self, x: f64, y: f64) -> crate::Result<()> {
+        self.chrome("a press at a point")?.click_at(x, y).await
+    }
+
+    async fn enter(&self) -> crate::Result<()> {
+        self.chrome("Enter")?.enter().await
+    }
+}
+
 /// THE DRIVER over one page.
 #[derive(Clone, Copy)]
 pub struct Ui<'p> {
-    pg: &'p Page,
+    pg: Under<'p>,
 }
 
 impl<'p> Ui<'p> {
     /// The driver of `pg`.
     #[must_use]
     pub fn new(pg: &'p Page) -> Self {
-        Ui { pg }
+        Ui {
+            pg: Under::Chrome(pg),
+        }
+    }
+
+    /// The driver of a WebKitGTK window (#926): the reads and the clicks; a step that needs
+    /// Chrome's input fails, naming itself.
+    #[must_use]
+    pub fn webkit(wk: &'p crate::webdriver::WebKitGtk) -> Self {
+        Ui {
+            pg: Under::WebKit(wk),
+        }
     }
 
     /// The page under the driver (its waits, logs and keyboard).
+    ///
+    /// # Panics
+    /// The driver is over a WebKitGTK window ([`Ui::webkit`]): it has no CDP page.
     #[must_use]
     pub fn page(&self) -> &'p Page {
-        self.pg
+        match self.pg {
+            Under::Chrome(pg) => pg,
+            Under::WebKit(_) => panic!("a WebKitGTK window has no CDP page"),
+        }
     }
 
     /// Run `body` (an expression over [`js::PRELUDE`]) as step `step`.
@@ -486,7 +578,18 @@ impl<'p> Ui<'p> {
     /// The page has no hook (a release build's page has none: the error says so), or its answer
     /// is not the page's `PageState` shape.
     pub async fn state(&self) -> crate::Result<crate::browser::page_hook::PageState> {
-        crate::browser::page_hook::page_state(self.pg).await
+        match self.pg {
+            Under::Chrome(pg) => crate::browser::page_hook::page_state(pg).await,
+            Under::WebKit(wk) => {
+                let v = wk
+                    .js("window.__fantastic ? window.__fantastic.state() : null")
+                    .await?;
+                if v.is_null() {
+                    return Err("ui step `the page state` failed: no window.__fantastic in the WebKitGTK window".into());
+                }
+                crate::browser::page_hook::PageState::parse(&v)
+            }
+        }
     }
 
     /// The frames the page draws now, read from the debug page hook (#922: not the DOM), sorted.
@@ -514,7 +617,21 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// The hook never came (the error says why it may be missing), or the page's.
     pub async fn hooked(&self, secs: f64) -> crate::Result<()> {
-        crate::browser::page_hook::hooked(self.pg, secs).await
+        match self.pg {
+            Under::Chrome(pg) => crate::browser::page_hook::hooked(pg, secs).await,
+            Under::WebKit(_) => {
+                let there = || async {
+                    Ok(crate::value::truthy(
+                        &self.pg.js(crate::browser::page_hook::PRESENT).await?,
+                    ))
+                };
+                if self.pg.until_fn(secs, there).await? {
+                    Ok(())
+                } else {
+                    Err(format!("ui step `the page hook` failed: no window.__fantastic after {secs} s in the WebKitGTK window").into())
+                }
+            }
+        }
     }
 
     /// Answer the page's own questions (`window.prompt`) with `answers`, in order, and keep each question asked ([`Ui::prompts_asked`]); once the answers are used up, a question is answered with nothing (cancelled).
@@ -555,6 +672,10 @@ impl<'p> Ui<'p> {
     /// A real left click at the centre of what `path` reaches, once [`js::PRELUDE`]'s `hit`
     /// says the click lands on it.
     async fn click(&self, step: &str, path: &[Q]) -> crate::Result<()> {
+        // a WebKitGTK window: the same `hit`, then the window's own element click
+        if let Under::WebKit(wk) = self.pg {
+            return wk.click(step, path).await;
+        }
         let at = self
             .run(step, &format!("hit(one({}))", js_path(path)))
             .await?;
@@ -858,6 +979,10 @@ impl<'p> Part<'p> {
     /// # Errors
     /// Absent, or the page's.
     pub async fn hover(&self) -> crate::Result<()> {
+        // a WebKitGTK window: the window's own pointer move onto it
+        if let Under::WebKit(wk) = self.ui.pg {
+            return wk.hover(&format!("hover {}", self.name), &self.path).await;
+        }
         let r = self
             .rect()
             .await?

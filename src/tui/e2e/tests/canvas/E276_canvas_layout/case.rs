@@ -7,9 +7,10 @@
 //! click on a control (a real mouse click at its box) hides or shows that column alone; the
 //! canvas's box takes the freed width. Both skins (`day`, `dark`) draw the lists. A kernel that
 //! dials in is a row of the kernels list; a click on it says `select_kernel` on the page bus.
-//! It runs once in each Chrome run its registry tag lists (#926): wide drives the columns; narrow
+//! It runs once in each run its registry tag lists (#926): wide drives the columns; narrow
 //! (under the 768px breakpoint) draws no sidebar beside the canvas, so it holds the canvas edge to
-//! edge, and its `lists` button opens the sidebar over the column and closes it (#1288).
+//! edge, and its `lists` button opens the sidebar over the column and closes it (#1288); webkit
+//! drives the columns, the skins and the kernel row in a WebKitGTK window (Linux), by the same driver.
 //! THE FIRST CASE OF ITS GROUP (#925): this folder's `probe.rs` runs E276, E277 and E278 on one
 //! launch; this case's chats are seeded at that launch, and the reset after it deletes them.
 
@@ -18,7 +19,8 @@ use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::{Ui, Q};
-use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
+use fantastic_e2e::webdriver::{self, WebKitGtk};
 use fantastic_e2e::ws::PeerKernel;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -27,6 +29,11 @@ use serde_json::{json, Map, Value};
 pub const ID: &str = "E276";
 
 const CANVAS: &str = "canvas_root";
+/// The narrow run's guest (check 7c): a chat on the garage sub-canvas, so no cell of the main canvas.
+const GUEST: &str = "g276";
+/// The sub-canvas the guest is made on (the blueprint's).
+const GARAGE: &str = "canvas_garage";
+
 /// The guid of the kernel that dials in (check 10): a kernel names its own.
 const PEER: &str = "e276peer";
 
@@ -84,6 +91,42 @@ async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool
 async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run, width: f64) -> Result<()> {
     let tag = &format!("{ID}: {}", run.name());
     let ui = &Ui::new(pg);
+    columns(rig, ui, r, info, tag, width).await?;
+    scroll_kept(rig, ui, r, info, tag).await?;
+    kernel_click(rig, ui, r, info, tag).await
+}
+
+/// The webkit run (#926): the same page in a WebKitGTK window at the run's viewport, driven by
+/// the same driver (its reads, the window's own clicks): the columns and their controls (1-5), the
+/// skins (6) and the kernel row (10). A machine with no WebKitGTK window notes why.
+async fn webkit(rig: &mut Rig, cfg: &Config, r: &mut Checks, info: &mut Map<String, Value>, run: Run) -> Result<()> {
+    let tag = &format!("{ID}: {}", run.name());
+    if let Some(why) = webdriver::no_window() {
+        info.insert(format!("{tag} run"), json!(format!("not run: {why}")));
+        return Ok(());
+    }
+    let (w, h) = cfg.viewport(run);
+    let mut wk = WebKitGtk::start(&rig.url, w, h, &rig.art).await?;
+    let res: Result<()> = async {
+        let ui = &Ui::webkit(&wk);
+        info.insert(format!("{tag} ua"), json!(wk.ua));
+        // the page's width, as the window gave it
+        let width = wk.js("innerWidth").await?.as_f64().unwrap_or(f64::NAN);
+        info.insert(format!("{tag} viewport"), wk.js("[innerWidth, innerHeight]").await?);
+        columns(rig, ui, r, info, tag, width).await?;
+        kernel_click(rig, ui, r, info, tag).await
+    }
+    .await;
+    wk.close().await;
+    let log = wk.logs();
+    info.insert(format!("{tag} webkitgtk_log"), json!(&log[log.len().saturating_sub(6)..]));
+    res?;
+    info.insert(format!("{tag} not here"), json!("check 9 (the list's scroll under a wheel) is the wide run's: a wheel is Chrome's input; 7 is the narrow run's; 8 is not judged: WebDriver reads no page console"));
+    Ok(())
+}
+
+/// Checks 1-6: the columns, their controls and the skins, on the page under `ui`.
+async fn columns(rig: &Rig, ui: &Ui<'_>, r: &mut Checks, info: &mut Map<String, Value>, tag: &str, width: f64) -> Result<()> {
     ui.until(30.0, || async { ui.canvas().present().await }).await?;
     // 1: both lists draw, kernels then agents, left of the canvas
     r.set(&format!("{tag}: 1 the page draws kernels and agents, both lists drawn"), ui.until(30.0, || async { drawn(ui).await }).await?);
@@ -130,8 +173,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     let dark = skin_ok(ui, rig, "dark", false).await?;
     info.insert(format!("{tag} skins"), json!({"day": light, "dark": dark}));
     r.set(&format!("{tag}: 6 both skins draw the lists with readable controls"), light && dark);
-    scroll_kept(rig, ui, r, info, tag).await?;
-    kernel_click(rig, ui, r, info, tag).await
+    Ok(())
 }
 
 /// 10 (#923): a kernel that dials in (as a `ws_bridge` leg does) is a row of the kernels list; a
@@ -250,21 +292,26 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: R
         &format!("{tag}: 7b its lists button opens the kernels and agents lists over the column (the canvas still edge to edge) and closes them"),
         offered && opened && closed,
     );
-    // 7c (#1288): a guest (an agent that is no cell of this canvas, `files`) picked in the lists opened
-    // over the column (a real click) opens AS the column, under the switch's strip, and the lists close
+    // 7c (#1288): a guest (an agent that is no cell of this canvas: the chat `GUEST`, made on the
+    // garage sub-canvas) picked in the lists opened over the column (a real click) opens AS the
+    // column, under the switch's strip, and the lists close. The guest is an agent the page draws:
+    // its view is waited for, so what the page says while it mounts is in check 8's log. (A row
+    // the page's leg holds no line on, `files`, draws its name and the refusal, and logs it.)
     let mut guest = false;
     if offered {
         button.click().await?;
-        let row = ui.agents_list().row("files");
+        let row = ui.agents_list().row(GUEST);
         if ui.until(10.0, || async { row.shown().await }).await? {
             row.click().await?;
-            let frame = ui.cell("files").frame();
+            let frame = ui.cell(GUEST).frame();
             let drawn = ui
                 .until(10.0, || async { Ok(frame.shown().await? && !ui.sidebar().toggle("kernels").shown().await?) })
                 .await?;
             let at = frame.rect().await?;
             info.insert(format!("{tag} guest column"), json!(rounded(at)));
-            guest = drawn && at.is_some_and(|f| f.x.round() == 0.0 && (f.w - vp.width).abs() <= 1.0);
+            let view = ui.until(20.0, || async { ui.chat_of(GUEST).drawn().await }).await?;
+            info.insert(format!("{tag} guest view drawn"), json!(view));
+            guest = drawn && view && at.is_some_and(|f| f.x.round() == 0.0 && (f.w - vp.width).abs() <= 1.0);
         }
     }
     r.set(
@@ -281,11 +328,17 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: R
 /// THE CASE (#925): each run its group's registry entry lists, on the group's host. Its chats (enough that the
 /// agents list scrolls) were seeded as records at the group's launch.
 pub async fn case(w: &mut World) -> Result<()> {
-    let World { rig, r, info, test, .. } = w;
+    let World { rig, r, info, test, made, .. } = w;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    // the narrow run's guest: the group's reset deletes it (`made`)
+    let guest = rig.page_call(CANVAS, GARAGE, chat_named(GUEST)).await?;
+    if let Some(e) = guest.get("error") {
+        return Err(format!("{GARAGE} create {GUEST}: {e}").into());
+    }
+    made.push((GARAGE.to_string(), GARAGE.to_string(), GUEST.to_string()));
     for run in ui_registry::runs_of(&cfg, &all, test)? {
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{ID}: {} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+        if cfg.driver(run) == Driver::Webkitgtk {
+            webkit(rig, &cfg, r, info, run).await?;
             continue;
         }
         let width = f64::from(cfg.viewport(run).0);

@@ -4,9 +4,10 @@
 //!
 //! Why whole product: the page's width, under or over 768px, changes the layout of the same cells in a real browser, and the records stay free of geometry.
 //!
-//! It runs once in each Chrome run its registry tag lists (#926), and the check names carry the
+//! It runs once in each run its registry tag lists (#926), and the check names carry the
 //! run: `wide` (1400 x 900) is the desktop tab, the frames at the canvas rects; `narrow`
-//! (390 x 844, col forced) is the phone tab, the columns of one dock. Each run reads the records
+//! (390 x 844, col forced) is the phone tab, the columns of one dock; `webkit` is the desktop tab
+//! in a WebKitGTK window (Linux), the free canvas picked on the view switch. Each run reads the records
 //! after its page (no layout writes geometry back), and the narrow run reads the canvas state
 //! after the column view was drawn (the column view is never written back).
 //!
@@ -20,7 +21,8 @@ use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{with, Rig, GEOMETRY};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
+use fantastic_e2e::webdriver::{self, WebKitGtk};
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
@@ -98,6 +100,39 @@ async fn desktop(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
     Ok(())
 }
 
+/// The webkit run (#926): the desktop tab in a WebKitGTK window at the run's viewport, by the same
+/// driver. The window opens in the page's own default view (fit); a click on the view switch makes
+/// it the free canvas, where the frames stand at the canvas rects. A machine with no WebKitGTK
+/// window notes why; whether the page was opened.
+async fn webkit(rig: &Rig, cfg: &Config, r: &mut Checks, info: &mut Map<String, Value>, run: Run, tag: &str) -> Result<bool> {
+    if let Some(why) = webdriver::no_window() {
+        info.insert(format!("{tag} run"), json!(format!("not run: {why}")));
+        return Ok(false);
+    }
+    let (w, h) = cfg.viewport(run);
+    let mut wk = WebKitGtk::start(&rig.url, w, h, &rig.art).await?;
+    let res: Result<()> = async {
+        let ui = Ui::webkit(&wk);
+        info.insert(format!("{tag} ua"), json!(wk.ua));
+        let canvas = ui.canvas();
+        ui.until(30.0, || canvas.present()).await?;
+        ui.canvas().switch("spatial").click().await?;
+        ui.until(20.0, || async { Ok(ui.frames().await?.len() == 2) }).await?;
+        let list = ui.agents_list();
+        ui.until(20.0, || list.shown()).await?;
+        // WebDriver says nothing of a settled page: the frame's place is read until it is the canvas rect
+        ui.until(10.0, || async { Ok(nums(&left_top(&ui, "a").await?, 2) == [900.0, 100.0]) }).await?;
+        let desk_a = left_top(&ui, "a").await?;
+        info.insert(format!("{tag} desk_a"), desk_a.clone());
+        r.set(&format!("{tag}: canvas_kept"), nums(&desk_a, 2) == [900.0, 100.0] && rig.rects(CANVAS).await?.get("a").map(|a| num_of(a, "x")) == Some(900.0));
+        Ok(())
+    }
+    .await;
+    wk.close().await;
+    res?;
+    Ok(true)
+}
+
 /// The records carry no geometry (neither the seed's keys nor the old ones).
 fn no_geometry(rig: &Rig, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) {
     let records: Vec<Value> = ["a", "b"].iter().map(|id| rig.host_record(id).unwrap_or_else(|| json!({}))).collect();
@@ -118,8 +153,10 @@ pub(super) async fn case(w: &mut super::World) -> Result<()> {
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     for run in ui_registry::runs_of(&cfg, &all, TEST)? {
         let tag = format!("{ID}: {}", run.name());
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+        if cfg.driver(run) == Driver::Webkitgtk {
+            if webkit(rig, &cfg, r, info, run, &tag).await? {
+                no_geometry(rig, r, info, &tag);
+            }
             continue;
         }
         let rp = rig.run_page(&cfg, run, &[]).await?;
