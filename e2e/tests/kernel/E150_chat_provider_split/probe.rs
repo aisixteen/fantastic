@@ -21,6 +21,11 @@
 //!      dials the first through a `ws_bridge` (as E118): the chat names it `<guid>|<id>`, the second
 //!      kernel's bridge is the leg that serves the call there, and the pass completes through it.
 //!
+//!   5. no model (team #524, #1320), the servers listing none: a `complete` with no model on a
+//!      provider whose record holds a `model` is refused in words that name that unused `model` and
+//!      the field to set; a chat that names none on a provider that names none says `no_model` in
+//!      its `status` after that pass, and no more once the chat names a model.
+//!
 //! Every line is the caller's own `can`; nothing is written on a target.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel, KernelSpec};
@@ -44,6 +49,9 @@ const NO_GRANT: &str = "chat_no_grant";
 const HOLDS_LINE: &str = "chat_holds_line";
 const CAPPED: &str = "chat_capped";
 const MID: &str = "mid";
+const NO_MODEL_PROV: &str = "prov_no_model";
+const NO_MODEL_AI: &str = "chat_no_model";
+const NAMELESS_PROV: &str = "prov_names_none";
 const REMOTE_AI: &str = "chat_remote";
 const REMOTE_PROV: &str = "prov_far";
 const BRIDGE: &str = "br";
@@ -121,6 +129,64 @@ fn messages(p: &fantastic_e2e::mocks::Request) -> String {
 }
 
 /// Part 4: the provider on a SECOND kernel, reached through a `ws_bridge`.
+/// 5. No model, on providers with no `default_model` whose server lists no model (a Responses
+/// server: it has no `/v1/models`). (a) A `complete` that names none, on a provider whose record
+/// holds a `model`: refused, and the refusal says that `model` is not used for this and which
+/// field to set. (b) A chat that names none, on a provider that names none: its pass ends for
+/// want of a model and its `status` says `no_model` from then on (not before the pass), and no
+/// more once its record names a model.
+async fn no_model(hk: &HostKernel, c: &mut Checks) -> Result<()> {
+    let mn = Mock::start(fantastic_e2e::mocks::Provider::Responses, "mock-none").await?;
+    let out = no_model_steps(hk, c, &mn).await;
+    mn.stop();
+    out
+}
+
+async fn no_model_steps(hk: &HostKernel, c: &mut Checks, mn: &Mock) -> Result<()> {
+    let endpoint = mn.url().trim_end_matches("/responses").to_string();
+    // (a) the refusal: a provider whose record holds a `model`, asked to `complete` with none
+    let rec = hk
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": NO_MODEL_PROV,
+                       "endpoint": endpoint, "model": MODEL_A, "context_window": 262144, "max_tokens": 8192,
+                       "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory",
+                       "can": {"memory": all()}}))
+        .await?;
+    c.need(rec["id"] == NO_MODEL_PROV, format!("create provider {NO_MODEL_PROV}: {}", short(&rec, 160)));
+    let got = hk.send(NO_MODEL_PROV, json!({"type": "complete", "rid": "e150", "messages": [{"role": "user", "content": "hi"}]})).await?.data.to_string();
+    c.need(got.contains("complete: no model") && got.contains("its `model` is not used for this: set `default_model`"),
+           format!("a `complete` with no model is refused, and the refusal says the provider's own `model` is not used and which field to set: {}", got.chars().take(400).collect::<String>()));
+    c.need(mn.pass_count() == 0, format!("no request reached the server: {}", mn.pass_count()));
+    // (b) `status`: a chat that names no model, on a provider that names none either
+    let rec = hk
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": NAMELESS_PROV,
+                       "endpoint": endpoint, "context_window": 262144, "max_tokens": 8192,
+                       "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory",
+                       "can": {"memory": all()}}))
+        .await?;
+    c.need(rec["id"] == NAMELESS_PROV, format!("create provider {NAMELESS_PROV}: {}", short(&rec, 160)));
+    chat(hk, c, NO_MODEL_AI, NAMELESS_PROV, "", json!({NAMELESS_PROV: complete()}), "rest").await?;
+    let before = hk.send(NO_MODEL_AI, json!({"type": "status"})).await?.data;
+    c.need(before.get("no_model").is_none(), format!("before any pass `status` says nothing of a model: {}", short(&before, 200)));
+    let out = hk.send(NO_MODEL_AI, json!({"type": "send", "client_id": "cli", "text": "Say anything."})).await?;
+    c.need(!truthy(&out["error"]), format!("the chat accepts a send: {}", short(&out, 160)));
+    let mut status = Value::Null;
+    let end = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < end {
+        status = hk.send(NO_MODEL_AI, json!({"type": "status"})).await?.data;
+        if status["no_model"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    c.need(status["no_model"] == true, format!("after the pass that ended for want of a model `status` says no_model: {} · history: {}", short(&status, 300), history_text(hk, NO_MODEL_AI).await?.chars().take(500).collect::<String>()));
+    c.need(mn.pass_count() == 0, format!("no request reached the server: {}", mn.pass_count()));
+    // the chat's record names a model: what the last pass lacked is not said of it any more
+    let r = hk.send(&hk.root_id, json!({"type": "update_agent", "id": NO_MODEL_AI, "model": MODEL_A})).await?;
+    let after = hk.send(NO_MODEL_AI, json!({"type": "status"})).await?.data;
+    c.need(r["updated"] == true && after.get("no_model").is_none(), format!("once the chat names a model `status` says it no more: {}", short(&after, 200)));
+    Ok(())
+}
+
 async fn across_the_bridge(spec: &KernelSpec, hk: &HostKernel, c: &mut Checks) -> Result<()> {
     let mfar = Mock::vllm(MODEL_FAR).await?;
     let pwork = oslayer::mkdtemp("e2e-split-far-")?;
@@ -261,6 +327,10 @@ async fn steps(spec: &KernelSpec, hk: &HostKernel, ma: &Mock, mb: &Mock, c: &mut
            format!("the cap: {MID} holds no line on {PROV}, so a child holding one is refused at its birth: {}",
                    short(&capped.data, 200)));
     c.need(ma.pass_count() == 2, format!("the capped chat never reached the server: {} in all", ma.pass_count()));
+
+    // ── 5 · no model for a pass (team #524, #1320) ──
+    println!("\n── 5 · no model ──");
+    no_model(hk, c).await?;
 
     // ── 4 · the provider on another kernel, across the bridge ──
     println!("\n── 4 · across the bridge ──");

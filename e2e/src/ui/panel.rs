@@ -373,6 +373,21 @@ impl<'p> Ui<'p> {
         }
     }
 
+    /// How the picture in agent `id`'s file view is drawn into its box (its computed `object-fit`).
+    ///
+    /// # Errors
+    /// The page's; no picture there.
+    pub async fn picture_fit(&self, id: &str) -> crate::Result<String> {
+        let v = self
+            .cell(id)
+            .body()
+            .eval("(b) => getComputedStyle(b.shadowRoot.querySelector('img')).objectFit")
+            .await?;
+        v.as_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("ui step `picture_fit {id}` failed: {v}").into())
+    }
+
     /// Where the picture in agent `id`'s file view stands: its width on the screen, how far into it
     /// (across, down) the point `part` of its pane is, the pane's scroll (left, top), the pane
     /// (x, y, width, height).

@@ -280,6 +280,10 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
         let twice = || async { Ok(looks().await.is_ok_and(|(w, page)| (w / was - 2.0).abs() < 0.02 && (page - 1.0).abs() < 1e-9)) };
         r.set("p4 a touchpad's pinch over the picture zooms it, not the page", pg.until_fn(10.0, twice).await?);
         info.insert("p4".into(), json!([was, looks().await?]));
+        // #1398: zoomed, the picture is given both its sides and fills that box (fitted into it again, WebKit draws a large one stretched)
+        let fit = ui.picture_fit(PIC).await?;
+        r.set("p4b the zoomed picture fills the box its zoom gives it", fit == "fill");
+        info.insert("p4b".into(), json!(fit));
         // further by the wheel with Ctrl that Chrome makes of a pinch: in the middle until the picture is larger than the pane, which
         // scrolls then, and at a point off it
         let place = || ui.picture_place(PIC, 0.3);

@@ -48,7 +48,7 @@ select is the AI's `update_agent {id: prev_follow, path}`.
     picture; both files rewritten on disk, each view draws the new one with no reload.
     p4-p7: a touchpad's pinch zooms what the view shows and leaves the page as it is. The picture by
     Chrome's own pinch: closed to half the size it opens at it stays in the middle of its pane, and opened
-    again it is that size (p4a, #1399); past the pane too: the pane scrolls, the spot under the pointer stays there,
+    again it is that size (p4a, #1399); zoomed, it fills the box the zoom gives it (p4b, #1398: its `object-fit` is `fill`); past the pane too: the pane scrolls, the spot under the pointer stays there,
     and a picture written over it is drawn at that zoom and that place. The PDF by the gesture events
     Safari sends, made by the test: its viewer is drawn twice as large, then half as large with the
     room to fill the pane (Chrome's viewer takes a pinch itself). Then both are hidden again.
