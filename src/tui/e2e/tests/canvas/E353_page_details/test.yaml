@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. Scripted: a stub vLLM model (no key, no GPU).
+id: page_details
+group: canvas
+title: "small promises of the canvas page on one launch: a chat with several pages of old rows opens at its newest message (#217); an exec job's end message in a chat is a muted row with its result laid out (#983); an agent at work that reports the phase it already has keeps its row in the agent list (#989); the icon the page's head links is an image (#984); a part of the sidebar the person hid is still hidden once the page draws the sidebar again (#1251); the folders open in a file tree are open after a reload, a deleted one is not (#222)"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 600   # the cases' budgets together (#925): newest 150, finished 90, steady 120, icon 60, hidden 60, folders 120
+env: {}
+cases: [E353_newest, E353_finished, E353_steady, E353_icon, E353_hidden, E353_folders]

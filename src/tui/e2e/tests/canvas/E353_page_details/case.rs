@@ -1,0 +1,574 @@
+//! E353 page_details — the cases of the group `probe.rs` runs (#351). Each reads one small promise of the
+//! canvas page from what the page drew, and names its checks `<case id>: <check>`.
+//!
+//! E353_newest (#217): a chat whose rows fill several pages of its history is opened: the view stands at its
+//! newest message. The rows are messages sent to the chat before any page is open.
+//!
+//! E353_finished (#983): a chat runs a command through an exec agent; the message the exec agent sends it when the
+//! command has ended is a muted row with its result laid out, beside the person's own bubble.
+//!
+//! E353_steady (#989): the model's server is out for a while, so a chat at work says `retrying` once per try. Each of those
+//! reaches the page, and the chat's row in the agent list stays the very element it was, so its animation runs on.
+//!
+//! E353_icon (#984): the page's head links an icon, and the link answers with an image the browser decodes.
+//!
+//! E353_hidden (#1251): the person hides a part of the sidebar, then the canvas says its `redraw` of the sidebar, as it does
+//! when a renderer came again: the page draws the sidebar anew, without a reload, and the part is still hidden.
+//!
+//! E353_folders (#222): two folders are open in a file tree when the page is reloaded: the same two are open. One of them
+//! is deleted while the page is away: the other is open, the deleted one is not there, and the page logs no error.
+
+use fantastic_e2e::browser::canvas::{emit_on, CANVAS};
+use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
+use fantastic_e2e::browser::reset;
+use fantastic_e2e::browser::rig::{chat_pair, with, Rig, FOLDER};
+use fantastic_e2e::cdp::Page;
+use fantastic_e2e::kernel_fx;
+use fantastic_e2e::mocks::{newest_message, Mock, Plan};
+use fantastic_e2e::ui::Ui;
+use fantastic_e2e::Result;
+use serde_json::{json, Map, Value};
+use std::time::Duration;
+
+/// The chat of [`newest`].
+const LONG: &str = "chat_e353_long";
+/// The chat of [`finished`], and the exec agent it may run one command through.
+const RUNS: &str = "chat_e353_runs";
+const EXEC: &str = "e353_exec";
+/// What that command prints.
+const PRINTS: &str = "e353-the-job-ran";
+/// The person's message that has [`RUNS`] start it.
+const RUN_IT: &str = "e353 run the command";
+/// The chat of [`steady`], how many of its requests the model's server refuses, and what its row says meanwhile.
+const TRIES: &str = "chat_e353_tries";
+const REFUSED: u32 = 3;
+const RETRYING: &str = "retrying";
+/// The sidebar, the part of it [`hidden`] hides, and the one it leaves.
+const SIDEBAR: &str = "sidebar";
+const HIDDEN: &str = "kernels";
+const LEFT: &str = "agents";
+/// The file tree of [`folders`], and the folders of the project it shows: two are opened, the second of them is deleted
+/// later, and the third stays closed.
+const TREE: &str = "e353_tree";
+const STAYS: &str = "e353_alpha";
+const GOES: &str = "e353_beta";
+const CLOSED: &str = "e353_gamma";
+/// Where every chat stands: one is shown at a time.
+const AT: [i64; 4] = [300, 200, 440, 520];
+/// How many rows the view asks its chat's history for (`historyTail`'s `keep`, `chat_renderer.js`).
+const KEEP: i64 = 300;
+/// How many pages of the history the old rows fill at least.
+const PAGES: usize = 3;
+/// The newest message, and what the model answers it.
+const LAST: &str = "e353 the last question";
+const ANSWER: &str = "e353 the last answer";
+
+/// The cells of case `id`, the only ones its page shows.
+pub fn shown(id: &str) -> &'static [&'static str] {
+    match id {
+        "E353_newest" => &[LONG],
+        "E353_finished" => &[RUNS],
+        "E353_steady" => &[TRIES],
+        _ => &[],
+    }
+}
+
+/// Chat `id` on the stub at `url`, with `lines` of its own and `fields` over its record: its
+/// cell, and its provider beneath it.
+fn chat(url: &str, id: &str, lines: Value, fields: Value) -> (Value, (String, Value)) {
+    let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": url, "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
+    let map = |v: Value| v.as_object().cloned().unwrap_or_default();
+    let (cell, provider) = chat_pair(&map(plug), id, &map(lines), None);
+    let at = json!({"x": AT[0], "y": AT[1], "w": AT[2], "h": AT[3]});
+    (
+        with(with(cell, fields), at),
+        (format!("{FOLDER}/agents/{id}"), provider),
+    )
+}
+
+/// What the launch seeds: the chats' cells, and the agents beneath them.
+pub fn seeds(url: &str) -> (Vec<Value>, Vec<(String, Value)>) {
+    let chats = [
+        chat(url, LONG, json!({}), json!({})),
+        chat(url, RUNS, json!({EXEC: {"call": ["start"]}}), json!({})),
+        chat(url, TRIES, json!({}), json!({"transport_retries": REFUSED})),
+    ];
+    let (mut cells, agents): (Vec<_>, Vec<_>) = chats.into_iter().unzip();
+    cells.push(json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^echo {PRINTS}$")]}));
+    (cells, agents)
+}
+
+/// The case `id` on the group's host: its page is closed with the origin's storage cleared.
+///
+/// # Errors
+/// A page or a call failed, or a state the case starts from never came.
+pub async fn case(
+    id: &str,
+    rig: &mut Rig,
+    stub: &Mock,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    let mut page = 0;
+    match id {
+        "E353_newest" => page = fill(rig, stub, info).await?,
+        "E353_folders" => tree(rig).await?,
+        _ => {}
+    }
+    let url = rig.url.clone();
+    let rp = rig.page(1600, 1000, &[]).await?;
+    let res = match id {
+        "E353_newest" => newest(&rp, page, r, info).await,
+        "E353_finished" => finished(stub, &rp, r, info).await,
+        "E353_steady" => steady(stub, &url, &rp, r, info).await,
+        "E353_icon" => icon(&rp, r, info).await,
+        "E353_hidden" => hidden(rig.port, &rp, r, info).await,
+        "E353_folders" => folders(rig, &rp, r, info).await,
+        other => Err(format!("{other}: no such case in this group").into()),
+    };
+    reset::clear_page(rig, rp).await?;
+    res
+}
+
+/// Whether chat `id` has no pass under way, within 60 s.
+async fn rests(rig: &Rig, id: &str) -> Result<bool> {
+    kernel_fx::until(Duration::from_secs(60), || async {
+        let st = rig.cell_call(id, json!({"type": "status"})).await?;
+        Ok(st["generating"] == json!(false))
+    })
+    .await
+}
+
+/// The history of [`LONG`], page by page as its view reads it, the newest page first: each page's rows.
+async fn pages(rig: &Rig) -> Result<Vec<Vec<Value>>> {
+    let mut out: Vec<Vec<Value>> = Vec::new();
+    let mut ask = json!({"type": "history", "limit": KEEP});
+    loop {
+        let got = rig.cell_call(LONG, ask).await?;
+        let rows = got["rows"]
+            .as_array()
+            .ok_or_else(|| format!("{LONG} history: {got}"))?;
+        out.push(rows.clone());
+        match got["next"].as_i64() {
+            Some(before) => ask = json!({"type": "history", "before": before, "limit": KEEP}),
+            None => return Ok(out),
+        }
+    }
+}
+
+/// The old rows, sent until they fill [`PAGES`] pages; then, with the chat at rest, the last question and its answer.
+/// How many rows the newest page holds.
+async fn fill(rig: &Rig, stub: &Mock, info: &mut Map<String, Value>) -> Result<usize> {
+    stub.set_script(|req| {
+        let said = if newest_message(req).contains(LAST) {
+            ANSWER
+        } else {
+            "ok"
+        };
+        (said.to_string(), Plan::default())
+    });
+    let mut sent = 0;
+    while pages(rig).await?.len() < PAGES {
+        for _ in 0..20 {
+            let text = format!("old note {sent}: {}", "a line of an older talk, ".repeat(6));
+            rig.cell_call(
+                LONG,
+                json!({"type": "send", "text": text, "client_id": "outside"}),
+            )
+            .await?;
+            sent += 1;
+        }
+    }
+    if !rests(rig, LONG).await? {
+        return Err(format!("{LONG} never came to rest after its old messages").into());
+    }
+    rig.cell_call(
+        LONG,
+        json!({"type": "send", "text": LAST, "client_id": "outside"}),
+    )
+    .await?;
+    let answered = kernel_fx::until(Duration::from_secs(60), || async {
+        let newest = pages(rig).await?.swap_remove(0);
+        Ok(newest.last().is_some_and(|m| {
+            m["role"] == "assistant" && m["head"].as_str().is_some_and(|t| t.contains(ANSWER))
+        }))
+    })
+    .await?;
+    if !answered {
+        return Err(format!("{LONG} never stored the answer to its last message").into());
+    }
+    let sizes: Vec<usize> = pages(rig).await?.iter().map(Vec::len).collect();
+    info.insert(
+        "E353_newest: rows per page, newest first".into(),
+        json!(sizes),
+    );
+    Ok(sizes[0])
+}
+
+/// #217: the page was opened on a chat with several pages of old rows, `page` of them on the newest one, and
+/// nobody scrolled it.
+async fn newest(
+    pg: &Page,
+    page: usize,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    let ui = Ui::new(pg);
+    let chat = ui.chat_of(LONG);
+    if !chat.wait_drawn(30.0).await? {
+        return Err(format!("the chat view {LONG} never drew").into());
+    }
+    let down = chat.part("down")?;
+    let stands = || async {
+        let seq = chat.sequence().await?;
+        let n = seq.len();
+        let last = n >= 2
+            && seq[n - 1].0 == "assistant"
+            && seq[n - 1].1.contains(ANSWER)
+            && seq[n - 2].0 == "user"
+            && seq[n - 2].1.contains(LAST);
+        Ok(last && chat.at_end().await? && !down.shown().await?)
+    };
+    let opened = ui.until(30.0, stands).await?;
+    // it stays there once the page has settled
+    pg.settled().await?;
+    let stays = stands().await?;
+    r.set(
+        "E353_newest: 1 the chat opens at its newest message: its last two bubbles are the last question and its answer, and the view stands at its end",
+        opened && stays,
+    );
+    // the rows of the older pages are drawn too, further up than the view reaches
+    let seq = chat.sequence().await?;
+    let older = seq.len() > page
+        && seq
+            .first()
+            .is_some_and(|(role, text)| role == "user" && text.contains("old note "));
+    let scrolled = chat
+        .part("dialog")?
+        .eval("(d) => ({top: d.scrollTop, height: d.clientHeight})")
+        .await?;
+    let above = scrolled["top"].as_f64() > scrolled["height"].as_f64();
+    info.insert(
+        "E353_newest: drawn".into(),
+        json!({"bubbles": seq.len(), "first": seq.first(), "last": seq.last(), "scrolled": scrolled}),
+    );
+    r.set(
+        "E353_newest: 2 the older pages are drawn above it, out of the view",
+        older && above,
+    );
+    Ok(())
+}
+
+/// #983: the person has the chat run a command; its end message reaches the chat as the exec agent sends it.
+async fn finished(
+    stub: &Mock,
+    pg: &Page,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    stub.set_script(|req| {
+        let said = if newest_message(req).contains(RUN_IT) {
+            format!(
+                r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"type":"start","command":"echo","args":["{PRINTS}"]}}}}"#
+            )
+        } else {
+            "noted".to_string()
+        };
+        (said, Plan::default())
+    });
+    let ui = Ui::new(pg);
+    let chat = ui.chat_of(RUNS);
+    if !chat.wait_drawn(30.0).await? {
+        return Err(format!("the chat view {RUNS} never drew").into());
+    }
+    chat.say(RUN_IT).await?;
+    let ended = |m: &Value| {
+        m["text"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("[exec job ") && t.contains(PRINTS))
+    };
+    let came = ui
+        .until(45.0, || async {
+            Ok(chat.user_looks().await?.iter().any(ended))
+        })
+        .await?;
+    pg.settled().await?;
+    let rows = chat.user_looks().await?;
+    info.insert("E353_finished: rows".into(), json!(rows));
+    let ends: Vec<&Value> = rows.iter().filter(|m| ended(m)).collect();
+    let person = rows
+        .iter()
+        .find(|m| m["text"].as_str().is_some_and(|t| t.trim() == RUN_IT));
+    let (Some(end), Some(person)) = (ends.first(), person) else {
+        r.set(
+            "E353_finished: 1 the end message of the command is one muted row, not the person's bubble",
+            false,
+        );
+        return Ok(());
+    };
+    r.set(
+        "E353_finished: 1 the end message of the command is one muted row, not the person's bubble",
+        came && ends.len() == 1
+            && end["muted"] == json!(true)
+            && end["side"] == "left"
+            && person["muted"] == json!(false)
+            && person["side"] == "right"
+            && end["back"] != person["back"],
+    );
+    // its head on a line of its own, then the result, one field a line
+    let text = end["text"].as_str().unwrap_or_default();
+    let (head, result) = text.split_once('\n').unwrap_or((text, ""));
+    let fields: Value = serde_json::from_str(result).unwrap_or_default();
+    let laid_out = fields.as_object().is_some_and(|o| {
+        o.keys()
+            .all(|k| result.lines().any(|l| l.starts_with(&format!("  {k:?}: "))))
+    });
+    r.set(
+        "E353_finished: 2 its result is laid out under its head, a field a line",
+        head.ends_with(" ended]") && laid_out && fields["exit_code"] == json!(0),
+    );
+    Ok(())
+}
+
+/// How many times the page was told that chat `id` is in `phase` (the agent list's `status_changed`).
+fn told(pg: &Page, id: &str, phase: &str) -> usize {
+    pg.ws_received()
+        .iter()
+        .filter_map(|f| serde_json::from_str::<Value>(f).ok())
+        .filter(|f| {
+            let p = &f["payload"];
+            p["type"] == "status_changed" && p["agent"] == id && p["phase"] == phase
+        })
+        .count()
+}
+
+/// #989: the chat says the phase it already has while its row's badge spins.
+async fn steady(
+    stub: &Mock,
+    url: &str,
+    pg: &Page,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    stub.set_script(|_| ("back".to_string(), Plan::default()));
+    // the page's frames are kept from its first one on
+    pg.cdp("Network.enable", json!({})).await?;
+    pg.keep_ws_received();
+    pg.open(url).await?;
+    let ui = Ui::new(pg);
+    let (chat, list) = (ui.chat_of(TRIES), ui.agents_list());
+    let (row, badge) = (list.row(TRIES), list.row(TRIES).part("row-badge"));
+    let up = chat.wait_drawn(30.0).await? && ui.until(30.0, || async { row.shown().await }).await?;
+    if !up {
+        return Err(
+            format!("the chat view {TRIES} or its row in the agent list never drew").into(),
+        );
+    }
+    stub.error(503, None, Some(REFUSED));
+    chat.say("go").await?;
+    let says = |word: &'static str, kind: &'static str| async move {
+        Ok(list.badge_kind(TRIES).await?.as_deref() == Some(kind)
+            && list.word_of(TRIES).await?.as_deref() == Some(word))
+    };
+    if !ui.until(30.0, || says(RETRYING, "active")).await? {
+        return Err(format!("the row of {TRIES} never said {RETRYING}").into());
+    }
+    let marked = row.mark().await? && badge.mark().await?;
+    let before = told(pg, TRIES, RETRYING);
+    let again = ui
+        .until(30.0, || async { Ok(told(pg, TRIES, RETRYING) > before) })
+        .await?;
+    pg.settled().await?;
+    let same = row.marked().await? && badge.marked().await?;
+    let still = says(RETRYING, "active").await?;
+    info.insert(
+        "E353_steady: told".into(),
+        json!({"at the mark": before, "after": told(pg, TRIES, RETRYING), "row": row.marked().await?, "badge": badge.marked().await?}),
+    );
+    r.set(
+        "E353_steady: 1 a chat at work says the phase it already has: its row and its spinning badge are the same elements",
+        marked && again && same && still,
+    );
+    // the next phase is drawn: the list still follows the chat
+    let done = ui.until(45.0, || says("done", "done")).await?;
+    stub.clear_error();
+    r.set(
+        "E353_steady: 2 the phase after it is drawn: the row says done",
+        done,
+    );
+    Ok(())
+}
+
+/// #984: the icon as the page links it and the host serves it.
+async fn icon(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let icon = Ui::new(pg).page_icon().await?;
+    info.insert("E353_icon: linked".into(), icon.clone());
+    r.set(
+        "E353_icon: 1 the page's head links an icon",
+        icon["href"].as_str().is_some_and(|h| !h.is_empty()),
+    );
+    r.set(
+        "E353_icon: 2 the link answers with an image: 200, an image type, and a picture the browser decodes",
+        icon["status"] == json!(200)
+            && icon["type"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("image/"))
+            && icon["width"].as_u64() > Some(0)
+            && icon["height"].as_u64() > Some(0),
+    );
+    Ok(())
+}
+
+/// #1251: a part of the sidebar is hidden, then the page draws the sidebar again without a reload.
+async fn hidden(port: u16, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::new(pg);
+    let bar = ui.sidebar();
+    let parts = || async {
+        Ok::<_, fantastic_e2e::Error>((bar.shown(HIDDEN).await?, bar.shown(LEFT).await?))
+    };
+    let up = ui
+        .until(30.0, || async {
+            Ok(parts().await? == (Some(true), Some(true)))
+        })
+        .await?;
+    if !up {
+        return Err("the sidebar never drew its two parts".into());
+    }
+    bar.set_shown(HIDDEN, false).await?;
+    // the page itself is marked as well as a control of the sidebar: a reload would take both marks
+    pg.js("window.__e353 = true").await?;
+    let marked = bar.toggle(LEFT).mark().await?;
+    let redraw = json!({"type": "redraw", "id": SIDEBAR});
+    emit_on(port, &format!("/{CANVAS}/ws"), CANVAS, &redraw).await?;
+    let anew = marked
+        && ui
+            .until(30.0, || async {
+                let left = bar.toggle(LEFT);
+                Ok(left.present().await? && !left.marked().await?)
+            })
+            .await?;
+    pg.settled().await?;
+    let same_page = pg.js_true("window.__e353 === true").await?;
+    r.set(
+        "E353_hidden: 1 the page draws the sidebar again without a reload",
+        anew && same_page,
+    );
+    let now = parts().await?;
+    info.insert(
+        "E353_hidden: shown".into(),
+        json!({HIDDEN: now.0, LEFT: now.1}),
+    );
+    r.set(
+        "E353_hidden: 2 the part hidden before is still hidden, and the other one is shown",
+        anew && now == (Some(false), Some(true)),
+    );
+    Ok(())
+}
+
+/// The file in folder `dir`, as the tree names it.
+fn inside(dir: &str) -> String {
+    format!("{dir}/one.txt")
+}
+
+/// The project's folders, each with a file, and the tree that shows the project (a folder view over its
+/// `files`, as the page makes one).
+async fn tree(rig: &Rig) -> Result<()> {
+    for dir in [STAYS, GOES, CLOSED] {
+        std::fs::create_dir_all(rig.proj.join(dir))?;
+        std::fs::write(rig.proj.join(inside(dir)), "one")?;
+    }
+    let verbs = [
+        "list",
+        "read",
+        "watch_path",
+        "unwatch_path",
+        "watch",
+        "read_stream",
+    ];
+    let view = json!({"id": TREE, "handler_module": "file_bridge.tools", "view": "folder", "bridge": "files", "path": ".", "display_name": TREE,
+        "can": {"files": {"call": verbs}}, "x": AT[0], "y": AT[1], "w": AT[2], "h": AT[3]});
+    // the next case's reset deletes it, as anything a case makes on the canvas
+    reset::create(rig, CANVAS, &view).await?;
+    Ok(())
+}
+
+/// The folders of [`folders`] open in the tree now, in its order: a folder that says it is open and lists its file.
+async fn open_now(ui: &Ui<'_>) -> Result<Vec<&'static str>> {
+    let tree = ui.tree(TREE);
+    let mut open = Vec::new();
+    for dir in [STAYS, GOES, CLOSED] {
+        let says = tree.row(dir).attr("aria-expanded").await?;
+        if says.as_deref() == Some("true") && tree.lists(&inside(dir)).await? {
+            open.push(dir);
+        }
+    }
+    Ok(open)
+}
+
+/// #222: the folders open in a file tree over a reload, and over the deletion of one of them.
+async fn folders(
+    rig: &Rig,
+    pg: &Page,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    let ui = Ui::new(pg);
+    let tree = ui.tree(TREE);
+    let drawn = || async { tree.lists(CLOSED).await };
+    if !ui.until(40.0, drawn).await? {
+        return Err(format!("the file tree {TREE} never listed the project").into());
+    }
+    for (dir, want) in [(STAYS, vec![STAYS]), (GOES, vec![STAYS, GOES])] {
+        tree.toggle(dir).await?;
+        if !ui
+            .until(20.0, || async { Ok(open_now(&ui).await? == want) })
+            .await?
+        {
+            return Err(format!("the folder {dir} never opened in {TREE}").into());
+        }
+    }
+
+    pg.open(&rig.url).await?;
+    let listed = ui.until(40.0, drawn).await?;
+    let same = listed
+        && ui
+            .until(15.0, || async { Ok(open_now(&ui).await? == [STAYS, GOES]) })
+            .await?;
+    info.insert("E353_folders: reloaded".into(), json!(open_now(&ui).await?));
+    r.set(
+        "E353_folders: 1 the page reloaded shows the two folders open that were open, and the third closed",
+        same,
+    );
+
+    // one of the two goes while no page is there to hear of it
+    pg.cdp("Page.navigate", json!({"url": "about:blank"}))
+        .await?;
+    if !pg.until("location.href === 'about:blank'", 15.0).await? {
+        return Err("the page never left the canvas".into());
+    }
+    std::fs::remove_dir_all(rig.proj.join(GOES))?;
+    pg.clear_logs();
+    pg.open(&rig.url).await?;
+    let listed = ui.until(40.0, drawn).await?;
+    let left = listed
+        && ui
+            .until(15.0, || async { Ok(open_now(&ui).await? == [STAYS]) })
+            .await?;
+    pg.settled().await?;
+    let gone = !tree.lists(GOES).await? && !tree.lists(&inside(GOES)).await?;
+    info.insert(
+        "E353_folders: after the deletion".into(),
+        json!(open_now(&ui).await?),
+    );
+    r.set(
+        "E353_folders: 2 a folder deleted meanwhile is not there, and the other one is still open",
+        left && gone,
+    );
+    let errors = page_errors(&pg.logs());
+    r.set(
+        "E353_folders: 3 the page logs no error for the deleted folder",
+        listed && errors.is_empty(),
+    );
+    info.insert("E353_folders: page_errors".into(), json!(errors));
+    Ok(())
+}

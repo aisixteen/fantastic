@@ -2,41 +2,16 @@
 //! frame on the host's `/user/ws`, and the facts read
 //! from a system agent's own source (its handler module, its `VERBS`, its view).
 
-use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::time::Duration;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::Message;
 
 /// The agent's own state event, as the wire's `emit` makes it (what a page's watch sees).
 ///
 /// # Errors
 /// The socket refused.
 pub async fn emit_state(port: u16, target: &str, state: &Value) -> crate::Result<()> {
-    let mut req = format!("ws://127.0.0.1:{port}/user/ws").into_client_request()?;
-    req.headers_mut()
-        .insert("Origin", format!("http://127.0.0.1:{port}").parse()?);
-    let (mut ws, _) = tokio::time::timeout(
-        Duration::from_secs(30),
-        tokio_tungstenite::connect_async(req),
-    )
-    .await
-    .map_err(|_| "emit: no upgrade in 30 s")??;
-    ws.send(Message::Text(
-        json!({"type": "emit", "target": target, "payload": {"type": "state", "state": state}})
-            .to_string(),
-    ))
-    .await?;
-    // an `emit` is fire-and-forget (no ack): the close handshake is the event. The host reads
-    // its frames in order, so its answer to the close says the emit before it was taken
-    // (the guard bounds a host that never answers)
-    let _ = ws.close(None).await;
-    let _ = tokio::time::timeout(Duration::from_secs(5), async {
-        while ws.next().await.is_some() {}
-    })
-    .await;
-    Ok(())
+    let payload = json!({"type": "state", "state": state});
+    super::canvas::emit_on(port, "/user/ws", target, &payload).await
 }
 
 /// `(handler module, VERBS)` from `<agents_src>/<agent>.rs`: the same list `ensure`
