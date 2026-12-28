@@ -108,10 +108,10 @@ enum By {
 }
 
 impl By {
-    fn as_str(self) -> &'static str {
+    fn text(self) -> &'static str {
         match self {
             By::Operator => "operator",
-            By::MailPage => "mail page",
+            By::MailPage => REFUSALS.text("on_mail_page"),
         }
     }
 }
@@ -532,7 +532,7 @@ impl MailBundle {
                 to: a.to.clone(),
                 subject: a.subject.clone(),
                 ts: now(),
-                approved_by: Some(by.as_str().to_string()),
+                approved_by: Some(by.text().to_string()),
                 message_id: message_id.clone(),
             });
             while q.len() > RECENT {

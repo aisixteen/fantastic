@@ -113,7 +113,7 @@ ui/frame.rs:   press Enter to open this agent
 ui/frame.rs:   reading the kernel's shape…
 ui/frame.rs:  typing · Esc hands the keyboard back 
 ui/frame.rs:  T type into it 
-ui/frame.rs:  nothing matches
+ui/frame.rs: nothing matches
 ui/frame.rs:   keys — any key closes this
 ui/left/agents/tree.rs:   Esc clears
 ui/left/agents/tree.rs:   no agent matches that filter.

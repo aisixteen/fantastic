@@ -59,6 +59,9 @@ Subject: {subject}
 @@ reply_needs_mailbox
 {aid}: reply_to_uid needs a mailbox in `mailboxes`
 
+@@ on_mail_page
+mail page
+
 @@ only_a_person
 {id}: answer_inquiry: only a person answers a send's approval, on the page opened on {id} or as the operator, not the agent {who}
 
