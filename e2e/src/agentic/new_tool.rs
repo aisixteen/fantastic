@@ -781,7 +781,7 @@ pub fn settings(py: &str) -> Value {
         "exec_bridge_id": NEW_EXEC,
         "agents": [{"id": NEW_EXEC, "handler_module": "exec_bridge.tools", "cwd": folder_path(),
                     "allowed": [".*"], "inherit_env": ["PATH"],
-                    "can": {"$parent": {"call": ["result"]}}}]
+                    "can": {NEW: {"call": ["result"]}}}]
     })
 }
 
@@ -880,14 +880,15 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     can.insert(BUNDLES.into(), lines::all());
     can.insert(PROV.into(), provider());
     // its lines on ITSELF: the create of a py_agent and of the exec agent that runs it,
-    // every field (the agents have no id yet), and `result`, the line it hands that exec
-    // agent on the program agent; written once the AI exists
-    let mut own_line = lines::create(
-        &["*"],
-        json!({"py_agent.tools": {"*": "*"}, "exec_bridge.tools": {"*": "*"}}),
+    // every field (the agents have no id yet). The exec agent's `result` line names the
+    // program agent made in the same call, so the AI holds no `result` of its own
+    let own = (
+        AID,
+        lines::create(
+            &["*"],
+            json!({"py_agent.tools": {"*": "*"}, "exec_bridge.tools": {"*": "*"}}),
+        ),
     );
-    own_line["call"] = json!(["result"]);
-    let own = (AID, own_line);
     let files = program_files(env)?;
     let py = crate::pyexec::python()?.display().to_string();
     let script: Vec<String> = vec![
@@ -1418,9 +1419,18 @@ mod tests {
             ),
             (Some("create_agent"), Some("py_agent.tools"), Some("ai"))
         );
+        // the folder is the file agent's, the program a job of the exec agent made with it
         assert_eq!(
             (p["command"].as_str(), p["folder"].as_str()),
-            (Some("python3"), Some(".fantastic/bundles/sha_tool"))
+            (Some("python3"), Some(FOLDER))
+        );
+        assert_eq!(
+            (
+                p["file_bridge_id"].as_str(),
+                p["exec_bridge_id"].as_str(),
+                p["agents"][0]["id"].as_str()
+            ),
+            (Some(BUNDLES), Some(NEW_EXEC), Some(NEW_EXEC))
         );
         assert!(
             p["verbs"]["sha256"]["doc"].is_string() && p["verbs"]["sha256"]["schema"].is_object()

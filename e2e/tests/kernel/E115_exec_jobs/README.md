@@ -21,7 +21,10 @@ What it proves (details in `probe.rs`'s header):
 - kernel `cancel task_id=<job_id>`: `ps` listed the job, the OS process dies, the row
   settles `stopped` and leaves `ps`;
 - `status` shape for one job (with `cwd`) and for the summary (every job, `{job_id, status, exit_code, started_at, pty}`); a string
-  `job_id` is `bad_arg`, an unknown one `not_found`.
+  `job_id` is `bad_arg`, an unknown one `not_found`;
+- a program agent (#935): its program is the one job in its exec agent's list and answers a
+  call; stopped, its process and job are gone and a call says so; a command its exec agent
+  does not allow is told and starts nothing; a host stop leaves no program process.
 
 ```sh
 # from the repo root

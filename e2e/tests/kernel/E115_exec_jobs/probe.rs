@@ -23,7 +23,11 @@
 //!      which reads on to its end (#1317);
 //!   5. kernel `cancel task_id=<job_id>` on a running job: `ps` listed it, the OS
 //!      process is gone, the row settles `stopped` and leaves `ps`;
-//!   6. `status` shape: one job (with `cwd`) and the summary (every job, `{job_id, status, exit_code, started_at, pty}`).
+//!   6. `status` shape: one job (with `cwd`) and the summary (every job, `{job_id, status, exit_code, started_at, pty}`);
+//!   7. a program agent (#935): its program is the one job in its exec agent's list and
+//!      answers a call; stopped, its process and its job are gone and a call says so; a
+//!      command its exec agent does not allow is told and starts nothing; a host stop
+//!      leaves no program process.
 //!
 //! Every job is a Python interpreter running a `-c` program (absolute path, so the
 //! child needs no PATH; output written as bytes, so no OS rewrites a line ending) —
@@ -57,6 +61,8 @@ const KEPT: i64 = RING / (BIG_W + 1);
 const BIG: &str = "import sys; o = sys.stdout.buffer\nfor i in range(1, 20000 + 1): o.write(b'line %06d xxxxxxxxxxxxxxxxxxxx\\n' % i)";
 // past the 100 000 unacked chars that pause a terminal job a viewer acked
 const FLOOD: &str = "import sys; sys.stdout.write('x' * 500000 + '\\nLAST\\n')";
+/// A program agent's program: one verb, its own process id.
+const PROG: &str = "import os\nimport fantastic_agent as fa\n\nfa.serve({'pid': lambda p: {'pid': os.getpid()}})\n";
 const ONE_TWO: &str = "import sys; sys.stdout.buffer.write(b'one\\ntwo\\n')";
 const DONE_KEYS: [&str; 6] = ["type", "job_id", "exit_code", "ok", "lines", "last_line"];
 const PTY_DONE_KEYS: [&str; 4] = ["type", "job_id", "exit_code", "ok"];
@@ -786,6 +792,104 @@ async fn steps(
         format!("an unknown job_id: {}", short(&r, 120)),
     );
 
+    // 7 · a program agent's program is a job of its exec agent (#935)
+    let verbs = json!({"pid": {"doc": "The program's process id. Returns {pid}.",
+                               "schema": {"type": "object", "properties": {}}}});
+    let mut prog = fantastic_e2e::kernel_fx::dialects::program(work, "prog", PROG, &verbs)?;
+    prog["agents"][0]["env"] = child_env();
+    let rec = hk.create(prog).await?;
+    c.need(
+        rec["id"] == "prog",
+        format!("create prog: {}", short(&rec, 200)),
+    );
+    let pid_of = |r: &Value| r["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+    let said = hk.send("prog", json!({"type": "pid"})).await?;
+    let pid = pid_of(&said).unwrap_or(0);
+    c.need(
+        pid != 0 && Some(pid) != hk.pid() && oslayer::pid_alive(pid),
+        format!(
+            "the program answers a call, from its own process: {}",
+            short(&said, 200)
+        ),
+    );
+    let st = hk.send("prog_exec", json!({"type": "status"})).await?;
+    let running = |st: &Value| {
+        let jobs = st["jobs"].as_array().cloned().unwrap_or_default();
+        jobs.iter().filter(|j| j["status"] == "running").count()
+    };
+    c.need(
+        st["jobs"].as_array().map(Vec::len) == Some(1) && running(&st) == 1,
+        format!(
+            "the program is the one job in its exec agent's list: {}",
+            short(&st, 300)
+        ),
+    );
+    let _ = hk
+        .send(
+            "prog",
+            json!({"type": "shutdown", "reason": "stopped by the test"}),
+        )
+        .await?;
+    let gone = pollv("the stopped program's process to go", 10.0, || async {
+        Ok((!oslayer::pid_alive(pid)).then_some(()))
+    })
+    .await?;
+    let st = hk.send("prog_exec", json!({"type": "status"})).await?;
+    let after = hk.send("prog", json!({"type": "pid"})).await?;
+    c.need(
+        gone.is_some() && running(&st) == 0 && after["reason"] == "transport_closed",
+        format!(
+            "a stopped program is gone: its process, its job, and a call says so: {} / {}",
+            short(&st, 200),
+            short(&after, 200)
+        ),
+    );
+    // a command its exec agent does not allow is not started, and the call says who refused
+    let mut no = fantastic_e2e::kernel_fx::dialects::program(work, "prog_no", PROG, &verbs)?;
+    no["agents"][0]["allowed"] = json!(["^never$"]);
+    no["agents"][0]["shell"] = json!(false);
+    no["agents"][0]["env"] = child_env();
+    let rec = hk.create(no).await?;
+    c.need(
+        rec["id"] == "prog_no",
+        format!("create prog_no: {}", short(&rec, 200)),
+    );
+    let refused = hk.send("prog_no", json!({"type": "pid"})).await?;
+    let st = hk.send("prog_no_exec", json!({"type": "status"})).await?;
+    c.need(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("prog_no: prog_no_exec refused start: "))
+            && st["jobs"] == json!([]),
+        format!(
+            "a command the exec agent does not allow is told and starts nothing: {} / {}",
+            short(&refused, 300),
+            short(&st, 120)
+        ),
+    );
+    // the host stops: the program started again goes with it
+    let _ = hk.send("prog", json!({"type": "boot"})).await?;
+    let again = hk.send("prog", json!({"type": "pid"})).await?;
+    let pid2 = pid_of(&again).unwrap_or(0);
+    c.need(
+        pid2 != 0 && pid2 != pid && oslayer::pid_alive(pid2),
+        format!(
+            "booted again, the program answers from a new process: {}",
+            short(&again, 200)
+        ),
+    );
     drop(fx);
+    let mut host = Arc::try_unwrap(hk).map_err(|_| "the host is still shared")?;
+    host.stop().await?;
+    let gone = pollv(
+        "the program's process to go with the host",
+        10.0,
+        || async { Ok((!oslayer::pid_alive(pid2)).then_some(())) },
+    )
+    .await?;
+    c.need(
+        gone.is_some(),
+        format!("a host stop leaves no program process (pid {pid2})"),
+    );
     Ok(())
 }
