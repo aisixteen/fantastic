@@ -1329,6 +1329,8 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         .caps_checked
         .lock()
         .expect("caps_checked poisoned") = None;
+    // a new incarnation asks its provider again: what the last one lacked is not known of it
+    crate::model_format::model_id::note_model(&state_for(kernel, agent_id));
     *state_for(kernel, agent_id)
         .recall_due
         .lock()
