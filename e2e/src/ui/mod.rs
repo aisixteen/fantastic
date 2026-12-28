@@ -710,6 +710,26 @@ impl<'p> Ui<'p> {
         }
         self.pg.click_at(x, y).await
     }
+
+    /// The icon the page's head links, asked for by the page itself: `{href, status, type, width, height}`, its
+    /// link as written, the answer's status and content type, and the size of the image the browser decoded from
+    /// it (0 when it is none); `null` when the head links no icon.
+    ///
+    /// # Errors
+    /// The request failed, or the page's.
+    pub async fn page_icon(&self) -> crate::Result<Value> {
+        self.run(
+            "page_icon",
+            r#"(async () => {
+              const l = document.head.querySelector('link[rel~="icon"]');
+              if (!l) return null;
+              const r = await fetch(l.href);
+              const i = await createImageBitmap(await r.blob()).catch(() => null);
+              return {href: l.getAttribute('href'), status: r.status, type: r.headers.get('content-type') || '', width: i ? i.width : 0, height: i ? i.height : 0};
+            })()"#,
+        )
+        .await
+    }
 }
 
 /// A path as the JS array of its selectors.

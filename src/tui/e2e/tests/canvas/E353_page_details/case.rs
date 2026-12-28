@@ -9,6 +9,8 @@
 //!
 //! E353_steady (#989): the model's server is out for a while, so a chat at work says `retrying` once per try. Each of those
 //! reaches the page, and the chat's row in the agent list stays the very element it was, so its animation runs on.
+//!
+//! E353_icon (#984): the page's head links an icon, and the link answers with an image the browser decodes.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
@@ -101,6 +103,7 @@ pub async fn case(
         "E353_newest" => newest(&rp, page, r, info).await,
         "E353_finished" => finished(stub, &rp, r, info).await,
         "E353_steady" => steady(stub, &url, &rp, r, info).await,
+        "E353_icon" => icon(&rp, r, info).await,
         other => Err(format!("{other}: no such case in this group").into()),
     };
     reset::clear_page(rig, rp).await?;
@@ -372,6 +375,26 @@ async fn steady(
     r.set(
         "E353_steady: 2 the phase after it is drawn: the row says done",
         done,
+    );
+    Ok(())
+}
+
+/// #984: the icon as the page links it and the host serves it.
+async fn icon(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let icon = Ui::new(pg).page_icon().await?;
+    info.insert("E353_icon: linked".into(), icon.clone());
+    r.set(
+        "E353_icon: 1 the page's head links an icon",
+        icon["href"].as_str().is_some_and(|h| !h.is_empty()),
+    );
+    r.set(
+        "E353_icon: 2 the link answers with an image: 200, an image type, and a picture the browser decodes",
+        icon["status"] == json!(200)
+            && icon["type"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("image/"))
+            && icon["width"].as_u64() > Some(0)
+            && icon["height"].as_u64() > Some(0),
     );
     Ok(())
 }
