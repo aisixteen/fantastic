@@ -109,6 +109,33 @@ fn reflect_bundles_all_lists_catalog() {
     );
 }
 
+/// `reflect <id> <word>` with a word that is no `k=v`: refused on stderr naming the word,
+/// exit 1, and nothing on stdout — never a reflect with the word dropped.
+#[test]
+fn reflect_refuses_an_argument_without_an_equals_sign() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let out = Command::new(fantastic_bin())
+        .args(["reflect", "kernel_state", "tree=none", "no_equals"])
+        .current_dir(tmp.path())
+        .output()
+        .expect("run fantastic reflect with a bare word");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        out.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let r: serde_json::Value = serde_json::from_slice(&out.stderr).expect("the refusal on stderr");
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    assert_eq!(r["arg"], "no_equals", "{r}");
+    assert_eq!(
+        r["error"],
+        "reflect: no_equals must be written k=v (an argument without `=` is refused, never dropped)",
+        "{r}"
+    );
+}
+
 /// Wire the persistence provider: a `file_bridge` store rooted at the loader's
 /// own `.fantastic`, which the root's `store_id` names. Persistence is
 /// provider-routed — without a store, records stay in RAM (lost on a one-shot's

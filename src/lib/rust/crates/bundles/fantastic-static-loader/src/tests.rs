@@ -480,6 +480,35 @@ async fn a_record_without_a_manifest_boots_with_its_own_text() {
     );
 }
 
+/// `agents:` that is no list (a mapping by id, a bare name) is refused at boot, naming the
+/// manifest, and none of what it names is created.
+#[tokio::test]
+async fn a_manifest_whose_agents_are_no_list_boots_nothing() {
+    for (id, text) in [
+        (
+            "sl_map",
+            "agents:\n  memory:\n    handler_module: mock.tools\n",
+        ),
+        ("sl_name", "agents: memory\n"),
+    ] {
+        let kernel = mk_kernel();
+        let (_fixture, rel) = write_manifest(text);
+        let rec = create_loader(&kernel, id, json!(rel)).await;
+        assert!(rec.get("error").is_none(), "{rec}");
+        assert_eq!(
+            boot_loader(&kernel, id).await,
+            json!({
+                "error": format!(
+                    "static_loader: `agents:` in {} must be a list",
+                    fantastic_bundle::quote_str(&rel)
+                ),
+                "booted": false,
+            })
+        );
+        assert!(!kernel.exists("memory"), "{text:?}");
+    }
+}
+
 #[test]
 fn an_empty_manifest_string_is_no_manifest() {
     // Only a non-empty string counts as a manifest.
