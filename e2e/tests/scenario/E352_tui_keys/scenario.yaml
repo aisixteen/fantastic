@@ -199,3 +199,54 @@ runs:
     after_exit:
       exit_code: 0
       lock_released: true
+
+  # ── an agent's own terminal view (#453): two agents of a bundle that ships none. One
+  #    record's `view.ratatui` is drawn, its read included, and not the default view; the
+  #    other's names a list with nothing to list, and its panel says what is wrong ──
+  - name: own_view
+    seed:
+      - path: .fantastic/agents/own_view/agent.yaml
+        record:
+          id: own_view
+          handler_module: exec_bridge.tools
+          view:
+            ratatui:
+              layout: {direction: Vertical, constraints: [{Fill: 1}]}
+              blocks:
+                - id: card
+                  widget: paragraph
+                  title: A view of its own
+                  read: {verb: reflect}
+                  lines: [[{text: "drawn from the record of "}, {path: id}]]
+      - path: .fantastic/agents/bad_view/agent.yaml
+        record:
+          id: bad_view
+          handler_module: exec_bridge.tools
+          view:
+            ratatui:
+              layout: {direction: Vertical, constraints: [{Fill: 1}]}
+              blocks:
+                - {id: card, widget: list, title: A list of nothing, read: {verb: reflect}}
+    script: |
+      until 30000 ● own_view
+      click 80 36
+      type @own_
+      until 20000 │ own_view
+      key enter
+      until 20000 drawn from the record of own_view
+      shot own
+      type @bad_
+      until 20000 │ bad_view
+      key enter
+      until 20000 ratatui view
+      shot refused
+      key ctrl-c
+      wait 150
+      key ctrl-c
+      exit 8000
+    frames:
+      own: {contains: ["A view of its own", "drawn from the record of own_view"], lacks: ["LINES · may reach", "VERBS"]}
+      refused: {contains: ["ratatui view: block `card` (List): needs `items` and `item`"], lacks: ["LINES · may reach", "VERBS", "A list of nothing"]}
+    after_exit:
+      exit_code: 0
+      lock_released: true
