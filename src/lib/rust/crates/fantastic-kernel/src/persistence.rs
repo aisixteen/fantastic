@@ -1390,6 +1390,19 @@ struct Taken<'a> {
 }
 
 impl Taken<'_> {
+    /// Put `aid` at the front, when it is queued here or was queued since.
+    fn first(&mut self, aid: &AgentId) {
+        let mut d = self.dirty.lock().expect("dirty poisoned");
+        let queued = d.persist.len();
+        d.persist.retain(|i| i != aid);
+        let since = d.persist.len() < queued;
+        drop(d);
+        if since || self.persist.contains(aid) {
+            self.persist.retain(|i| i != aid);
+            self.persist.push_front(aid.clone());
+        }
+    }
+
     /// Queue `aid` again (its write did not land).
     fn requeue(&self, aid: AgentId) {
         let mut d = self
@@ -1459,7 +1472,15 @@ async fn flush_records(
     // the deleted agents whose folder the store could not remove
     let mut kept: Vec<AgentId> = Vec::new();
     loop {
-        while let Some(aid) = taken.persist.front().cloned() {
+        loop {
+            // THE LOADER'S OWN RECORD FIRST (#1420), also when it was queued since this drain
+            // began: the root's holds the bound rows wait for. Not one that failed here.
+            if !failed.contains(loader_id) {
+                taken.first(loader_id);
+            }
+            let Some(aid) = taken.persist.front().cloned() else {
+                break;
+            };
             let Some(agent) = kernel.agents.get(&aid).map(|e| Arc::clone(&e)) else {
                 taken.persist.pop_front();
                 let mut d = dirty.lock().expect("dirty poisoned");

@@ -245,6 +245,15 @@ impl Kernel {
         if bound <= self.exec.lock().durable_bound {
             return Ok(bound);
         }
+        // the record writer landed it already: nothing to wait for (#1420)
+        if !self.storage.is_in_memory()
+            && self
+                .record_landed_next_id(&root.id)
+                .is_some_and(|l| l >= bound)
+        {
+            self.exec.lock().durable_bound = bound;
+            return Ok(bound);
+        }
         let named = root
             .meta
             .read()
@@ -672,29 +681,53 @@ impl Kernel {
         // what is held NOW, in ONE batch: rows put while this runs go to the next
         // flush, so a flush ends however busy the kernel is
         let upto = self.rows.next_id();
+        let on_disk = self.started() && !self.storage.is_in_memory();
+        let (mut flushed, mut pruned) = (0, 0);
+        // A ROW UNDER THE WRITTEN BOUND WAITS FOR NO RECORD (#1420): the next block is
+        // reserved while half of the last is left, and the record writer, woken then, writes
+        // it meanwhile. The bound's write is waited for only by a row past the one on disk.
+        if on_disk {
+            let durable = self.exec.lock().durable_bound;
+            if let Err(e) = self
+                .flush_below(&store, upto.min(durable), &mut flushed, &mut pruned)
+                .await
+            {
+                return json!({"flushed": flushed, "error": e});
+            }
+            if upto <= durable {
+                return json!({"flushed": flushed, "pruned": pruned});
+            }
+        }
         let bound = match self.secure_bound().await {
             Ok(b) => b,
-            Err(e) => return json!({"flushed": 0, "error": e}),
+            Err(e) => return json!({"flushed": flushed, "error": e}),
         };
         // ONLY ROWS UNDER THE WRITTEN BOUND ARE STORED (#1153): a row of a block the root
         // does not hold on disk yet stays held until a later flush writes the block
-        let upto = if self.started() && !self.storage.is_in_memory() {
-            upto.min(bound)
-        } else {
-            upto
-        };
-        let (mut flushed, mut pruned) = (0, 0);
-        loop {
-            match self.flush_batch(&store, upto).await {
-                Ok(None) => break,
-                Ok(Some((n, p))) => {
-                    flushed += n;
-                    pruned += p;
-                }
-                Err(e) => return json!({"flushed": flushed, "error": e}),
-            }
+        let upto = if on_disk { upto.min(bound) } else { upto };
+        if let Err(e) = self
+            .flush_below(&store, upto, &mut flushed, &mut pruned)
+            .await
+        {
+            return json!({"flushed": flushed, "error": e});
         }
         json!({"flushed": flushed, "pruned": pruned})
+    }
+
+    /// Every row held below `upto`, stored batch by batch; what went is added to `flushed`
+    /// and `pruned`, also when a later batch is refused.
+    async fn flush_below(
+        self: &Arc<Self>,
+        store: &Arc<crate::agent::Agent>,
+        upto: i64,
+        flushed: &mut usize,
+        pruned: &mut usize,
+    ) -> Result<(), Value> {
+        while let Some((n, p)) = self.flush_batch(store, upto).await? {
+            *flushed += n;
+            *pruned += p;
+        }
+        Ok(())
     }
 
     /// ONE BATCH of [`Self::flush_executions`]: every row held below `upto`, each
@@ -3066,6 +3099,8 @@ mod a_bound_not_written_tests {
         /// Why a start from the disk is refused, tried each time a file was renamed into
         /// place or a folder removed.
         dead: Arc<std::sync::Mutex<Vec<String>>>,
+        /// The files renamed into place, in order.
+        wrote: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     #[async_trait::async_trait]
@@ -3130,6 +3165,9 @@ mod a_bound_not_written_tests {
                 // closed ⇒ `Err` at once: the gate is open
                 let _ = self.gate.acquire().await;
             }
+            if let Call::Rename(a) = &call {
+                self.wrote.lock().unwrap().push(a.new_path.clone());
+            }
             let out = self.inner.handle_binary(id, call, body, k).await;
             if let Some(what) = what {
                 if let Err(why) = start_from(&self.inner.root) {
@@ -3177,6 +3215,7 @@ mod a_bound_not_written_tests {
         entered: Arc<Notify>,
         fail_one: Arc<std::sync::Mutex<String>>,
         dead: Arc<std::sync::Mutex<Vec<String>>>,
+        wrote: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     /// An agent whose delete hook has the pending records written, as any other agent's work
@@ -3222,6 +3261,7 @@ mod a_bound_not_written_tests {
         let fail_child = Arc::new(AtomicBool::new(false));
         let (gate, entered) = (Arc::new(Semaphore::new(0)), Arc::new(Notify::new()));
         let (fail_one, dead) = (Arc::default(), Arc::default());
+        let wrote: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
         let mut kernel = Kernel::with_storage(StorageMode::Disk {
             state_dir: dir.join(".fantastic"),
             work_dir: dir.to_path_buf(),
@@ -3240,6 +3280,7 @@ mod a_bound_not_written_tests {
                 entered: Arc::clone(&entered),
                 fail_one: Arc::clone(&fail_one),
                 dead: Arc::clone(&dead),
+                wrote: Arc::clone(&wrote),
             },
         );
         kernel.bundles = reg;
@@ -3274,6 +3315,7 @@ mod a_bound_not_written_tests {
             entered,
             fail_one,
             dead,
+            wrote,
         }
     }
 
@@ -3406,6 +3448,99 @@ mod a_bound_not_written_tests {
             "the next try writes the root again"
         );
         assert_eq!(d.k.exec.lock().durable_bound, bound);
+        assert_eq!(next_id_on_disk(&d.dir), bound);
+        d.k.shutdown().await;
+    }
+
+    /// #1420: a row under the bound on disk is stored while the root's write of the next
+    /// block is still going on; a row past it waits for that write.
+    #[tokio::test]
+    async fn a_row_under_the_written_bound_does_not_wait_for_the_next_block() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        operator(&d.k, vec![create("kernel", "memory", "keep.store")]).await;
+        d.k.flush_records().await;
+        crate::test_support::use_memory_store(&d.k, &AgentId::from("memory"));
+        let _ = d.k.flush_executions().await;
+        let on_disk = next_id_on_disk(&d.dir);
+        let put = || {
+            let mut row = Map::new();
+            row.insert("kind".to_string(), Value::from("probe"));
+            d.k.rows_put(&AgentId::from("memory"), row).expect("put")
+        };
+        d.hold.store(true, Ordering::SeqCst);
+        let _ = new_block(&d.k);
+        let under = put();
+        assert!(under < on_disk, "{under} is under {on_disk}");
+        let out = tokio::time::timeout(std::time::Duration::from_secs(5), d.k.flush_executions())
+            .await
+            .expect("the flush waited for the root's write");
+        assert!(out.get("error").is_none(), "{out}");
+        assert!(!d.k.rows.contains(under), "the row is stored");
+        // past the bound on disk, with one more row under it
+        let under = put();
+        while d.k.rows.next_id() < on_disk {
+            let _ = d.k.rows.mint();
+        }
+        let past = put();
+        let flush = tokio::spawn({
+            let k = Arc::clone(&d.k);
+            async move { k.flush_executions().await }
+        });
+        d.entered.notified().await;
+        let stored = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while d.k.rows.contains(under) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+        stored.await.expect("the row under the bound is stored");
+        assert!(d.k.rows.contains(past), "the one past it waits");
+        d.hold.store(false, Ordering::SeqCst);
+        d.gate.close();
+        let out = flush.await.expect("the flush");
+        assert!(out.get("error").is_none(), "{out}");
+        assert!(!d.k.rows.contains(past), "stored once its block is written");
+        assert!(next_id_on_disk(&d.dir) > past);
+        d.k.shutdown().await;
+    }
+
+    /// #1420: the root's record goes ahead of the records queued before it, also when it is
+    /// queued while a drain is at work.
+    #[tokio::test]
+    async fn the_root_record_is_written_ahead_of_the_others() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        d.wrote.lock().unwrap().clear();
+        d.hold.store(true, Ordering::SeqCst);
+        let new = ["a", "b", "c"].map(|id| create("kernel", id, "keep.store"));
+        operator(&d.k, new.to_vec()).await;
+        new_block(&d.k);
+        let drain = tokio::spawn({
+            let k = Arc::clone(&d.k);
+            async move { k.flush_records().await }
+        });
+        d.entered.notified().await;
+        // the root is being written: its next block is queued behind the three
+        let bound = new_block(&d.k);
+        d.hold.store(false, Ordering::SeqCst);
+        d.gate.close();
+        drain.await.expect("the drain");
+        let wrote = d.wrote.lock().unwrap().clone();
+        let records: Vec<&str> = wrote
+            .iter()
+            .map(String::as_str)
+            .filter(|p| p.ends_with("agent.yaml"))
+            .collect();
+        assert_eq!(
+            records,
+            [
+                "agent.yaml",
+                "agent.yaml",
+                "agents/a/agent.yaml",
+                "agents/b/agent.yaml",
+                "agents/c/agent.yaml"
+            ]
+        );
         assert_eq!(next_id_on_disk(&d.dir), bound);
         d.k.shutdown().await;
     }
@@ -3716,13 +3851,20 @@ mod a_bound_not_written_tests {
         d.k.flush_records().await;
         crate::test_support::use_memory_store(&d.k, &AgentId::from("memory"));
         d.fail_child.store(true, Ordering::SeqCst);
-        // a child record to write, and a new block for the root
+        // a child record to write, and a new block for the root, with a row of it
         crate::test_support::send_settled(
             &d.k,
             vec![crate::Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "keep.store", "id": "unwritable"}))],
         )
         .await;
-        let bound = new_block(&d.k);
+        let on_disk = next_id_on_disk(&d.dir);
+        while d.k.rows.next_id() < on_disk {
+            d.k.mint_id();
+        }
+        let bound = d.k.rows.id_reserved();
+        let mut row = Map::new();
+        row.insert("kind".to_string(), Value::from("probe"));
+        d.k.rows_put(&AgentId::from("memory"), row).expect("put");
         let out = d.k.flush_executions().await;
         assert!(
             out.get("error").is_none(),
