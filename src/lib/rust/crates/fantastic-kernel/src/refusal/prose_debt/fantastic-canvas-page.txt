@@ -1,0 +1,6 @@
+# Prose fantastic-canvas-page still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+# Left on purpose: the markup of the page this bundle serves, read by a browser.
+lib.rs: <!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · canvas</title><link rel=\"icon\" type=\"image/png\" href=\"/_assets/favicon.png\">\n<script type=\"importmap\">{}</script>\n<link rel=\"stylesheet\" href=\"vendor/xterm.css\" data-fantastic-vendor=\"xterm\">\n<link rel=\"stylesheet\" href=\"vendor/katex.min.css\" data-fantastic-vendor=\"katex\"></head>\n<body><script type=\"module\" src=\"client/boot.js\"></script></body></html>\n

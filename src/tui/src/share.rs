@@ -33,10 +33,6 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::env::Paths;
 use crate::vm::{Frame, Frames, ViewId, VmIn};
 
-/// #210: said to a thin client when the kernel it attached to has no terminal
-/// view at all — there is nothing to paint, so it is told why and exits.
-pub const NO_VIEW: &str = "this kernel runs without a terminal view (canvas or headless) — run `fantastic` in a terminal to own the view, or open the canvas";
-
 /// A thin client → the owner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Up {
@@ -152,12 +148,16 @@ impl Share {
 }
 
 /// #210: what an attaching client is told. With a terminal view, the Hello; without
-/// one, the Hello and then a Bye — a kernel with no view has no frames to send.
+/// one, the Hello and then a Bye — a kernel with no view has no frames to send: the client is
+/// told why and exits.
 fn greeting(has_view: bool, pid: u32) -> Vec<Down> {
     if has_view {
         vec![Down::Hello { pid }]
     } else {
-        vec![Down::Hello { pid }, Down::Bye(NO_VIEW.into())]
+        vec![
+            Down::Hello { pid },
+            Down::Bye(crate::text("share.no_view", &[])),
+        ]
     }
 }
 
@@ -170,9 +170,17 @@ pub fn listen(
     cli: &std::path::Path,
 ) -> Result<Arc<Share>, String> {
     let l = crate::local::bind(cli, crate::local::TUI).map_err(|e| {
-        format!(
-            "could not open the TUI channel `{}`: {e}",
-            crate::local::address(cli, crate::local::TUI).display()
+        crate::text(
+            "share.channel",
+            &[
+                (
+                    "path",
+                    &crate::local::address(cli, crate::local::TUI)
+                        .display()
+                        .to_string(),
+                ),
+                ("why", &e.to_string()),
+            ],
         )
     })?;
     let share = Arc::new(Share::default());
@@ -279,16 +287,29 @@ async fn serve(
 /// no state of its own. Returns when the owner ends or this client detaches;
 /// the reason is said after the screen is restored.
 pub async fn attach(paths: &Paths, pid: u32) -> Result<()> {
-    let stream = crate::local::connect(&paths.cli, crate::local::TUI).await.with_context(|| {
-        format!(
-            "a kernel (pid {pid}) runs on this state folder, but its terminal UI channel `{}` does not answer (is it `fantastic mcp`?)",
-            crate::local::address(&paths.cli, crate::local::TUI).display()
-        )
-    })?;
+    let stream = crate::local::connect(&paths.cli, crate::local::TUI)
+        .await
+        .with_context(|| {
+            crate::text(
+                "share.no_answer",
+                &[
+                    ("pid", &pid.to_string()),
+                    (
+                        "path",
+                        &crate::local::address(&paths.cli, crate::local::TUI)
+                            .display()
+                            .to_string(),
+                    ),
+                ],
+            )
+        })?;
     let (mut r, mut w) = stream.into_split();
     match read_msg::<_, Down>(&mut r).await? {
         Some(Down::Hello { .. }) => {}
-        other => anyhow::bail!("the TUI channel did not greet (got {other:?})"),
+        other => anyhow::bail!(crate::text(
+            "share.no_greet",
+            &[("got", &format!("{other:?}"))]
+        )),
     }
     let mut screen = crate::tty::open(std::path::Path::new(crate::sys::NULL_DEVICE))?;
     let why = run_client(&mut screen.term, messages(r), &mut w, pid).await;

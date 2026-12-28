@@ -127,6 +127,67 @@ fn chat_ratatui_view_draws_every_line_of_a_row_and_sends_the_composer_text() {
     assert_eq!(args, serde_json::json!({"client_id": "me_tab"}));
 }
 
+/// #1312: a row says who sent it, by the id it is stored with (`attributes.source`, the id the
+/// web chat's header shows): another agent's its own, a person's the way it came in, the chat's
+/// own answer the chat's. The id is the stored one, never read from the text.
+#[test]
+fn chat_ratatui_view_shows_the_stored_sender_of_each_row() {
+    let source = AiChatBundle
+        .ratatui(&Map::new())
+        .expect("the chat ships a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let row = |role: &str, from: &str, content: &str| serde_json::json!({"role": role, "content": content, "attributes": {"source": from, "ts": 5.0}});
+    let mut replies = fantastic_ratatui::Replies::new();
+    replies.insert(
+        "rows".into(),
+        serde_json::json!({"rows": [
+            row("user", "planner", "[from planner · msg 4] the plan is ready"),
+            row("user", "cli", "[from planner] typed by a person"),
+            row("assistant", "coder", "on it"),
+        ]}),
+    );
+    let lines = fantastic_ratatui::render_lines(&view, &replies, 72, 16);
+    for (line, want) in [
+        "planner  user  [from planner · msg 4] the plan is ready",
+        "cli  user  [from planner] typed by a person",
+        "coder  assistant  on it",
+    ]
+    .iter()
+    .enumerate()
+    {
+        // the block's border, then the row
+        let drawn = lines[line + 1].trim_start_matches(|c: char| !c.is_ascii());
+        assert!(
+            drawn.starts_with(want),
+            "{want} is not line {line} of:\n{}",
+            lines.join("\n")
+        );
+    }
+}
+
+/// #1312: the app's own notes stay as they are. Each is stored with a `kind` (a notice, a
+/// recall, a fold) under the chat's own id, and its row starts with its role: no id is shown.
+#[test]
+fn chat_ratatui_view_shows_no_sender_on_the_apps_own_notes() {
+    let source = AiChatBundle
+        .ratatui(&Map::new())
+        .expect("the chat ships a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let note = |kind: &str| serde_json::json!({"role": "user", "kind": kind, "content": format!("a {kind}"), "attributes": {"source": "coder", "ts": 5.0}});
+    let kinds = ["notice", "recall", "fold", "late"];
+    let mut replies = fantastic_ratatui::Replies::new();
+    replies.insert("rows".into(), serde_json::json!({"rows": kinds.map(note)}));
+    let lines = fantastic_ratatui::render_lines(&view, &replies, 72, 16);
+    for (line, kind) in kinds.iter().enumerate() {
+        let drawn = lines[line + 1].trim_start_matches(|c: char| !c.is_ascii());
+        assert!(
+            drawn.starts_with(&format!("user  a {kind}")),
+            "a {kind} is not line {line} of:\n{}",
+            lines.join("\n")
+        );
+    }
+}
+
 /// A row, the end of a part or of a pass read the conversation again; a part's delta
 /// reads nothing; a status and a part's start read the pass (and empty its streamed text).
 #[test]

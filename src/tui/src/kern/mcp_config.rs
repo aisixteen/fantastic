@@ -28,8 +28,9 @@ pub async fn check(h: &Host, done: Done<Result<(), String>>) {
         Err(e) => return done(Err(e)).await,
     };
     if !h.kernel.exists(&bridge) {
-        return done(Err(format!(
-            "`{leg}`'s bridge `{bridge}` is not in the tree"
+        return done(Err(crate::text(
+            "leg.no_bridge",
+            &[("leg", &leg.to_string()), ("bridge", &bridge.to_string())],
         )))
         .await;
     }
@@ -58,13 +59,18 @@ pub fn leg_and_bridge(h: &Host) -> Result<(String, String), String> {
     let bridge = h
         .kernel
         .resolve_target(&leg)
-        .ok_or_else(|| format!("`{leg}` is not in the tree"))?
+        .ok_or_else(|| crate::text("leg.gone", &[("leg", &leg.to_string())]))?
         .record()
         .meta
         .get(field)
         .and_then(Value::as_str)
         .map(str::to_string)
-        .ok_or_else(|| format!("`{leg}` names no `{field}`"))?;
+        .ok_or_else(|| {
+            crate::text(
+                "leg.unnamed",
+                &[("leg", &leg.to_string()), ("field", &field.to_string())],
+            )
+        })?;
     Ok((leg, bridge))
 }
 

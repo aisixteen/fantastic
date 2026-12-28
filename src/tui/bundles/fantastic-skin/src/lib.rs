@@ -35,6 +35,15 @@ pub mod verbs;
 /// What the bundle is for: its one short man text.
 const MAN: &str = include_str!("res/man.txt");
 
+/// This bundle's refusal and error texts (`res/refusals.txt`, #760).
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
+/// This bundle's text `key` with its parameters filled.
+fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
+
 /// The stock skins' notes, by name.
 static NOTES: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/stock.txt"));
@@ -189,7 +198,10 @@ impl Handler for SkinBundle {
             Some(Value::String(name)) if is_stock(name) => None,
             Some(v) => {
                 let names: Vec<&str> = STOCK.iter().map(|(n, _)| *n).collect();
-                Some(format!("skin: {v} is no stock skin ({})", names.join(", ")))
+                Some(text(
+                    "not_stock",
+                    &[("value", &v.to_string()), ("names", &names.join(", "))],
+                ))
             }
         }
     }

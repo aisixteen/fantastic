@@ -1,0 +1,10 @@
+fantastic mcp — the MCP face of the Aisixteen Fantastic kernel in this directory (stdio, protocol 2025-11-25; tools: reflect, send).
+
+Register it ONCE as a stdio MCP server — command `fantastic`, args ["mcp"] — and it serves the project directory it is started in: it attaches to the kernel already running there (the terminal UI or the canvas), or runs it itself.
+  Claude Code: claude mcp add --scope user fantastic -- fantastic mcp
+  Codex:       ~/.codex/config.toml   [mcp_servers.fantastic] command = "fantastic", args = ["mcp"]
+  Cursor:      ~/.cursor/mcp.json     {"mcpServers": {"fantastic": {"command": "fantastic", "args": ["mcp"]}}}
+  Gemini CLI:  ~/.gemini/settings.json  {"mcpServers": {"fantastic": {"command": "fantastic", "args": ["mcp"]}}}
+  VS Code:     .vscode/mcp.json       {"servers": {"fantastic": {"type": "stdio", "command": "fantastic", "args": ["mcp"]}}}
+The server must start in the project directory.
+

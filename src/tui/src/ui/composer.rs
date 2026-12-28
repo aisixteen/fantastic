@@ -341,12 +341,17 @@ impl Composer {
     pub fn parse_verb(line: &str) -> Result<serde_json::Value, String> {
         let line = line.strip_prefix('/').unwrap_or(line).trim();
         let mut it = line.split_whitespace();
-        let verb = it.next().ok_or_else(|| "name a verb".to_string())?;
+        let verb = it
+            .next()
+            .ok_or_else(|| crate::text("composer.no_verb", &[]))?;
         let mut m = serde_json::Map::new();
         m.insert("type".into(), serde_json::Value::String(verb.to_string()));
         for tok in it {
             let Some((k, v)) = tok.split_once('=') else {
-                return Err(format!("{tok:?} is not key=value"));
+                return Err(crate::text(
+                    "composer.no_pair",
+                    &[("tok", &format!("{tok:?}"))],
+                ));
             };
             m.insert(k.to_string(), scalar(v));
         }

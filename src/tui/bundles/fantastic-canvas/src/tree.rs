@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
 
-use crate::HANDLER_MODULE;
+use crate::{text, HANDLER_MODULE};
 
 fn meta(h: &Host, id: &str) -> Map<String, Value> {
     h.kernel
@@ -62,11 +62,11 @@ pub async fn new_canvas(
         .resolve_target(parent)
         .is_some_and(|a| a.record().handler_module.as_deref() == Some(HANDLER_MODULE));
     if !canvas_parent {
-        return done(Err(format!("new_canvas: `{parent}` is not a canvas"))).await;
+        return done(Err(text("new_canvas.no_canvas", &[("parent", parent)]))).await;
     }
     let node = format!("canvas_{name}");
     if h.kernel.exists(&node) {
-        return done(Err(format!("a canvas `{node}` already exists"))).await;
+        return done(Err(text("new_canvas.exists", &[("canvas", &node)]))).await;
     }
     // an asker's new canvas is checked as the asker first: its lines must create a
     // `canvas.tools` here; then the parent makes it as itself
@@ -114,7 +114,13 @@ pub async fn new_canvas(
     }
     by.own(h, "kernel", spec, move |out| async move {
         match fantastic_kernel::refusal::error_text(&out.result) {
-            Some(e) => done(Err(format!("could not create `{node}`: {e}"))).await,
+            Some(e) => {
+                done(Err(text(
+                    "new_canvas.refused",
+                    &[("canvas", &node), ("why", &e)],
+                )))
+                .await
+            }
             None => done(Ok(node)).await,
         }
     })

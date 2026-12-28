@@ -1548,3 +1548,12 @@ async fn a_canvas_in_a_kernel_with_no_root_answers_reflect_only() {
     assert_eq!(r["handler_module"], HANDLER_MODULE, "{r}");
     assert!(r.get("url").is_none(), "{r}");
 }
+
+/// The bundle's resource file loads, and every call names a key it holds with exactly its
+/// parameters (#760).
+#[test]
+fn the_texts_match_their_calls() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let problems = fantastic_kernel::refusal::check::check_sources(&TEXTS, &root);
+    assert!(problems.is_empty(), "{problems:#?}");
+}

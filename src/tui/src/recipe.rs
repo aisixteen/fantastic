@@ -67,14 +67,12 @@ impl Opts {
     }
 }
 
-const USAGE: &str = "run `fantastic [canvas [--port N] [--host ADDR] | --headless [--port N] [--host ADDR]] [--statedir DIR] [--workdir DIR] [run COMMAND …]`, `fantastic mcp [--statedir DIR] [--workdir DIR]` or `fantastic send [--statedir DIR] <item>`";
-
 /// `--port` (or `flag`): a port number 1..65535; the error names `flag` and the value.
 pub fn port_of(v: &str, flag: &str) -> Result<u16, String> {
     v.parse::<u16>()
         .ok()
         .filter(|p| *p > 0)
-        .ok_or_else(|| format!("{flag} must be 1..65535, got `{v}`"))
+        .ok_or_else(|| crate::text("cli.port", &[("flag", flag), ("v", v)]))
 }
 
 /// `--host`: an IP address literal (`127.0.0.1`, `0.0.0.0`, `::1`). A name is
@@ -83,7 +81,7 @@ pub fn port_of(v: &str, flag: &str) -> Result<u16, String> {
 pub fn bind_of(v: &str) -> Result<String, String> {
     v.parse::<std::net::IpAddr>()
         .map(|_| v.to_string())
-        .map_err(|_| format!("--host must be an IP address, got `{v}`"))
+        .map_err(|_| crate::text("cli.host", &[("v", v)]))
 }
 
 pub fn parse(args: &[String]) -> Result<Opts, String> {
@@ -97,60 +95,60 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
         workdir: None,
     };
     let mut i = 0;
-    let next = |i: &mut usize, what: &str| -> Result<String, String> {
+    let next = |i: &mut usize, what: String| -> Result<String, String> {
         *i += 1;
-        args.get(*i)
-            .filter(|v| !v.is_empty())
-            .cloned()
-            .ok_or_else(|| what.to_string())
+        args.get(*i).filter(|v| !v.is_empty()).cloned().ok_or(what)
     };
     while i < args.len() {
         match args[i].as_str() {
             "--headless" => o.headless = true,
-            "--port" => o.port = Some(port_of(&next(&mut i, "--port needs a number")?, "--port")?),
-            "--host" => o.bind = Some(bind_of(&next(&mut i, "--host needs an IP address")?)?),
+            "--port" => {
+                o.port = Some(port_of(
+                    &next(&mut i, crate::text("cli.port_value", &[]))?,
+                    "--port",
+                )?)
+            }
+            "--host" => o.bind = Some(bind_of(&next(&mut i, crate::text("cli.host_value", &[]))?)?),
             "--statedir" => {
-                o.statedir = Some(PathBuf::from(next(&mut i, "--statedir needs a folder")?))
+                o.statedir = Some(PathBuf::from(next(
+                    &mut i,
+                    crate::text("cli.statedir_value", &[]),
+                )?))
             }
             "--workdir" => {
-                o.workdir = Some(PathBuf::from(next(&mut i, "--workdir needs a folder")?))
+                o.workdir = Some(PathBuf::from(next(
+                    &mut i,
+                    crate::text("cli.workdir_value", &[]),
+                )?))
             }
             "canvas" => push(&mut o.recipes, Recipe::Canvas),
             "run" => {
                 push(&mut o.recipes, Recipe::Run);
                 let argv: Vec<String> = args[i + 1..].to_vec();
                 if argv.is_empty() {
-                    return Err("`run` needs the command to run".into());
+                    return Err(crate::text("cli.run", &[]));
                 }
                 o.run = Some(argv);
                 break;
             }
-            other => return Err(format!("unknown `{other}` — {USAGE}")),
+            other => return Err(crate::text("cli.unknown", &[("other", other)])),
         }
         i += 1;
     }
     if o.headless && o.canvas() {
-        return Err(
-            "`canvas` runs headless already — run `fantastic canvas` (no --headless)".into(),
-        );
+        return Err(crate::text("cli.canvas_headless", &[]));
     }
     // the canvas's View is the browser: no terminal UI, the stream on stdout
     o.headless |= o.canvas();
     // `o.headless` is true for `canvas` too (set above)
     if o.port.is_some() && !o.headless {
-        return Err(
-            "--port belongs to the `web` host: use it with the `canvas` recipe or with --headless"
-                .into(),
-        );
+        return Err(crate::text("cli.port_headless", &[]));
     }
     if o.bind.is_some() && !o.headless {
-        return Err(
-            "--host belongs to the `web` host: use it with the `canvas` recipe or with --headless"
-                .into(),
-        );
+        return Err(crate::text("cli.host_headless", &[]));
     }
     if o.headless && o.run.is_some() && !o.canvas() {
-        return Err("`run` needs a View: the terminal UI (drop --headless) or the canvas".into());
+        return Err(crate::text("cli.run_view", &[]));
     }
     Ok(o)
 }

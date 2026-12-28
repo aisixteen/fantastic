@@ -61,14 +61,15 @@ pub(crate) fn flags(argv: &[String]) -> Result<(Option<PathBuf>, Option<PathBuf>
             "--statedir" => &mut statedir,
             "--workdir" => &mut workdir,
             other => {
-                return Err(format!(
-                    "fantastic mcp: takes only --statedir and --workdir (got `{other}`)"
+                return Err(crate::text(
+                    "mcp.argument",
+                    &[("other", &other.to_string())],
                 ))
             }
         };
         match it.next().filter(|v| !v.is_empty()) {
             Some(v) => *slot = Some(PathBuf::from(v)),
-            None => return Err(format!("fantastic mcp: {a} needs a folder")),
+            None => return Err(crate::text("mcp.no_folder", &[("a", &a.to_string())])),
         }
     }
     Ok((statedir, workdir))
@@ -205,7 +206,10 @@ async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File
     ) {
         (Ok(t), Ok(i), Ok(h)) => (t, i, h),
         (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
-            return fatal(err_out, &format!("no stop signal handler: {e}"))
+            return fatal(
+                err_out,
+                &crate::text("mcp.no_signals", &[("why", &e.to_string())]),
+            )
         }
     };
     let mut signal = std::pin::pin!(async {
@@ -237,14 +241,14 @@ async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File
             stopping = true;
             match tokio::time::timeout(crate::kern::host::STOP_GRACE, rx).await {
                 Ok(r) => r,
-                Err(_) => return fatal(err_out, "the stop was cut (the kernel was still starting)"),
+                Err(_) => return fatal(err_out, &crate::text("mcp.stop_cut", &[])),
             }
         }
     };
     let host = match answer {
         Ok(Ok(h)) => h,
         Ok(Err(e)) => return fatal(err_out, &e),
-        Err(_) => return fatal(err_out, "the boot never said it started"),
+        Err(_) => return fatal(err_out, &crate::text("mcp.no_start", &[])),
     };
     let served = Served::new(Arc::clone(&host));
     // The leg now, not on the first request: a refusal is said at start.
@@ -312,9 +316,17 @@ fn accepting(kernel: &Kernel) -> Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>
 /// file already there is stale (`local::bind` replaces it).
 pub fn listen(served: Arc<Served>, cli: &Path) -> Result<(), String> {
     let l = crate::local::bind(cli, crate::local::MCP).map_err(|e| {
-        format!(
-            "could not open the MCP channel `{}`: {e}",
-            crate::local::address(cli, crate::local::MCP).display()
+        crate::text(
+            "mcp.channel",
+            &[
+                (
+                    "path",
+                    &crate::local::address(cli, crate::local::MCP)
+                        .display()
+                        .to_string(),
+                ),
+                ("why", &e.to_string()),
+            ],
         )
     })?;
     let slot = accepting(&served.host.kernel);
@@ -399,7 +411,7 @@ where
         let msg: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(e) => {
-                let _ = tx.send(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":format!("Parse error: {e}")}})).await;
+                let _ = tx.send(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":crate::text("mcp.parse", &[("why", &e.to_string())])}})).await;
                 continue;
             }
         };

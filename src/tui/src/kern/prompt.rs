@@ -36,7 +36,7 @@ fn err_of(r: &Value) -> Option<String> {
 /// trouble is logged when its call settles. A root naming no store is the one answer at once.
 pub async fn ensure(h: &Host) -> Result<(), String> {
     let Some(store) = h.store_id() else {
-        return Err("the root names no `store_id`: the prompt file has no bridge".to_string());
+        return Err(crate::text("prompt.no_store", &[]));
     };
     let host = h.clone();
     let store2 = store.clone();

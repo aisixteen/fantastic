@@ -1,0 +1,11 @@
+# Prose fantastic-canvas still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+# Left on purpose: the stand-ins of the test host (`testing`, test support only) and the kernel log's lines, which no caller is answered with.
+lib.rs: A test stand-in agent.
+lib.rs: A test stand-in memory store.
+lib.rs: a store
+state.rs: canvas: purging its memory: {e}
+state.rs: canvas: reading its state: {e}
+state.rs: canvas: saving its state: {e}

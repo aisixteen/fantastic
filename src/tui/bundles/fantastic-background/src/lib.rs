@@ -36,6 +36,15 @@ pub mod verbs;
 /// What the bundle is for: its one short man text.
 const MAN: &str = include_str!("res/man.txt");
 
+/// This bundle's refusal and error texts (`res/refusals.txt`, #760).
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
+/// This bundle's text `key` with its parameters filled.
+fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
+
 /// The page's list: the stock scenes, the plain shaders and the images (their sources and files
 /// are the page's).
 #[derive(Deserialize)]
@@ -198,9 +207,7 @@ impl Handler for BackgroundBundle {
         match meta.get(FIELD) {
             None | Some(Value::Null) => None,
             Some(Value::String(name)) if is_listed(name) => None,
-            Some(v) => Some(format!(
-                "background: {v} is no background of the list (its reflect lists them)"
-            )),
+            Some(v) => Some(text("not_listed", &[("value", &v.to_string())])),
         }
     }
 

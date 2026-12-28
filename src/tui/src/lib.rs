@@ -67,6 +67,15 @@ use std::sync::OnceLock;
 
 use anyhow::Result;
 
+/// This crate's refusal and error texts (`res/refusals.txt`, #760).
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
+/// This crate's text `key` with its parameters filled.
+pub(crate) fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
+
 /// The stock blueprint's `root:` fields (the kernel's stores), as the kernel's root takes them
 /// at boot: for a launcher that needs one before the boot.
 pub use boot::seed::root_fields;
@@ -312,6 +321,15 @@ fn shell(opts: recipe::Opts) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{kernel_mode, state_dir_of};
+
+    /// The crate's resource file loads, and every call names a key it holds with exactly its
+    /// parameters (#760).
+    #[test]
+    fn the_texts_match_their_calls() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let problems = fantastic_kernel::refusal::check::check_sources(&super::TEXTS, &root);
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
 
     fn a(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
