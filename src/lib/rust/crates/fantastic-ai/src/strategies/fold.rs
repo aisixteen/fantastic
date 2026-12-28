@@ -838,8 +838,10 @@ pub fn next_span<R: AsRow>(
         .collect()
 }
 
-/// FOLD WHEN NEAR FULL: once the rendered view passes `FOLD_AT` of `budget`, ONE
-/// fold takes the oldest rows, by tokens, down to `LOW` of it; then tidy the head
+/// FOLD AT THE THRESHOLD: once the rendered view passes [`ProjectionCtx::fold_over`]
+/// (the whole prompt is over the chat's `fold_threshold`), ONE fold takes the oldest
+/// rows, by tokens, down to `LOW` of `budget`, never a row count (a few rows at a time
+/// makes many folds, several levels, and a long wait); then tidy the head
 /// (`FOLD_RUN` adjacent folds become one parent — the fold tree), budget or no
 /// budget. Returns `(rows + the fold rows made, the view, the fold rows made,
 /// unanchored)`. The fold rows are NOT written: the caller writes them with its view
@@ -890,7 +892,7 @@ pub fn fold_down<R: AsRow>(
             values(view).cloned().collect()
         }
     };
-    if total(&view) > (budget as f64 * ctx.marks.fold_at) as i64 && rows.len() > 2 {
+    if total(&view) > ctx.fold_over && rows.len() > 2 {
         let target = (budget as f64 * ctx.marks.low) as i64;
         // ONE FOLD, SIZED BY TOKENS: the oldest rows that bring the view to LOW,
         // plus room for the fold row itself (its summary budget). Repeated only if
@@ -1095,6 +1097,7 @@ mod tests {
                     kernel: &kernel,
                     client_id: "cli",
                     marks: crate::context::Marks::of(crate::constants::FOLD_THRESHOLD),
+                    fold_over: 3200,
                     asking: Asking::defaults(),
                 };
                 crate::model_format::pass::settled(&dp, None, |_| {
@@ -1390,7 +1393,6 @@ mod tests {
             Marks {
                 trigger: 0.8,
                 low: 0.6,
-                fold_at: 0.95,
                 strip_at: 1.0
             }
         );
@@ -1407,15 +1409,11 @@ mod tests {
         let half = Marks::of(50);
         assert_eq!((half.trigger, half.strip_at), (0.5, 0.625));
         assert!((half.low - 0.375).abs() < 1e-12, "{}", half.low);
-        assert!((half.fold_at - 0.59375).abs() < 1e-12, "{}", half.fold_at);
         // a compaction lands under its trigger at every threshold
         for t in 1..=100 {
             let m = Marks::of(t);
-            assert!(
-                m.low < m.trigger && m.low < m.fold_at && m.low < m.strip_at,
-                "{t}: {m:?}"
-            );
-            assert!(m.fold_at <= 1.0 && m.strip_at <= 1.0, "{t}: {m:?}");
+            assert!(m.low < m.trigger && m.low < m.strip_at, "{t}: {m:?}");
+            assert!(m.strip_at <= 1.0, "{t}: {m:?}");
         }
     }
 

@@ -906,6 +906,7 @@ async fn summarize_fold_reports_an_unplaceable_span_before_it_summarizes() {
         kernel: &kernel,
         client_id: "cli",
         marks: crate::context::Marks::of(crate::constants::FOLD_THRESHOLD),
+        fold_over: 3200,
         asking: crate::strategies::fold::Asking::defaults(),
     };
     let out = as_agent(backend.clone(), async {
@@ -950,6 +951,7 @@ async fn a_strip_of_one_notice_without_a_pid_leaves_the_later_ones_whole() {
         kernel: &kernel,
         client_id: "cli",
         marks: crate::context::Marks::of(crate::constants::FOLD_THRESHOLD),
+        fold_over: 3200,
         asking: crate::strategies::fold::Asking::defaults(),
     };
     // the second projection starts from what the first one kept

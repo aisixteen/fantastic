@@ -86,13 +86,11 @@ pub fn summary_retries(meta: &Map<String, Value>) -> usize {
 /// is the constant itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Marks {
-    /// The projection fires once the whole prompt passes this share of the budget.
+    /// The projection fires once the whole prompt passes this share of the budget; the
+    /// fold strategy folds in that same pass.
     pub trigger: f64,
     /// A compaction lands at this share ([`crate::constants::LOW`] at the default).
     pub low: f64,
-    /// The fold strategy folds once the view passes this share of the body budget
-    /// ([`crate::constants::FOLD_AT`] at the default); never over the whole of it.
-    pub fold_at: f64,
     /// The strip strategy strips once the view passes this share of the body budget (the
     /// whole of it at the default); never over the whole of it.
     pub strip_at: f64,
@@ -106,7 +104,6 @@ impl Marks {
         Self {
             trigger: percent as f64 / 100.0,
             low: crate::constants::LOW * scale,
-            fold_at: (crate::constants::FOLD_AT * scale).min(1.0),
             strip_at: scale.min(1.0),
         }
     }

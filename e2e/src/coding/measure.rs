@@ -1,8 +1,8 @@
 //! WHAT THE FIT OF A PLANTED PAST NEEDS TO KNOW — measured, not assumed.
 //!
-//! A planted conversation must land just over the agent's FOLD TRIGGER (a share of the
-//! body budget: the window less the output reserve, the system block and the notice
-//! envelope). The harness never links the product, so:
+//! A planted conversation must land just over the agent's FOLD TRIGGER (the body's part
+//! of a share of the budget: the window less the output reserve, that share of it, less
+//! the system block). The harness never links the product, so:
 //!
 //! * the constants and the view arithmetic below are COPIED from `fantastic-ai`
 //!   (`constants.rs`, `context.rs`, `folds.rs`);
@@ -21,9 +21,9 @@ use crate::Result;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
-/// A fold starts once the view passes this share of the body budget
-/// (`ai_core::constants::FOLD_AT`).
-pub const FOLD_AT: f64 = 0.95;
+/// A fold starts once the whole prompt passes this share of the budget (the default of
+/// the record's `fold_threshold`, in percent: `FOLD_THRESHOLD`).
+pub const FOLD_THRESHOLD: i64 = 80;
 /// Room kept for the notice envelope (`NOTICE_ENVELOPE_RESERVE`).
 pub const NOTICE_ENVELOPE_RESERVE: i64 = 160;
 /// The budget floor (`BUDGET_FLOOR`).

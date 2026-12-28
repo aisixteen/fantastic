@@ -38,8 +38,8 @@ pub const RECALL_EVERY: usize = 3;
 /// THE TRIGGER, in percent of the budget, of a chat that sets no `fold_threshold`
 /// ([`crate::context::marks`]): compaction fires once the calibrated prompt passes this
 /// share of the budget — early enough that the summariser itself has headroom. The
-/// other marks ([`LOW`], [`FOLD_AT`], the strip's high mark) are written for this value
-/// and follow a chat's own threshold in the same ratio.
+/// other marks ([`LOW`], the strip's high mark) are written for this value and follow a
+/// chat's own threshold in the same ratio.
 pub const FOLD_THRESHOLD: i64 = 80;
 
 /// THE LONGEST WAIT A SERVER MAY STATE (its `Retry-After`) that a retry of the link
@@ -148,13 +148,6 @@ pub const THINK_ALLOWANCE_MIN: i64 = 1024;
 pub const INDEX_USER_CHARS: usize = 1200;
 /// Rows at the end of the view that never fold — the live tail.
 pub const KEEP_TAIL: usize = 6;
-/// WHEN AND HOW MUCH TO FOLD — shares of the body budget, never a row count. A
-/// fold starts once the view passes `FOLD_AT` of the
-/// budget; ONE fold then takes the oldest foldable rows, by tokens, until the view
-/// lands at `LOW` or under. A row count folds a chat a few rows at a time into
-/// fold rows nearly as big as the rows: many folds, several levels, and a long
-/// wait before the first answer.
-pub const FOLD_AT: f64 = 0.95;
 /// Tokens per body over which an answered reply folds to an anchor in the model's
 /// view (#556); start there and watch the behaviour.
 pub const AUTOFOLD_AT: usize = 16_000;

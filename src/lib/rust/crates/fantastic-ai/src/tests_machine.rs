@@ -2688,48 +2688,101 @@ async fn s21_the_fold_threshold_is_the_chats_own_and_a_value_out_of_range_is_ref
     }
 }
 
-/// The whole prompt's share of the budget when the fold's summary was asked, and the
-/// budget.
-fn share_at_the_fold(rig: &Rig, window: i64) -> f64 {
-    let ask = fold_asks(&rig.s).remove(0);
-    let before = &ask[..ask.len() - 1];
-    crate::context::estimate_tokens(&bare(before)) as f64 / window as f64
+/// The whole prompt's share of the budget (the window less the reserve, as the chat's
+/// calibration reads it) in the last pass that folded nothing, and in the pass that
+/// folded: the chat's last request before the first summary's ask, and that ask's own
+/// request without the ask.
+async fn shares_around_the_fold(rig: &Rig, budget: i64) -> (f64, f64) {
+    let status = rig.verb(json!({"type": "context_status"})).await;
+    let calib = status["last_projection"]["calibration"]
+        .as_f64()
+        .unwrap_or(1.0);
+    let all = every_request(&rig.s);
+    let at = all.iter().position(|m| is_task(m)).expect("a fold's ask");
+    let share =
+        |m: &[Value]| crate::context::estimate_tokens(&bare(m)) as f64 * calib / budget as f64;
+    (share(&all[at - 1]), share(&all[at][..all[at].len() - 1]))
 }
 
-/// A chat with `fold_threshold: 50` folds while a chat on the default, given the same
-/// turns, does not; it lands under its trigger's reach and the next passes fold nothing.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn s22_a_chat_with_threshold_50_folds_early_and_not_again_on_the_next_pass() {
+/// THE FOLD HAPPENS AT THE THRESHOLD (#1401): the last pass under `percent` of the budget
+/// folds nothing, the first one over it folds, and the passes after it fold nothing. The
+/// shares it happened between.
+async fn folds_at_its_threshold(tag: &str, percent: Option<i64>) -> (f64, f64) {
     let window = 20_000;
-    let summary = || -> Summary { Box::new(|_| "THE TITLE\n\nASKED: a.\nDONE: b.".to_string()) };
-    let rig = fold_rig("ft_half", window, summary()).await;
-    rig.update(json!({"fold_threshold": 50})).await;
+    let rig = fold_rig(
+        tag,
+        window,
+        Box::new(|_| "THE TITLE\n\nASKED: a.\nDONE: b.".to_string()),
+    )
+    .await;
+    if let Some(p) = percent {
+        rig.update(json!({"fold_threshold": p})).await;
+    }
     let turns = turns_until_a_fold(&rig).await;
-    let share = share_at_the_fold(&rig, window);
-    println!("THRESHOLD 50: folded after {turns} turns at {share:.3} of the budget");
-    assert!(share > 0.5, "it folded under its trigger: {share}");
+    let (under, over) = shares_around_the_fold(&rig, window).await;
+    println!("THRESHOLD {percent:?}: {turns} turns, no fold at {under:.4}, a fold at {over:.4}");
+    let mark = percent.unwrap_or(80) as f64 / 100.0;
     assert!(
-        share < 0.8,
-        "it folded no earlier than the default: {share}"
+        under <= mark,
+        "a pass at {under} was let by: it was over {mark}"
+    );
+    assert!(over > mark, "a pass at {over} folded under {mark}");
+    // one turn is under 3 % of this window: the fold came with the first pass over the mark
+    assert!(
+        over < mark + 0.03,
+        "the fold waited until {over}, past {mark}"
     );
     let (asks, folds) = (
         fold_asks(&rig.s).len(),
         of_kind(&stored_rows(&rig).await, "fold"),
     );
+    assert_eq!(folds, 1, "one fold");
     // the next passes fold nothing
     for n in 0..3 {
         rig.say(&format!("short {n}")).await;
     }
     assert_eq!(fold_asks(&rig.s).len(), asks, "it folded again");
     assert_eq!(of_kind(&stored_rows(&rig).await, "fold"), folds);
-    // the same turns on the default threshold fold nothing
-    let plain = fold_rig("ft_plain", window, summary()).await;
-    for n in 0..turns {
-        plain.say(&turn(n)).await;
+    (under, over)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s22_a_chat_folds_at_its_threshold_once_and_not_again_on_the_next_pass() {
+    folds_at_its_threshold("ft_plain", None).await;
+    folds_at_its_threshold("ft_half", Some(50)).await;
+}
+
+/// `fold_threshold: 100`: the chat folds only once its prompt is over the whole budget,
+/// and the pass that folds still sends a request the window holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s24_a_threshold_of_100_still_leaves_the_pass_a_request_that_fits() {
+    let window = 20_000;
+    let rig = fold_rig(
+        "ft_whole",
+        window,
+        Box::new(|_| "THE TITLE\n\nASKED: a.\nDONE: b.".to_string()),
+    )
+    .await;
+    rig.update(json!({"fold_threshold": 100, "output_reserve": 3000}))
+        .await;
+    turns_until_a_fold(&rig).await;
+    rig.say("after the fold").await;
+    let status = rig.verb(json!({"type": "context_status"})).await;
+    let calib = status["last_projection"]["calibration"]
+        .as_f64()
+        .unwrap_or(1.0);
+    for (k, r) in every_request(&rig.s).iter().enumerate() {
+        let tokens = crate::context::estimate_tokens(&bare(r)) as f64 * calib;
+        assert!(
+            tokens <= window as f64,
+            "request {k} is {tokens} tokens: over the window"
+        );
     }
+    let last = rig.chats().pop().unwrap();
+    let tokens = crate::context::estimate_tokens(&bare(&last)) as f64 * calib;
     assert!(
-        fold_asks(&plain.s).is_empty(),
-        "the default folded as early"
+        tokens <= (window - 3000) as f64,
+        "the request after the fold is {tokens} tokens: over the budget"
     );
 }
 

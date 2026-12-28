@@ -1490,6 +1490,9 @@ fn reckon_recall(
                 kernel,
                 client_id,
                 marks,
+                // the store folds once the system block and its view pass the threshold
+                fold_over: (agent_budget(&meta, model_window) as f64 * marks.trigger) as i64
+                    - sys_tokens,
                 asking: crate::strategies::fold::Asking::of(&meta, &head),
             };
             let (r, _, f, _) = fold_down(&rows, &fctx, body_budget)?;

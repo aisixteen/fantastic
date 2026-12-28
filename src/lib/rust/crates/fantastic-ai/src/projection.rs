@@ -506,6 +506,8 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         kernel,
         client_id,
         marks,
+        // the body's share of the trigger: what stands before and beside the body counts
+        fold_over: (b as f64 * marks.trigger) as i64 - (total(&messages) - total(&body)),
         asking: crate::strategies::fold::Asking::of(&meta, &head),
     };
     // EVERY STRATEGY LANDS AT `LOW` (#868, owner 2026-12-07), so the request after a
