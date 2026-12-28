@@ -199,6 +199,23 @@ test("the socket coming back attaches again: the screen is cleared, and the job 
   assert.equal(t.vm.status.value, "stopped", "no live job on the new socket: STOPPED");
 });
 
+test("the socket coming back while the first attach still runs attaches again: what the job printed meanwhile is drawn", async () => {
+  const ring = { output: "before" };
+  const t = make({ replies: { status: RUNNING, output: () => ({ ...ring }), resize: {} } });
+  const open = t.vm.open();
+  await flush();
+  await flush();
+  assert.deepEqual(t.written, ["before"], "the replay is drawn, the program's redraw still awaited");
+  // the socket drops here; the job prints on, unheard; the socket is back
+  ring.output = "before, and meanwhile";
+  for (const fn of t.reconnects) fn();
+  t.clock.tick(300);
+  await open;
+  await flush();
+  await flush();
+  assert.deepEqual(t.written, ["before", "<reset>", "before, and meanwhile"]);
+});
+
 test("resize is sent for the job, and remembered for the next start; an image paste says its refusal", async () => {
   const t = make({ replies: { status: RUNNING, output: { output: "R" }, resize: {}, paste_image: { error: "too big" } } });
   const open = t.vm.open();

@@ -175,6 +175,12 @@ pub(crate) fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) ->
         fantastic_mcp_client::HANDLER_MODULE,
         fantastic_mcp_client::McpClientBundle::default(),
     );
+    // A MAILBOX (`mail.tools`): IMAP read, SMTP send behind a person's approval, given on
+    // the agent's own page (`?canvas=<its id>`).
+    reg.register(
+        fantastic_mail::HANDLER_MODULE,
+        fantastic_mail::MailBundle::default(),
+    );
     // The AI agent apart from any provider (`ai_chat.tools`): it completes through
     // the provider agent its record names (`provider_id`). Always linked.
     reg.register(
@@ -1002,6 +1008,7 @@ mod tests {
             "exec_bridge.tools",
             "file_bridge.tools",
             "kernel_state.tools",
+            "mail.tools",
             "mcp_client.tools",
             "py_agent.tools",
             "ram_store.tools",

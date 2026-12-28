@@ -119,6 +119,33 @@ async fn frame_eval(pg: &Page, expr: &str, url_has: Option<&str>) -> crate::Resu
     Ok(vals)
 }
 
+/// JS, a function of a view's root: press its enabled button that reads `label` in the card
+/// that says `near`; whether there was one. A button's card is the largest element around it
+/// with no other button of that label.
+fn press_in_card(near: &str, label: &str) -> crate::Result<String> {
+    Ok(format!(
+        "(root) => {{ const same = (e) => [...e.querySelectorAll('button')].filter(b => b.textContent.trim() === {label}); const b = same(root).find(b => {{ let c = b; while (c.parentElement && same(c.parentElement).length === 1) c = c.parentElement; return !b.disabled && c.textContent.includes({near}); }}); if (b) b.click(); return !!b; }}",
+        label = serde_json::to_string(label)?,
+        near = serde_json::to_string(near)?,
+    ))
+}
+
+impl Cell<'_> {
+    /// Press the button `label` of the card that says `near`, in this cell's view
+    /// ([`press_in_card`]); whether it was there to press.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn press(&self, near: &str, label: &str) -> crate::Result<bool> {
+        let press = press_in_card(near, label)?;
+        let v = self
+            .body()
+            .eval(&format!("(e) => !!e.shadowRoot && ({press})(e.shadowRoot)"))
+            .await?;
+        Ok(v.as_bool() == Some(true))
+    }
+}
+
 impl<'p> Ui<'p> {
     /// Every panel's text (renderers and embedded frames), each trimmed.
     ///
@@ -627,6 +654,32 @@ impl<'p> Ui<'p> {
             .flatten()
             .filter_map(|s| s.as_str().map(str::to_string))
             .collect())
+    }
+
+    /// The text of the view an agent's own page draws (a page-level host's shadow root).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn agent_page_text(&self) -> crate::Result<String> {
+        let v = self
+            .page()
+            .js("[...document.body.querySelectorAll('div')].flatMap(h => h.shadowRoot ? [...h.shadowRoot.children].filter(e => e.localName !== 'style').map(e => e.innerText) : []).join('\\n')")
+            .await?;
+        Ok(v.as_str().unwrap_or("").to_string())
+    }
+
+    /// Press the button `label` of the card that says `near`, in the view an agent's own page
+    /// draws ([`press_in_card`]); whether it was there to press.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn agent_page_press(&self, near: &str, label: &str) -> crate::Result<bool> {
+        let press = press_in_card(near, label)?;
+        let v = self
+            .page()
+            .js(&format!("[...document.body.querySelectorAll('div')].some(h => h.shadowRoot && ({press})(h.shadowRoot))"))
+            .await?;
+        Ok(v.as_bool() == Some(true))
     }
 
     /// Whether the page is a canvas: it holds the canvas or a frame of one.

@@ -115,10 +115,11 @@ export class TerminalVM extends ViewModel {
   }
 
   /** Attach to the agent's live PTY job (else start its program, if this page placed it just now,
-   *  else STOPPED); then follow the socket coming back. */
+   *  else STOPPED), and attach again each time the socket comes back: followed from before the
+   *  first attach, which a drop can cut (what the job prints then is in no event). */
   async open() {
-    await this.reattach(false);
     this.own(this.env.onReconnect(() => void this.reattach(true)));
+    await this.reattach(false);
   }
 
   /** ▶: start the program (`run`: and type the last command into it). Takes its turn. */

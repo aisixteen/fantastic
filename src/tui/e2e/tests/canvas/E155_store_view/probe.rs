@@ -6,8 +6,8 @@
 //!
 //! The launch seeds what no call can make: E155's `ram_store`, E156's scheduler and E275's
 //! `ram_store` (all three at 40,40), E56's exec `dev` (its port picked here) and its five panels
-//! with their lines on `dev`, and E351's credential store and MCP connector (its line on the
-//! store; the fake server it reads runs from the launch to the end). E93's and E78's panels (no lines) and E306's terminal and file
+//! with their lines on `dev`, and E351's credential store, MCP connector and mail agent (each with
+//! its line on the store; the two servers they use run from the launch to the end). E93's and E78's panels (no lines) and E306's terminal and file
 //! views are made by the page's `create` in their cases. Each case's reset deletes what the last case's `create` calls made, then hides
 //! every cell of the canvas but the case's own (cells seeded at one rect overlap); each case
 //! closes its last page with the origin's storage cleared, so the next case opens a fresh page.
@@ -35,7 +35,6 @@ use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::group::{self, Case, Fut};
 use fantastic_e2e::host::free_port;
-use fantastic_e2e::mocks::mcp::Fake;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -76,8 +75,8 @@ struct World {
     rig: Rig,
     /// E56's dev server port, picked at the launch (its exec record and programs carry it).
     port: u16,
-    /// The MCP server E351's connector reads, up since the launch (the connector's record names its port).
-    mcp: Fake,
+    /// The MCP server and the mail server E351's agents use, up since the launch (their records name the ports).
+    servers: e351::Servers,
     /// What the last case's `create` calls made: (canvas, holder, id).
     made: Vec<(String, String, String)>,
     r: Checks,
@@ -91,7 +90,7 @@ fn keep(id: &str) -> &'static [&'static str] {
         "E156" => &[e156::SCHED],
         "E275" => &[e275::ID],
         "E56" => &e56::SHOWN,
-        "E351" => &[e351::CREDS, e351::MCP],
+        "E351" => &[e351::CREDS, e351::MCP, e351::MAIL],
         // E93's and E78's panels and E306's cells are made in their cases, after the reset
         _ => &[],
     }
@@ -106,8 +105,8 @@ fn launch(_: &str) -> Fut<'_, World> {
         let port = free_port()?;
         let mut cells = vec![e155::seed(), e156::seed(), e275::seed()];
         cells.extend(e56::seeds(&rig, port)?);
-        let mcp = e351::server().await?;
-        cells.extend(e351::seeds(&mcp));
+        let servers = e351::servers().await?;
+        cells.extend(e351::seeds(&servers));
         if let Err(e) = rig.init(&cells, &e56::host_agents(port), false).await {
             rig.stop().await;
             return Err(e);
@@ -115,7 +114,7 @@ fn launch(_: &str) -> Fut<'_, World> {
         Ok(World {
             rig,
             port,
-            mcp,
+            servers,
             made: Vec::new(),
             r: Checks::new(),
             info: Map::new(),
@@ -143,7 +142,7 @@ fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
             "E78" => e78::case(rig, r, &mut info, made).await,
             "E56" => e56::case(rig, w.port, r, &mut info).await,
             "E306" => e306::case(rig, r, &mut info, made).await,
-            "E351" => e351::case(rig, &w.mcp, r, &mut info).await,
+            "E351" => e351::case(rig, &w.servers, r, &mut info).await,
             other => Err(format!("{other}: no such case in this group").into()),
         };
         w.info.insert(c.id.clone(), Value::Object(info));
@@ -162,7 +161,7 @@ fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
 fn end(mut w: World) -> Fut<'static, ()> {
     Box::pin(async move {
         w.rig.stop().await;
-        w.mcp.server.stop();
+        w.servers.mcp.server.stop();
         let misses = std::mem::take(&mut w.rig.misses);
         *LEFT.lock().map_err(|_| "a poisoned lock")? = Some((w.r, w.info, misses));
         Ok(())
@@ -225,6 +224,6 @@ mod tests {
         assert_eq!(keep("E275"), [e275::ID]);
         assert!(keep("E93").is_empty() && keep("E78").is_empty() && keep("E306").is_empty());
         assert!(e56::SHOWN.contains(&"dev"));
-        assert_eq!(keep("E351"), [e351::CREDS, e351::MCP]);
+        assert_eq!(keep("E351"), [e351::CREDS, e351::MCP, e351::MAIL]);
     }
 }
