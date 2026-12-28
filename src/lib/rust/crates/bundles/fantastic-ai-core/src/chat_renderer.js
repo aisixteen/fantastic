@@ -198,9 +198,9 @@ details.tools>summary,details.think>summary{min-height:40px}
 // `rewind-no`. The rows a rewind set aside are one `aside`: its line `aside-line`, the rows it shows `aside-rows`.
 // An embedded agent's card is `card` (`data-agent`); `card-remove` is its ✕, which takes the card out (#339).
 var PARTS = ["card", "card-remove", "dialog", "msg:", "sender", "sender-face", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
-// What the ✕ of an embedded agent's card says it does (#339).
 // a sender the page's agents list has no row for (#1312): a plain head and shoulders, in the line's own colour
 var NOBODY = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.6" r="2.7"/><path d="M2.9 13.6a5.1 5.1 0 0 1 10.2 0"/></svg>';
+// What the ✕ of an embedded agent's card says it does (#339).
 var CARD_REMOVE = "take this card out of the chat";
 // The pictures one card of files shows small at most; the files past them show their names (#1374).
 var CARD_PICTURES = 8;
