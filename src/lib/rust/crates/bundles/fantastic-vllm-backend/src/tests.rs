@@ -1633,6 +1633,8 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
     )
     .await;
     assert_eq!(r["id"], json!(id), "{r}");
+    // no loader runs here: the agent's directory, which its usage file is written in, is made here
+    std::fs::create_dir_all(tmp.path().join(".fantastic/agents").join(&id)).unwrap();
     let counts = fantastic_ai::usage::counter(&kernel, &id);
     counts.request();
     counts.add(250, 30);
