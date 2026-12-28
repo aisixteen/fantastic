@@ -26,7 +26,6 @@ use crate::model_format::pass::{Pass, Pending};
 use crate::route::header::{blocks as reply_blocks, reply};
 use crate::row::{AsRow, Row};
 use crate::strategies::fold::{fold_down, fold_row, summarize_span, summary_title};
-use crate::strategies::strip::LOW;
 use crate::strategies::ProjectionCtx;
 use crate::view::{apply_res, res_of};
 use fantastic_bundle::{py_split_whitespace, py_splitlines, py_strip};
@@ -786,6 +785,7 @@ pub(crate) async fn context_fold(
     kernel: &Arc<Kernel>,
     pass: Pass,
     model_window: i64,
+    me_reflect: Value,
     settle: crate::steps::Settle,
 ) {
     use fantastic_kernel::refusal::{bad, refusal_hint, with, BAD_ARG};
@@ -796,7 +796,7 @@ pub(crate) async fn context_fold(
     // The view is rendered as the next pass renders it, so the fold
     // persists exactly the view the next pass will send. A primer pins its prefix.
     let meta = agent_meta(agent_id, kernel);
-    let (_mode, primer) = match crate::caching::settings(&meta) {
+    let (mode, primer) = match crate::caching::settings(&meta) {
         Ok(s) => s,
         Err(why) => {
             let mut v = refusal_hint(
@@ -841,10 +841,22 @@ pub(crate) async fn context_fold(
             Ok(r) => r,
             Err(e) => return ended(settle, Err(crate::assembly::BlockFail::Store(e))),
         };
+        // THE CHAT'S OWN REQUEST, as its next pass would send it: a summary the summarizer
+        // writes is asked inside it (#1401); a given summary asks nothing
+        let request = match &summary {
+            Some(_) => Vec::new(),
+            None => {
+                let st = crate::state::state_for(&k, &me);
+                match crate::assembly::request_over(&me, &st, &k, mode, rows.clone(), &me_reflect) {
+                    Ok(r) => r,
+                    Err(e) => return ended(settle, Err(e)),
+                }
+            }
+        };
         let (rows, view_doc) = crate::machine::history_of(rows, &me, &k);
         let (k2, me2) = (Arc::clone(&k), me.clone());
         let helper = move |pass: &Pass, _: &mut crate::steps::Settle| {
-            match plan_fold(pass, &me2, &k2, &rows, view_doc.as_ref(), (from, to), summary.as_deref(), primer, &meta, model_window) {
+            match plan_fold(pass, &me2, &k2, &rows, view_doc.as_ref(), (from, to), summary.as_deref(), primer, &meta, model_window, &request) {
                 Err(crate::assembly::BlockFail::Pending) => Err(Pending),
                 other => Ok(other),
             }
@@ -909,6 +921,7 @@ fn plan_fold(
     primer: Option<i64>,
     meta: &Map<String, Value>,
     model_window: i64,
+    request: &[Value],
 ) -> Result<FoldPlan, crate::assembly::BlockFail> {
     use fantastic_kernel::refusal::{bad, refusal_hint, with, BAD_ARG};
     let verb = "context_fold";
@@ -1020,7 +1033,10 @@ fn plan_fold(
         Some(text) => (summary_title(text), text.to_string(), true),
         None => {
             let line = crate::line_summary::of_span(agent_id, kernel, rows, &span);
-            let (title, body, degraded) = summarize_span(pass, rows, &span, line.as_deref())?;
+            let (head, rest) = request.split_at(request.len().min(1));
+            let asking = crate::strategies::fold::Asking::of(meta, head);
+            let (title, body, degraded) =
+                summarize_span(pass, rows, &span, line.as_deref(), &asking, rest)?;
             (title, body, !degraded)
         }
     };
@@ -1451,7 +1467,8 @@ fn reckon_recall(
     }));
     let body_budget = (agent_budget(&meta, model_window) - sys_tokens - NOTICE_ENVELOPE_RESERVE)
         .max(BUDGET_FLOOR);
-    let target = (body_budget as f64 * LOW) as i64;
+    let marks = crate::context::marks(&meta);
+    let target = (body_budget as f64 * marks.low) as i64;
     // A HEAD LONGER THAN THE BUDGET FOLDS FIRST. A store
     // written under a larger window — another model, a planted past — is folded
     // the way the pass's own `fold` projection folds it: oldest spans into fold
@@ -1463,6 +1480,8 @@ fn reckon_recall(
     let mut folds: Vec<Value> = Vec::new();
     if let Some(p) = pass {
         if meta.get("context_strategy").and_then(Value::as_str) == Some("fold") {
+            // a summary is asked over the system block and the view as it is rebuilt here
+            let head = [crate::assembly::system_message(agent_id, kernel, me, &thread)?];
             let fctx = ProjectionCtx {
                 budget: body_budget,
                 recent_n: cfg_recent_n(&meta),
@@ -1470,6 +1489,11 @@ fn reckon_recall(
                 self_id: agent_id,
                 kernel,
                 client_id,
+                marks,
+                // the store folds once the system block and its view pass the threshold
+                fold_over: (agent_budget(&meta, model_window) as f64 * marks.trigger) as i64
+                    - sys_tokens,
+                asking: crate::strategies::fold::Asking::of(&meta, &head),
             };
             let (r, _, f, _) = fold_down(&rows, &fctx, body_budget)?;
             rows = r;

@@ -24,6 +24,42 @@ pub(crate) fn note_seen(state: &BackendState, model: &str) {
     }
 }
 
+/// The record's `(provider_id, model)` pair, empty when absent.
+fn pair_of(meta: &Map<String, Value>) -> (String, String) {
+    let field = |k: &str| {
+        meta.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    (field(crate::remote_provider::PROVIDER_FIELD), field("model"))
+}
+
+/// A pass of the chat ended for want of a model ([`super::map::PassFault::NoModel`]): keep
+/// the record's pair it had then as [`BackendState::no_model`].
+pub(crate) fn note_no_model(meta: &Map<String, Value>, state: &BackendState) {
+    *state.no_model.lock().expect("no_model poisoned") = Some(pair_of(meta));
+}
+
+/// A pass of the chat got its model: what [`note_no_model`] kept is over.
+pub(crate) fn note_model(state: &BackendState) {
+    *state.no_model.lock().expect("no_model poisoned") = None;
+}
+
+/// Is it known that a pass of the chat has no model? Only when its last pass ended for
+/// want of one, the record's pair is still the one it had then, and its provider has named
+/// no model since. Anything else (no pass yet, a changed record, a named model) is not
+/// known, and reads as `false`.
+pub(crate) fn lacks_model(meta: &Map<String, Value>, state: &BackendState) -> bool {
+    let failed_for = state.no_model.lock().expect("no_model poisoned").clone();
+    let seen = state
+        .model_seen
+        .lock()
+        .expect("model_seen poisoned")
+        .is_some();
+    !seen && failed_for.is_some_and(|pair| pair == pair_of(meta))
+}
+
 /// The first non-empty source, in order: the record's `model`, the model the provider
 /// last named, the newest assistant row's `attributes.model`.
 pub(crate) fn first_set(sources: [Option<&str>; 3]) -> Option<&str> {

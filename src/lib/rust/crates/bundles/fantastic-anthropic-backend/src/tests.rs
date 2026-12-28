@@ -3815,7 +3815,7 @@ impl wiremock::Respond for ScriptedModel {
 /// rebuild), not one of its passes.
 fn is_task_body(body: &str) -> bool {
     body.contains("Summarize the conversation excerpt")
-        || body.contains("FOLD this finished piece of work")
+        || body.contains("Write a summary of a part of our conversation")
         || body.contains("You are rebuilding your own working context")
 }
 

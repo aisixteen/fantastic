@@ -1087,6 +1087,38 @@ async fn task_outside_pass() {
     );
 }
 
+// U20b
+/// #1401: a fold's summary, asked at the end of the chat's own request, is a task: its
+/// counts wait for the next stored row's `pass.task`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fold_summary_asked_in_the_chat_is_counted_as_a_task() {
+    use crate::strategies::fold::{summarize_span, Asking, FoldFail};
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "u_fold_ask").await;
+    let p = Metered::new(vec![Step::says("TITLE\n\nbody", rep(40, 4, None, None))]);
+    let prov: Arc<dyn Provider> = Arc::clone(&p) as Arc<dyn Provider>;
+    let state = crate::state::state_for(&kernel, &a);
+    let rows = vec![
+        json!({"role": "user", "id": 1, "content": "go"}),
+        json!({"role": "user", "id": 2, "content": "more"}),
+    ];
+    let title = fantastic_kernel::test_support::as_agent(a.clone(), async {
+        let pass = Pass::new(prov, &a, &state, &kernel).await;
+        crate::model_format::pass::settled(&pass, Some(&kernel), |p| {
+            match summarize_span(p, &rows, &[0, 1], None, &Asking::defaults(), &rows) {
+                Err(FoldFail::Pending) => Err(crate::model_format::pass::Pending),
+                Ok((title, _, _)) => Ok(title),
+                Err(other) => panic!("{other:?}"),
+            }
+        })
+        .await
+    })
+    .await;
+    assert_eq!(title, "TITLE");
+    let pending = *state.used_pending.lock().unwrap();
+    assert_eq!((pending.task.prompt, pending.task.completion), (40, 4));
+}
+
 // U21
 /// A task pass that fails on the link or is cancelled adds nothing, and the pass's
 /// attempt after it reads only its own report.

@@ -321,6 +321,31 @@ struct Run {
     running: Mutex<HashSet<u32>>,
 }
 
+impl Run {
+    /// A run that starts `exe probe <test dir>` per test, with its slots: `lanes` for the
+    /// model tests, of them at most [`LONG_LANES`] long ones and `chrome` browser ones.
+    fn new(
+        logdir: PathBuf,
+        e2e: PathBuf,
+        exe: PathBuf,
+        bk: Backend,
+        lanes: usize,
+        chrome: usize,
+    ) -> Self {
+        Self {
+            logdir,
+            e2e,
+            exe,
+            bk,
+            lanes: Semaphore::new(lanes),
+            long: Semaphore::new(LONG_LANES.min(lanes)),
+            chrome: Semaphore::new(chrome.min(lanes)),
+            results: Mutex::new(BTreeMap::new()),
+            running: Mutex::new(HashSet::new()),
+        }
+    }
+}
+
 fn mark(state: &str) -> &'static str {
     match state {
         "pass" => "PASS",
@@ -390,6 +415,34 @@ async fn run_one(t: TestCase, run: Arc<Run>) {
             muted: false,
         },
     );
+}
+
+/// The picked tests as the run takes them: the pool (every test that is not `exclusive`) and
+/// the exclusive ones, each in `order`.
+fn pool_and_alone(
+    picked: &[TestCase],
+    order: impl Fn(Vec<TestCase>) -> Vec<TestCase>,
+) -> (Vec<TestCase>, Vec<TestCase>) {
+    let part = |alone: bool| {
+        order(
+            picked
+                .iter()
+                .filter(|t| t.exclusive() == alone)
+                .cloned()
+                .collect(),
+        )
+    };
+    (part(false), part(true))
+}
+
+/// THE SCHEDULE: the pool at once, each test waiting for the slots it takes ([`run_one`]).
+/// EXCLUSIVE: a test that takes every model slot itself runs after the pool, one at a
+/// time, nothing beside it.
+async fn run_all(pool: Vec<TestCase>, alone: Vec<TestCase>, run: Arc<Run>) {
+    futures_util::future::join_all(pool.into_iter().map(|t| run_one(t, run.clone()))).await;
+    for t in alone {
+        run_one(t, run.clone()).await;
+    }
 }
 
 async fn spawn_and_wait(t: &TestCase, name: &str, log: &Path, run: &Run) -> Result<i32> {
@@ -632,8 +685,7 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
             suite::longest_first(v)
         }
     };
-    let pool: Vec<TestCase> = order(picked.iter().filter(|t| !t.exclusive()).cloned().collect());
-    let alone: Vec<TestCase> = order(picked.iter().filter(|t| t.exclusive()).cloned().collect());
+    let (pool, alone) = pool_and_alone(&picked, order);
     if a.list {
         for t in pool.iter().chain(&alone) {
             let m = t
@@ -731,29 +783,16 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(12usize);
-    let run = Arc::new(Run {
-        logdir: logdir.clone(),
+    let run = Arc::new(Run::new(
+        logdir.clone(),
         e2e,
-        exe: std::env::current_exe()?,
+        std::env::current_exe()?,
         bk,
-        lanes: Semaphore::new(a.lanes),
-        long: Semaphore::new(LONG_LANES.min(a.lanes)),
-        chrome: Semaphore::new(chrome.min(a.lanes)),
-        results: Mutex::new(BTreeMap::new()),
-        running: Mutex::new(HashSet::new()),
-    });
+        a.lanes,
+        chrome,
+    ));
     let began = Instant::now();
-    let work = {
-        let run = run.clone();
-        async move {
-            futures_util::future::join_all(pool.into_iter().map(|t| run_one(t, run.clone()))).await;
-            // EXCLUSIVE: a test that takes every model slot itself runs after the
-            // pool, one at a time, nothing beside it.
-            for t in alone {
-                run_one(t, run.clone()).await;
-            }
-        }
-    };
+    let work = run_all(pool, alone, run.clone());
     let interrupted = tokio::select! {
         () = work => false,
         _ = tokio::signal::ctrl_c() => true,
@@ -1590,5 +1629,337 @@ mod tests {
             (h.repo.clone(), h.e2e.clone())
         );
         assert!(crate::init(crate::Harness::base()).is_err());
+    }
+
+    // ---- the lane schedule (team #325) ----------------------------------------------------
+
+    /// A probe for the schedule scenarios: the run starts it as `<exe> probe <test dir>`. It
+    /// writes `start <the dir's name>` in the run dir's `journal`, waits for its gate (the
+    /// file `go`, or `go.<name>`, in the run dir), writes `end <name>` and says its verdict:
+    /// FAIL for a name that starts `fail`, none for one that starts `silent`, else PASS.
+    #[cfg(unix)]
+    const GATED_PROBE: &str = r#"#!/bin/sh
+n=$(basename "$2")
+d="$E2E_RUN_DIR"
+echo "start $n" >> "$d/journal"
+until [ -e "$d/go" ] || [ -e "$d/go.$n" ]; do sleep 0.05; done
+echo "end $n" >> "$d/journal"
+case "$n" in
+  fail*) printf '\nE2E-VERDICT: FAIL \342\200\224 said no\n' ;;
+  silent*) ;;
+  *) printf '\nE2E-VERDICT: PASS \342\200\224 ok\n' ;;
+esac
+"#;
+
+    /// A run dir whose launcher is [`GATED_PROBE`], with `lanes` lanes.
+    #[cfg(unix)]
+    fn gated_run(lanes: usize) -> (PathBuf, Arc<Run>) {
+        use std::os::unix::fs::PermissionsExt;
+        let d = oslayer::mkdtemp("e2e-unit-sched-").unwrap();
+        let exe = d.join("probe.sh");
+        std::fs::write(&exe, GATED_PROBE).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bk = Backend {
+            name: "none".into(),
+            model: "-".into(),
+        };
+        let run = Run::new(d.clone(), d.clone(), exe, bk, lanes, 12);
+        (d, Arc::new(run))
+    }
+
+    /// A test the gated probe plays: free, or one that takes a lane (`costs: passes`).
+    #[cfg(unix)]
+    fn gated(id: &str, free: bool) -> TestCase {
+        let mut t = case(&format!("t/{id}"), id);
+        if !free {
+            t.costs = "passes".into();
+        }
+        t
+    }
+
+    /// The journal's lines as `(start | end, name)`, in the order they were written.
+    #[cfg(unix)]
+    fn journal(d: &Path) -> Vec<(String, String)> {
+        oslayer::read_lossy(&d.join("journal"))
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    }
+
+    /// The names with a `what` line in the journal, in order.
+    #[cfg(unix)]
+    fn said(d: &Path, what: &str) -> Vec<String> {
+        journal(d)
+            .into_iter()
+            .filter(|(w, _)| w == what)
+            .map(|(_, n)| n)
+            .collect()
+    }
+
+    /// Wait until the journal holds `n` lines of `what` (a file the probes write: no event;
+    /// 60 s is a failure guard), then the names.
+    #[cfg(unix)]
+    async fn wait_said(d: &Path, what: &str, n: usize) -> Vec<String> {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let got = said(d, what);
+            if got.len() >= n {
+                return got;
+            }
+            assert!(
+                Instant::now() < end,
+                "no {n} `{what}` lines in 60 s: {:?}",
+                journal(d)
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// That nothing starts has no event: the started names after a window in which a test
+    /// free to start would have started (a start takes a few milliseconds).
+    #[cfg(unix)]
+    async fn started_after_a_window(d: &Path) -> Vec<String> {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        said(d, "start")
+    }
+
+    #[cfg(unix)]
+    fn open_gate(d: &Path, name: &str) {
+        std::fs::write(d.join(name), "").unwrap();
+    }
+
+    /// The most tests of `names` that ran at one moment, by the journal.
+    #[cfg(unix)]
+    fn most_at_once(d: &Path, names: &[String]) -> usize {
+        let (mut now, mut most) = (0usize, 0usize);
+        for (what, n) in journal(d) {
+            if names.contains(&n) {
+                if what == "start" {
+                    now += 1;
+                    most = most.max(now);
+                } else {
+                    now -= 1;
+                }
+            }
+        }
+        most
+    }
+
+    /// The scenarios below start real lanes, and a lane's end kills every other child of the
+    /// process it runs in ([`end_lane`]): each runs in a test process of its own, started by
+    /// [`in_a_process_of_its_own`] with `--exact`; started any other way it does nothing.
+    #[cfg(unix)]
+    fn alone_in_this_process() -> bool {
+        std::env::args().any(|a| a == "--exact")
+    }
+
+    #[cfg(unix)]
+    fn in_a_process_of_its_own(scenario: &str) {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                &format!("runner::tests::{scenario}"),
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success() && text.contains("SCHEDULE-SCENARIO: OK"),
+            "{text}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "run by n_lanes_run_n_model_tests_at_once, in a process of its own"]
+    async fn n_lanes_scenario() {
+        if !alone_in_this_process() {
+            return;
+        }
+        let (d, run) = gated_run(2);
+        let model: Vec<String> = (1..=5).map(|i| format!("m{i}")).collect();
+        let mut pool: Vec<TestCase> = model.iter().map(|m| gated(m, false)).collect();
+        pool.extend([gated("f1", true), gated("f2", true)]);
+        let work = tokio::spawn(run_all(pool, Vec::new(), run.clone()));
+        // every gate shut: two model tests hold the two lanes; the free ones took none
+        wait_said(&d, "start", 4).await;
+        let started = started_after_a_window(&d).await;
+        let held: Vec<&String> = started.iter().filter(|n| model.contains(n)).collect();
+        assert_eq!(held.len(), 2, "two lanes, two model tests: {started:?}");
+        assert!(
+            started.contains(&"f1".to_string()) && started.contains(&"f2".to_string()),
+            "a free test waits for no lane: {started:?}"
+        );
+        // one lane freed: one more model test starts, and only one
+        open_gate(&d, &format!("go.{}", held[0]));
+        wait_said(&d, "start", 5).await;
+        let started = started_after_a_window(&d).await;
+        assert_eq!(started.len(), 5, "{:?}", journal(&d));
+        open_gate(&d, "go");
+        work.await.unwrap();
+        assert_eq!(
+            said(&d, "end").len(),
+            7,
+            "every test ran: {:?}",
+            journal(&d)
+        );
+        assert_eq!(most_at_once(&d, &model), 2, "{:?}", journal(&d));
+        let results = run.results.lock().unwrap().clone();
+        assert!(
+            results.len() == 7 && results.values().all(|r| r.state == "pass"),
+            "{results:?}"
+        );
+        assert_eq!(report(&results, &BTreeMap::new(), &d, 1.0).unwrap(), 0);
+        std::fs::remove_dir_all(&d).unwrap();
+        println!("SCHEDULE-SCENARIO: OK");
+    }
+
+    /// `--lanes N` (team #325): N model tests run at once and no more, the next starts when a
+    /// lane frees, a free test takes none, and every test runs.
+    #[cfg(unix)]
+    #[test]
+    fn n_lanes_run_n_model_tests_at_once() {
+        in_a_process_of_its_own("n_lanes_scenario");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "run by exclusive_tests_run_after_the_pool_one_at_a_time, in a process of its own"]
+    async fn exclusive_scenario() {
+        if !alone_in_this_process() {
+            return;
+        }
+        let (d, run) = gated_run(4);
+        let exclusive = |id: &str| {
+            let mut t = gated(id, true);
+            t.doc.insert("exclusive".into(), serde_json::json!(true));
+            t
+        };
+        let picked = [
+            exclusive("x1"),
+            gated("p1", true),
+            exclusive("x2"),
+            gated("p2", true),
+        ];
+        let (pool, alone) = pool_and_alone(&picked, |v| v);
+        let ids = |v: &[TestCase]| v.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            (ids(&pool), ids(&alone)),
+            (names(&["p1", "p2"]), names(&["x1", "x2"]))
+        );
+        let work = tokio::spawn(run_all(pool, alone, run.clone()));
+        // the pool runs; no exclusive test beside it, though nothing else holds it back
+        wait_said(&d, "start", 2).await;
+        assert_eq!(
+            sorted(started_after_a_window(&d).await),
+            names(&["p1", "p2"])
+        );
+        // one pool test still runs: still none
+        open_gate(&d, "go.p1");
+        wait_said(&d, "end", 1).await;
+        assert_eq!(
+            sorted(started_after_a_window(&d).await),
+            names(&["p1", "p2"])
+        );
+        // the pool is done: the first exclusive test, alone
+        open_gate(&d, "go.p2");
+        wait_said(&d, "start", 3).await;
+        assert_eq!(started_after_a_window(&d).await[2..], names(&["x1"]));
+        // it ended: the next one
+        open_gate(&d, "go.x1");
+        wait_said(&d, "start", 4).await;
+        open_gate(&d, "go.x2");
+        work.await.unwrap();
+        let line = |what: &str, n: &str| {
+            journal(&d)
+                .iter()
+                .position(|(w, x)| w == what && x == n)
+                .unwrap_or_else(|| panic!("no `{what} {n}`: {:?}", journal(&d)))
+        };
+        assert!(
+            line("end", "p1") < line("start", "x1") && line("end", "p2") < line("start", "x1"),
+            "{:?}",
+            journal(&d)
+        );
+        assert!(line("end", "x1") < line("start", "x2"), "{:?}", journal(&d));
+        let all = names(&["p1", "p2", "x1", "x2"]);
+        assert_eq!(most_at_once(&d, &all[2..]), 1, "{:?}", journal(&d));
+        let results = run.results.lock().unwrap().clone();
+        assert!(
+            results.len() == 4 && results.values().all(|r| r.state == "pass"),
+            "{results:?}"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+        println!("SCHEDULE-SCENARIO: OK");
+    }
+
+    #[cfg(unix)]
+    fn sorted(mut v: Vec<String>) -> Vec<String> {
+        v.sort();
+        v
+    }
+
+    #[cfg(unix)]
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| (*x).to_string()).collect()
+    }
+
+    /// `exclusive: true` (team #325): such a test is no part of the pool; it starts once every
+    /// pool test has ended, and the next exclusive one once it has ended.
+    #[cfg(unix)]
+    #[test]
+    fn exclusive_tests_run_after_the_pool_one_at_a_time() {
+        in_a_process_of_its_own("exclusive_scenario");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "run by a_failed_test_is_the_runs_exit_code, in a process of its own"]
+    async fn exit_code_scenario() {
+        if !alone_in_this_process() {
+            return;
+        }
+        // (the tests of a run, the state of each, the run's exit code)
+        let runs: [(&[&str], &[&str], i32); 3] = [
+            (&["ok1", "ok2"], &["pass", "pass"], 0),
+            (&["ok1", "fail1", "ok2"], &["pass", "fail", "pass"], 1),
+            (&["ok1", "silent1"], &["pass", "no verdict"], 1),
+        ];
+        for (ids, states, code) in runs {
+            let (d, run) = gated_run(2);
+            open_gate(&d, "go");
+            let pool: Vec<TestCase> = ids.iter().map(|i| gated(i, true)).collect();
+            run_all(pool, Vec::new(), run.clone()).await;
+            let results = run.results.lock().unwrap().clone();
+            let got: Vec<&str> = ids
+                .iter()
+                .map(|i| results[&format!("kernel.{i}")].state)
+                .collect();
+            assert_eq!(got, states, "{results:?}");
+            assert_eq!(
+                report(&results, &BTreeMap::new(), &d, 1.0).unwrap(),
+                code,
+                "{ids:?}"
+            );
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+        println!("SCHEDULE-SCENARIO: OK");
+    }
+
+    /// The exit code (team #325): 0 when every test passed; 1 when one failed or gave no
+    /// verdict, and the tests beside it still ran to their own result.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_test_is_the_runs_exit_code() {
+        in_a_process_of_its_own("exit_code_scenario");
     }
 }

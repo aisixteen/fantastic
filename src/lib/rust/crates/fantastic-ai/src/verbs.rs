@@ -10,7 +10,7 @@ use crate::events::emit_status;
 use crate::helpers::{agent_meta, safe_client};
 use crate::memory::MemResult;
 use crate::model_format::pass::Pass;
-use crate::projection::{round3, TRIGGER};
+use crate::projection::round3;
 use crate::provider::Provider;
 use crate::row::{AsRow, Row};
 use crate::state::{state_for, status_snapshot, CurrentEntry};
@@ -980,7 +980,7 @@ fn status_of_context(
         "context_window": resolve_context_window(&meta, model_window),
         "output_reserve": output_reserve(&meta),
         "budget": agent_budget(&meta, model_window),
-        "trigger": TRIGGER,
+        "trigger": crate::context::marks(&meta).trigger,
         "calibration": round3(calib),
         "reported_prompt_tokens": reported,
         "strategy": strategy,
@@ -1329,6 +1329,8 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         .caps_checked
         .lock()
         .expect("caps_checked poisoned") = None;
+    // a new incarnation asks its provider again: what the last one lacked is not known of it
+    crate::model_format::model_id::note_model(&state_for(kernel, agent_id));
     *state_for(kernel, agent_id)
         .recall_due
         .lock()
@@ -1673,7 +1675,30 @@ where
                     rows.unwrap_or_default(),
                     settle,
                     move |settle, pass| async move {
-                        crate::retrieval::context_fold(&me2, a, &k2, pass, window, settle).await;
+                        // the system block its summary's request opens with reads the
+                        // prompt file and the chat's own reflect, as a pass's does
+                        let (k3, me3) = (Arc::clone(&k2), me2.clone());
+                        crate::prompt_file::refresh(
+                            &me2,
+                            &k2,
+                            (settle, pass),
+                            move |(settle, pass)| async move {
+                                let (k4, me4) = (Arc::clone(&k3), me3.clone());
+                                crate::steps::own_reflect(
+                                    &me3,
+                                    &k3,
+                                    (settle, pass),
+                                    move |(settle, pass), reflected| async move {
+                                        crate::retrieval::context_fold(
+                                            &me4, a, &k4, pass, window, reflected, settle,
+                                        )
+                                        .await;
+                                    },
+                                )
+                                .await;
+                            },
+                        )
+                        .await;
                     },
                 )
                 .await;

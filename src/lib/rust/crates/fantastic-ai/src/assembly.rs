@@ -566,6 +566,77 @@ pub(crate) fn assemble_read(
             }
         }
     };
+    let (messages, source) = view_messages(self_id, kernel, caching, store, pieces);
+    *state.view_source.lock().expect("view_source poisoned") = Some(source);
+    Ok((messages, store_len, read))
+}
+
+/// The system message a request opens with: the block the run fixed at its first request,
+/// else the one built now (as [`system_content`] reads it), piece by piece.
+///
+/// # Errors
+/// A set `system_prompt_file` is unusable.
+pub(crate) fn system_message(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    me: &Value,
+    store: &[Row],
+) -> Result<Value, BlockFail> {
+    let fixed = crate::state::state_for(kernel, self_id)
+        .system_block
+        .lock()
+        .expect("system_block poisoned")
+        .clone();
+    let pieces = match fixed {
+        Some(p) => p,
+        None => system_pieces(self_id, kernel, store.first().and_then(|r| Env::of(r)), me)?,
+    };
+    Ok(json!({"role": "system", "sys": pieces}))
+}
+
+/// THE REQUEST A PASS WOULD SEND over `store` now, nothing kept of it (#1401): the system
+/// block the run fixed (else the one it would fix) and the model view, as
+/// [`assemble_read`] builds them. A verb that asks inside the chat's conversation
+/// (`context_fold`'s summary) sends these messages.
+///
+/// # Errors
+/// A set `system_prompt_file` is unusable.
+pub(crate) fn request_over(
+    self_id: &AgentId,
+    state: &Arc<BackendState>,
+    kernel: &Arc<Kernel>,
+    caching: Caching,
+    store: Vec<Row>,
+    me: &Value,
+) -> Result<Vec<Value>, BlockFail> {
+    let fixed = state
+        .system_block
+        .lock()
+        .expect("system_block poisoned")
+        .clone();
+    let pieces = match fixed {
+        Some(p) => p,
+        None => {
+            let env = if store.is_empty() {
+                crate::row_attrs::Stamp::now().env()
+            } else {
+                store.first().and_then(|r| Env::of(r))
+            };
+            system_pieces(self_id, kernel, env, me)?
+        }
+    };
+    Ok(view_messages(self_id, kernel, caching, store, pieces).0)
+}
+
+/// The messages of a request over `store` whose system block is `pieces`, and where the
+/// view was read from (the context reply's `view_source`).
+fn view_messages(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    caching: Caching,
+    store: Vec<Row>,
+    pieces: Vec<SysPiece>,
+) -> (Vec<Value>, String) {
     let mut messages = vec![json!({"role": "system", "sys": pieces})];
     // THE VIEW ARRAY IS THE STATE. When a projection (or a recall) has written
     // one, the body is exactly what it chose — each listed row at its recorded
@@ -589,7 +660,6 @@ pub(crate) fn assemble_read(
             }
         }
     };
-    *state.view_source.lock().expect("view_source poisoned") = Some(source.to_string());
     let rendered = render_history(&store, listed.as_deref());
     let pics = Pictures::of(self_id, kernel, &store, &rendered);
     // the thought markers waiting for the next user-side message
@@ -632,7 +702,7 @@ pub(crate) fn assemble_read(
         }
         messages.push(msg);
     }
-    Ok((messages, store_len, read))
+    (messages, source.to_string())
 }
 
 /// `message` with `markers` at the top of what it shows.

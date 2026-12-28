@@ -35,7 +35,7 @@ pub const MODEL: &str = "mock-scripted";
 /// The answer that ends a chain.
 pub const DONE: &str = MOCK_DONE;
 /// The summariser's ask when the stretch has no line.
-pub const FOLD_ASK: &str = "FOLD this finished piece of work";
+pub const FOLD_ASK: &str = "Write a summary of a part of our conversation";
 /// The summariser's ask for the body alone (a line titles the fold).
 pub const BODY_ASK: &str = "Its title is written already";
 /// The summariser's ask for a title line first.
