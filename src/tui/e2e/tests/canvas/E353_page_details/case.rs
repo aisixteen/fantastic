@@ -11,7 +11,11 @@
 //! reaches the page, and the chat's row in the agent list stays the very element it was, so its animation runs on.
 //!
 //! E353_icon (#984): the page's head links an icon, and the link answers with an image the browser decodes.
+//!
+//! E353_hidden (#1251): the person hides a part of the sidebar, then the canvas says its `redraw` of the sidebar, as it does
+//! when a renderer came again: the page draws the sidebar anew, without a reload, and the part is still hidden.
 
+use fantastic_e2e::browser::canvas::{emit_on, CANVAS};
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_pair, with, Rig, FOLDER};
@@ -36,6 +40,10 @@ const RUN_IT: &str = "e353 run the command";
 const TRIES: &str = "chat_e353_tries";
 const REFUSED: u32 = 3;
 const RETRYING: &str = "retrying";
+/// The sidebar, the part of it [`hidden`] hides, and the one it leaves.
+const SIDEBAR: &str = "sidebar";
+const HIDDEN: &str = "kernels";
+const LEFT: &str = "agents";
 /// Where every chat stands: one is shown at a time.
 const AT: [i64; 4] = [300, 200, 440, 520];
 /// How many rows the view asks its chat's history for (`historyTail`'s `keep`, `chat_renderer.js`).
@@ -104,6 +112,7 @@ pub async fn case(
         "E353_finished" => finished(stub, &rp, r, info).await,
         "E353_steady" => steady(stub, &url, &rp, r, info).await,
         "E353_icon" => icon(&rp, r, info).await,
+        "E353_hidden" => hidden(rig.port, &rp, r, info).await,
         other => Err(format!("{other}: no such case in this group").into()),
     };
     reset::clear_page(rig, rp).await?;
@@ -262,20 +271,20 @@ async fn finished(
         return Err(format!("the chat view {RUNS} never drew").into());
     }
     chat.say(RUN_IT).await?;
-    let told = |m: &Value| {
+    let ended = |m: &Value| {
         m["text"]
             .as_str()
             .is_some_and(|t| t.starts_with("[exec job ") && t.contains(PRINTS))
     };
     let came = ui
         .until(45.0, || async {
-            Ok(chat.user_looks().await?.iter().any(told))
+            Ok(chat.user_looks().await?.iter().any(ended))
         })
         .await?;
     pg.settled().await?;
     let rows = chat.user_looks().await?;
     info.insert("E353_finished: rows".into(), json!(rows));
-    let ends: Vec<&Value> = rows.iter().filter(|m| told(m)).collect();
+    let ends: Vec<&Value> = rows.iter().filter(|m| ended(m)).collect();
     let person = rows
         .iter()
         .find(|m| m["text"].as_str().is_some_and(|t| t.trim() == RUN_IT));
@@ -395,6 +404,52 @@ async fn icon(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Resul
                 .is_some_and(|t| t.starts_with("image/"))
             && icon["width"].as_u64() > Some(0)
             && icon["height"].as_u64() > Some(0),
+    );
+    Ok(())
+}
+
+/// #1251: a part of the sidebar is hidden, then the page draws the sidebar again without a reload.
+async fn hidden(port: u16, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::new(pg);
+    let bar = ui.sidebar();
+    let parts = || async {
+        Ok::<_, fantastic_e2e::Error>((bar.shown(HIDDEN).await?, bar.shown(LEFT).await?))
+    };
+    let up = ui
+        .until(30.0, || async {
+            Ok(parts().await? == (Some(true), Some(true)))
+        })
+        .await?;
+    if !up {
+        return Err("the sidebar never drew its two parts".into());
+    }
+    bar.set_shown(HIDDEN, false).await?;
+    // the page itself is marked as well as a control of the sidebar: a reload would take both marks
+    pg.js("window.__e353 = true").await?;
+    let marked = bar.toggle(LEFT).mark().await?;
+    let redraw = json!({"type": "redraw", "id": SIDEBAR});
+    emit_on(port, &format!("/{CANVAS}/ws"), CANVAS, &redraw).await?;
+    let anew = marked
+        && ui
+            .until(30.0, || async {
+                let left = bar.toggle(LEFT);
+                Ok(left.present().await? && !left.marked().await?)
+            })
+            .await?;
+    pg.settled().await?;
+    let same_page = pg.js_true("window.__e353 === true").await?;
+    r.set(
+        "E353_hidden: 1 the page draws the sidebar again without a reload",
+        anew && same_page,
+    );
+    let now = parts().await?;
+    info.insert(
+        "E353_hidden: shown".into(),
+        json!({HIDDEN: now.0, LEFT: now.1}),
+    );
+    r.set(
+        "E353_hidden: 2 the part hidden before is still hidden, and the other one is shown",
+        anew && now == (Some(false), Some(true)),
     );
     Ok(())
 }

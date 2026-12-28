@@ -14,5 +14,7 @@ Scripted (a stub vLLM model, no key), with a browser (`costs: free`).
 | | 2 | the phase that comes next is drawn: the row says done |
 | `E353_icon` (#984) | 1 | the page's head links an icon |
 | | 2 | the link, asked for by the page, answers 200 with an image type, and the browser decodes a picture from it |
+| `E353_hidden` (#1251) | 1 | the person hides the kernels part of the sidebar; the canvas says its `redraw` of the sidebar, and the page draws the sidebar anew without a reload |
+| | 2 | the kernels part is still hidden, and the agents part is shown |
 
 The old rows are messages sent to the chat before any page is open, until the history the view reads comes in three pages. What new rows do to a view that is open is E157's (`12c` and the scroll checks after it). The order in which the pages are put together is a JS unit too (`src/tui/web/canvas/tests/`), as is how an end message that holds no JSON is shown. In `E353_steady` the element is marked, not pictured: a row drawn anew is another element, and its animation starts again. That a row redrawn for another reason takes its animation up where it was is a JS unit.
