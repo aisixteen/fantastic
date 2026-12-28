@@ -760,8 +760,13 @@ pub fn folder_path() -> String {
     format!(".fantastic/bundles/{FOLDER}")
 }
 
+/// The exec agent the script makes with the program agent, as its child: it runs the program.
+pub const NEW_EXEC: &str = "sha_exec";
+
 /// The py_agent settings the script puts on the record, running the interpreter `py`:
-/// `command`, `args`, `verbs` (`{doc, schema}`), `folder` and the PATH it inherits.
+/// `command`, `args`, `verbs` (`{doc, schema}`), its `folder` under the file agent
+/// [`BUNDLES`], and the exec agent that runs it, made with it: the program's folder, the
+/// PATH it inherits, and the one line that lets it answer its parent.
 #[must_use]
 pub fn settings(py: &str) -> Value {
     json!({
@@ -771,8 +776,12 @@ pub fn settings(py: &str) -> Value {
             "doc": format!("The SHA-256 hex digest of `text` (UTF-8). Returns {{{VERB}}}."),
             "schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
         }},
-        "folder": folder_path(),
-        "inherit_env": ["PATH"]
+        "folder": FOLDER,
+        "file_bridge_id": BUNDLES,
+        "exec_bridge_id": NEW_EXEC,
+        "agents": [{"id": NEW_EXEC, "handler_module": "exec_bridge.tools", "cwd": folder_path(),
+                    "allowed": [".*"], "inherit_env": ["PATH"],
+                    "can": {"$parent": {"call": ["result"]}}}]
     })
 }
 
@@ -870,12 +879,15 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     can.insert(lines::ROOT.into(), lines::call(&["reflect"]));
     can.insert(BUNDLES.into(), lines::all());
     can.insert(PROV.into(), provider());
-    // its `create` line on ITSELF: a py_agent, every field (the agent has no id yet);
-    // written once the AI exists
-    let own = (
-        AID,
-        lines::create(&["*"], json!({"py_agent.tools": {"*": "*"}})),
+    // its lines on ITSELF: the create of a py_agent and of the exec agent that runs it,
+    // every field (the agents have no id yet), and `result`, the line it hands that exec
+    // agent on the program agent; written once the AI exists
+    let mut own_line = lines::create(
+        &["*"],
+        json!({"py_agent.tools": {"*": "*"}, "exec_bridge.tools": {"*": "*"}}),
     );
+    own_line["call"] = json!(["result"]);
+    let own = (AID, own_line);
     let files = program_files(env)?;
     let py = crate::pyexec::python()?.display().to_string();
     let script: Vec<String> = vec![
@@ -1042,7 +1054,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     c.need(
         new["command"] == json!(py)
             && new["args"] == json!(["agent.py"])
-            && new["folder"] == json!(folder_path())
+            && new["folder"] == json!(FOLDER)
             && new["verbs"][VERB]["schema"].is_object(),
         format!(
             "its record names the program (command, args, folder, verbs): {}",

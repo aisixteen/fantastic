@@ -1069,8 +1069,13 @@ impl Rig {
             .ok_or("a seeded agent names its id")?
             .to_string();
         let folder = self.folder_of(canvas)?;
+        // the agents made with it (a panel's two bridges) are its children on disk
+        let with_it = fields.shift_remove("agents");
         self.stop().await;
         self.seed_host_agent(&folder, &Value::Object(fields))?;
+        for child in with_it.iter().filter_map(Value::as_array).flatten() {
+            self.seed_host_agent(&format!("{folder}/agents/{id}"), child)?;
+        }
         self.start().await?;
         if let Some(m) = meta {
             let watch = crate::fswatch::Watch::tree(&self.state());
@@ -1194,7 +1199,8 @@ impl Rig {
     /// `fantastic_agent.py`; see [`Rig::panel_folder`]), then a `py_agent` agent `id` placed on
     /// the main canvas at `rect` (`[x, y, w, h]`), its display name `name`, its settings
     /// (`command`, `verbs` from `verbs_yaml`, `renderer`, `folder`) on its own record, with
-    /// `web` merged into it (the lines its web handlers call with).
+    /// `web` merged into it (the lines its web handlers call with), and the two agents it goes
+    /// through as its children ([`crate::pyexec::bridged`]).
     ///
     /// # Errors
     /// A file cannot be written or the create was refused.
@@ -1248,7 +1254,15 @@ impl Rig {
             json!({"id": id, "handler_module": "py_agent.tools", "display_name": name}),
             panel_settings(name, &d, verbs_yaml)?,
         );
-        Ok(with(rec, web.clone()))
+        // its two bridges with it: the exec agent runs the program in the panel's folder,
+        // the file agent serves `panels/`
+        Ok(crate::pyexec::bridged(
+            with(rec, web.clone()),
+            id,
+            &format!("panels/{name}"),
+            "panels",
+            name,
+        ))
     }
 
     /// The program folder of panel `name` (see [`Rig::panel`]): where its files are written.

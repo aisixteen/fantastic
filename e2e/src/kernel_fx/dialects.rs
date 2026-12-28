@@ -236,8 +236,9 @@ impl Chat {
     }
 }
 
-/// A program agent's record fields: `code` in the folder `name` under `work`, beside the
-/// reference helper, answering `verbs`.
+/// A program agent's create fields, the agent named `name`: `code` in the folder `name`
+/// under `work`, beside the reference helper, answering `verbs`; its exec agent and its
+/// file agent (over the work folder, `work`) are made with it ([`crate::pyexec::bridged`]).
 ///
 /// # Errors
 /// A file that cannot be written, or no interpreter.
@@ -249,9 +250,13 @@ pub fn program(work: &std::path::Path, name: &str, code: &str, verbs: &Value) ->
     std::fs::create_dir_all(&folder)?;
     std::fs::write(folder.join("fantastic_agent.py"), HELPER)?;
     std::fs::write(folder.join("agent.py"), code)?;
-    Ok(
+    Ok(crate::pyexec::bridged(
         json!({"parent_id": "rest", "handler_module": "py_agent.tools",
               "command": crate::pyexec::python()?.display().to_string(), "args": ["agent.py"],
-              "verbs": verbs, "folder": folder.display().to_string()}),
-    )
+              "verbs": verbs}),
+        name,
+        &folder.display().to_string(),
+        ".",
+        name,
+    ))
 }
