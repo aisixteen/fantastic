@@ -2,7 +2,7 @@
 
 Free: no model. A stand-in mail server (`e2e/src/mocks/mail.rs`: IMAP and SMTP on
 loopback, one login for both) and the kernel's `mail` agent on the packaged host, every
-call over `web_rest`. A second agent, `helper`, holds a line on `mail` and asks for the
+call but the person's answer over `web_rest`. A second agent, `helper`, holds a line on `mail` and asks for the
 sends.
 
 What it checks:
@@ -18,7 +18,8 @@ What it checks:
 - the password is in no reply (also when the server repeats it in a refused login), not in
   the ledger, and in no file of the state folder after the kernel stops.
 
-The person answers over the web face (`rest`), the only way into a running packaged kernel.
+The person answers on the mail page: the probe makes the page's own call, over the page's own
+socket (`/mail/ws`). Owner's decision, 2026-12-28.
 
 ```sh
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id mail --lanes 999

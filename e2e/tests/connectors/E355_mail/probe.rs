@@ -5,7 +5,7 @@
 //! mail comes from outside the kernel.
 //!
 //! A stand-in mail server (`mocks/mail.rs`) and the kernel's own `mail` agent on the PACKAGED
-//! host, every call through `web_rest`; `helper` (a `user_probe` with a line on `mail`) is
+//! host, every call but the person's answer through `web_rest`; `helper` (a `user_probe` with a line on `mail`) is
 //! the agent that asks for the sends:
 //!
 //!   1. READING: `list` shows the messages, `fetch` one with its text and its file; a mailbox
@@ -14,11 +14,12 @@
 //!      is still running, nobody has connected to the SMTP side; the asking agent's own yes is
 //!      refused and the question stays open; a recipient outside `send_allow` is refused
 //!      with no question;
-//!   3. THE PERSON'S NO: `{sent: false}`, and the server never gets the mail;
+//!   3. THE PERSON'S NO, given on the mail page (the page's own socket): `{sent: false}`, and the server never gets the mail;
 //!   4. THE PERSON'S YES: the server gets that one mail, as it was shown;
 //!   5. THE PASSWORD: in no reply (a refused login that repeats it too), not in the ledger, in
 //!      no file of the state folder after the stop.
 
+use fantastic_e2e::browser::canvas::page_call;
 use fantastic_e2e::fixtures::passes::Watch;
 use fantastic_e2e::fixtures::{get, token_hex};
 use fantastic_e2e::host::{ensure_runtime, runtime, Call, HostKernel};
@@ -160,9 +161,9 @@ impl Run<'_> {
         })
     }
 
-    /// The person answers the question of `w`, over the web face; what [`HELPER`]'s send came
-    /// to. An answer that is not taken fails here, and the send is cancelled: it would wait
-    /// for ever.
+    /// The person answers the question of `w` on the mail page: the call the page of `mail`
+    /// makes, over its own socket. What [`HELPER`]'s send came to. An answer that is not taken
+    /// fails here, and the send is cancelled: it would wait for ever.
     async fn person(
         &mut self,
         hk: &HostKernel,
@@ -172,13 +173,9 @@ impl Run<'_> {
     ) -> Result<Value> {
         let re = &w.question["re"];
         let said = if yes { "yes" } else { "no" };
-        let r = self
-            .ask(
-                hk,
-                "mail",
-                json!({"type": "answer_inquiry", "re": re, "answer": yes}),
-            )
-            .await?;
+        let answer = json!({"type": "answer_inquiry", "re": re, "answer": yes});
+        let r = page_call(hk.port, "mail", "mail", answer, BOUND.as_secs_f64()).await?;
+        self.replies.push(r.to_string());
         if !c.need(
             r["answered"] == *re,
             format!("the person's {said} is taken: {}", short(&r, 200)),
