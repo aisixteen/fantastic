@@ -1,0 +1,135 @@
+# Prose fantastic-tui still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+# Left on purpose: what the terminal draws for the person (panes, key help, notes on the message line), lines of the kernel log and of stderr, the operating system's failures at opening the screen, and test-only code (`kern/scripted.rs`, a test in `local.rs`), and the client name `send.rs` gives at the MCP handshake: no refusal, and nothing a model is answered with.
+app.rs: {agent} is not in the tree yet.
+app.rs: {r:?}: nothing to open
+app.rs: no store wired — rows will not survive a restart.
+app.rs: acts are unavailable in this kernel — see the note above.
+app.rs: select an agent first.
+app.rs: not a verb call: {e}
+kern/host.rs: stop: a second signal — not waiting for running calls; the rows are still flushed
+kern/host.rs: stop: the clean stop did not finish within {grace:?} — cut
+kern/runner.rs: the kernel has no root
+kern/runner.rs: {who}: subscribe refused: {e}
+kern/runner.rs: {agent}: watch refused: {refusal}
+kern/runner.rs: {target}: the call did not complete
+kern/scripted.rs: A test stand-in that answers as the test wrote.
+keys.rs: quit: the kernel and every agent stop (two quick presses)
+keys.rs: q held
+keys.rs: the same (not while typing)
+keys.rs: detach; the kernel keeps running (two quick presses)
+keys.rs: q held
+keys.rs: the same (not while typing)
+keys.rs: Ctrl-A d
+keys.rs: detach; the kernel keeps running
+keys.rs: cycle focus: kernels, tree, panel, composer
+keys.rs: this help
+keys.rs: re-read everything from the kernel
+keys.rs: force a full redraw
+keys.rs: Ctrl-A m
+keys.rs: mouse capture (stops native copy)
+keys.rs: mouse wheel
+keys.rs: scroll what is under the pointer (tree rows, AI messages); focus stays
+keys.rs: ↑ ↓ / k j
+keys.rs: select: the right pane becomes this agent's UI
+keys.rs: filter by substring
+keys.rs: type into the open terminal (Esc hands it back)
+keys.rs: ↑ ↓ / j k
+keys.rs: move between kernels
+keys.rs: open the kernel list: each kernel's guid and how it is connected
+keys.rs: sidebar: collapse to the rail / expand
+keys.rs: move the outline cursor
+keys.rs: back to the newest row: new rows follow again (↓ new shows while scrolled up)
+keys.rs: pin open / unpin — a pin survives the next fold
+keys.rs: narrow into a thread, or open a body
+keys.rs: widen one level, then leave the pane
+keys.rs: show only what the model can see
+keys.rs: stop this agent's work
+keys.rs: read the thought behind the line (💭)
+keys.rs: clear: a new thread (nothing deleted — recall pages back)
+keys.rs: take over the keyboard
+keys.rs: hand the keyboard back
+keys.rs: browse and open
+keys.rs: up a directory / refresh
+keys.rs: send to the selected agent
+keys.rs: agent palette / verb palette
+keys.rs: send explicitly queued behind the running pass
+keys.rs: kill line / kill word
+keys.rs: leave the composer
+keys.rs: mouse capture ON — your terminal's own selection and copy stop working.
+keys.rs: mouse capture off — native selection and copy work again.
+keys.rs: nothing to detach from: the kernel runs in this terminal, and a quit (Ctrl-C twice) stops it and every agent.
+keys.rs: re-reading every agent from the kernel.
+keys.rs: Ctrl-A: m mouse · d detach
+keys.rs: Ctrl-A: m mouse
+keys.rs: press Ctrl-C again to detach — the kernel keeps running.
+keys.rs: press Ctrl-C again to quit — the kernel and every agent stop.
+keys.rs: acts are unavailable: the human's own agent is not installed in this kernel.
+keys.rs: the kernel is not answering; nothing can be sent.
+keys.rs: a pass is running — this will be QUEUED behind it, not an interrupt.
+keys.rs: answering row {r}
+keys.rs: Enter sends · / for a verb · @ for an agent
+local.rs: the name is taken
+main.rs: init failed: {e}
+mcp.rs: fantastic mcp: {e}
+mcp.rs: fantastic mcp: no runtime: {e}
+mcp.rs: fantastic mcp: {msg}
+mcp.rs: SIGTERM — shutting down
+mcp.rs: SIGINT — shutting down
+mcp.rs: SIGHUP — shutting down
+mcp.rs: stdin closed — shutting down
+mcp.rs: mcp channel: {e}
+mcp.rs: cancelled request {rid} → task {}: {r}
+panel/generic.rs:   reading this agent's self-description…
+panel/generic.rs:   LAST CALL — REFUSED
+panel/generic.rs:   LAST CALL
+panel/generic.rs: LINES · may reach
+panel/generic.rs:     no line (its own tree only)
+panel/generic.rs:   this agent declares no verbs of its own.
+panel/ratatui_panel.rs: reading the view…
+panel/ratatui_panel.rs: {} · ratatui view · Tab block · r read again
+panel/terminal.rs: {} · the shell exited · Enter starts a new one
+panel/terminal.rs: {} · typing into the terminal · Esc hands the keyboard back
+panel/terminal.rs: {} · Enter to type into it
+run.rs: could not keep stdout
+runs.rs: every line
+send.rs: fantastic send
+share.rs: the kernel's process ended
+share.rs: fantastic: thin client — {reason}
+share.rs: fantastic: thin client — {e}
+share.rs: the kernel (pid {pid}) went away
+share.rs: the terminal closed
+share.rs:  thin client · pid {pid} 
+tty.rs: could not read {}
+tty.rs: could not write {}
+tty.rs: could not write {}
+tty.rs: could not open {}
+tty.rs: could not redirect stdout/stderr to {}
+tty.rs: could not open {} — this shell needs a terminal
+tty.rs: could not enter raw mode
+ui/frame.rs:   press Enter to open this agent
+ui/frame.rs:   reading the kernel's shape…
+ui/frame.rs:  typing · Esc hands the keyboard back 
+ui/frame.rs:  T type into it 
+ui/frame.rs:  nothing matches
+ui/frame.rs:   keys — any key closes this
+ui/left/agents/tree.rs:   Esc clears
+ui/left/agents/tree.rs:   no agent matches that filter.
+ui/left/agents/tree.rs:   reading the tree…
+ui/left/agents/tree.rs:  v tree · < collapse
+ui/left/agents/tree.rs:  v flat · < collapse
+ui/left/kernels.rs: this kernel
+vm.rs: fantastic: the canvas: {}
+vm.rs: the canvas: {}
+vm.rs: --headless: no page to name: {e}
+vm.rs: --headless: the web host `{web}` is not serving: no page to name
+vm.rs: fantastic: the canvas: {}
+vm.rs: --headless: no page to name: {e}
+vm.rs: `{line}` runs in the canvas cell `{cell}`
+vm.rs: `{line}` runs in the terminal cell `{cell}`
+vm.rs: detached; the kernel keeps running
+vm.rs: the stop was cut (the kernel was still starting)
+vm.rs: the stop was cut (a hang past {:?})
+vm.rs: {:?} was not sent: the command queue is full ({e})

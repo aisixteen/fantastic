@@ -1,2 +1,95 @@
 @@ create.line_hint
 the canvas does not hold that line, you may: call `subagent` on {asker} with parent_id={canvas}, the id, and the rest of this record (handler_module, can and its own fields) in `fields`
+
+@@ create.exists
+create: `{id}` already exists elsewhere
+
+@@ no_store
+`{canvas}` names no `memory_store_id`: it keeps nothing
+
+@@ no_root
+canvas: the kernel has no root
+
+@@ not_a_verb
+canvas: not one of its own verbs
+
+@@ spawn.state_folder
+spawn: the state folder: {why}
+
+@@ spawn.agent
+spawn: the python agent `{id}`: {why}
+
+@@ configure_mcp.no_agent
+configure_mcp: no agent {id}
+
+@@ configure_mcp.not_mcp
+configure_mcp: {id} is not an MCP agent
+
+@@ configure_mcp.no_url
+configure_mcp: {id} records no url
+
+@@ dialogs.read
+backend: reading the kept dialogs: {why}
+
+@@ dialogs.record
+backend: could not record the dialog: {why}
+
+@@ keep.no_ai
+keep: no AI {ai}
+
+@@ rename.not_kept
+rename: no kept dialog {ai}
+
+@@ rename.not_kept.hint
+keep it first
+
+@@ reopen.not_kept
+reopen: no kept dialog {ai}
+
+@@ reopen.gone
+reopen: the AI {ai} of the kept dialog is not in the tree
+
+@@ reopen.gone.hint
+make it again from its records: its history is in the store under its id
+
+@@ link.no_canvas
+no canvas `{canvas}` in the tree
+
+@@ link.no_web
+the canvas `{canvas}` names no web host (`{field}`)
+
+@@ link.web_gone
+the web host `{web}` that the canvas `{canvas}` names is not in the tree
+
+@@ link.no_page
+the web host `{web}` holds no canvas page (`{bundle}`)
+
+@@ link.no_port
+the web host `{web}` has no port
+
+@@ link.no_address
+the web host `{web}` names no address
+
+@@ link.refused
+the web host `{web}`: {why}
+
+@@ page.no_cell
+{verb}: no cell {id} on `{canvas}`
+
+@@ page.terminal_renderer
+terminal_renderer: {value} is none of {values}
+
+@@ new_canvas.no_canvas
+new_canvas: `{parent}` is not a canvas
+
+@@ new_canvas.exists
+a canvas `{canvas}` already exists
+
+@@ new_canvas.refused
+could not create `{canvas}`: {why}
+
+@@ record.structural
+Structural: not the caller's to set.
+
+@@ record.handler_module
+The bundle the child runs.

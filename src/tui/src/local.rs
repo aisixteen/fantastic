@@ -138,10 +138,7 @@ mod sys {
         if !m.is_dir() || m.uid() != uid || m.mode() & 0o077 != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!(
-                    "{} is not this user's own folder (mode 0700)",
-                    dir.display()
-                ),
+                crate::text("channel.not_own", &[("dir", &dir.display().to_string())]),
             ));
         }
         Ok(dir)
@@ -177,7 +174,7 @@ mod sys {
             if std::os::unix::net::UnixStream::connect(&path).is_ok() {
                 return Err(io::Error::new(
                     io::ErrorKind::AddrInUse,
-                    format!("{} is served by a running process", path.display()),
+                    crate::text("channel.in_use", &[("path", &path.display().to_string())]),
                 ));
             }
             // stale: its listener is gone
@@ -221,7 +218,7 @@ mod sys {
             Ok(s) => Ok(Stream(Box::new(s) as Box<dyn Duplex>)),
             Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("stale: nothing listens on {}", path.display()),
+                crate::text("channel.stale", &[("path", &path.display().to_string())]),
             )),
             Err(e) => Err(e),
         }
@@ -329,7 +326,7 @@ mod sys {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     return Err(io::Error::new(
                         io::ErrorKind::NotFound,
-                        format!("stale: nothing listens on {}", addr.display()),
+                        crate::text("channel.stale", &[("path", &addr.display().to_string())]),
                     ));
                 }
                 Err(e) => return Err(e),

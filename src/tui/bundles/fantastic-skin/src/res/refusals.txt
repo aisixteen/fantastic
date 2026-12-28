@@ -1,0 +1,2 @@
+@@ not_stock
+skin: {value} is no stock skin ({names})

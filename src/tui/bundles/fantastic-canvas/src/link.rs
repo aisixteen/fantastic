@@ -17,7 +17,7 @@ use fantastic_host::{find, Host};
 use fantastic_kernel::Kernel;
 use serde_json::{json, Map, Value};
 
-use crate::By;
+use crate::{text, By};
 
 /// The record field naming the web host a canvas is served by (an agent id).
 pub const WEB_FIELD: &str = "web_id";
@@ -55,17 +55,15 @@ fn meta(kernel: &Kernel, id: &str) -> Option<Map<String, Value>> {
 
 /// The web host canvas `canvas` names (`web_id`), or why it names none in the tree.
 pub fn web_of(kernel: &Kernel, canvas: &str) -> Result<String, String> {
-    let rec = meta(kernel, canvas).ok_or_else(|| format!("no canvas `{canvas}` in the tree"))?;
+    let rec = meta(kernel, canvas).ok_or_else(|| text("link.no_canvas", &[("canvas", canvas)]))?;
     let web = rec
         .get(WEB_FIELD)
         .and_then(Value::as_str)
         .filter(|w| !w.is_empty())
-        .ok_or_else(|| format!("the canvas `{canvas}` names no web host (`{WEB_FIELD}`)"))?
+        .ok_or_else(|| text("link.no_web", &[("canvas", canvas), ("field", WEB_FIELD)]))?
         .to_string();
     if !kernel.exists(&web) {
-        return Err(format!(
-            "the web host `{web}` that the canvas `{canvas}` names is not in the tree"
-        ));
+        return Err(text("link.web_gone", &[("web", &web), ("canvas", canvas)]));
     }
     Ok(web)
 }
@@ -77,12 +75,7 @@ pub fn served_by(kernel: &Kernel, canvas: &str) -> Result<(String, String), Stri
     let page = find::under(kernel, &web, find::PAGE)
         .into_iter()
         .next()
-        .ok_or_else(|| {
-            format!(
-                "the web host `{web}` holds no canvas page (`{}`)",
-                find::PAGE
-            )
-        })?;
+        .ok_or_else(|| text("link.no_page", &[("web", &web), ("bundle", find::PAGE)]))?;
     Ok((web, page))
 }
 
@@ -95,12 +88,12 @@ pub fn url_from(reply: &Value, web: &str, page: &str, canvas: &str) -> Result<St
         .and_then(Value::as_u64)
         .and_then(|p| u16::try_from(p).ok())
         .filter(|p| *p > 0)
-        .ok_or_else(|| format!("the web host `{web}` has no port"))?;
+        .ok_or_else(|| text("link.no_port", &[("web", web)]))?;
     let host = reply
         .get("host")
         .and_then(Value::as_str)
         .filter(|h| !h.is_empty())
-        .ok_or_else(|| format!("the web host `{web}` names no address"))?;
+        .ok_or_else(|| text("link.no_address", &[("web", web)]))?;
     Ok(page_url(&canvas_authority(host, port), page, canvas))
 }
 
@@ -123,7 +116,10 @@ pub async fn url(host: &Host, by: &By, canvas: &str, done: Done<Result<String, S
         move |out| async move {
             done(match Host::read(out) {
                 Ok(reply) => url_from(&reply, &web, &page, &canvas),
-                Err(e) => Err(format!("the web host `{web}`: {e}")),
+                Err(e) => Err(text(
+                    "link.refused",
+                    &[("web", &web), ("why", &e.to_string())],
+                )),
             })
             .await;
         },

@@ -188,43 +188,51 @@ fn the_gate_denials_build_no_prose_in_code() {
     assert!(stray.is_empty(), "{stray:#?}");
 }
 
-/// THE GENERIC CHECK on every other crate of the workspace (#760): the crates under
-/// `crates/` and `crates/bundles/` beside this one, each held to its own list in
+/// THE GENERIC CHECK on every other crate (#760): the crates under `crates/` and
+/// `crates/bundles/` beside this one, the terminal UI's bundles (`src/tui/bundles`) and the
+/// terminal UI itself (`src/tui/src`), each held to its own list in
 /// `refusal/prose_debt/<crate>.txt` (no list: nothing is owed). Skipped when the
 /// crates are not beside this one (a packaged copy of the kernel).
 #[test]
 fn no_new_prose_stays_in_any_crate() {
     let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let crates = here.join("..");
+    let tui = here.join("../../../../tui");
     let mut problems = Vec::new();
     let mut checked = 0;
-    for dir in [crates.clone(), crates.join("bundles")] {
+    let mut found = Vec::new();
+    for dir in [crates.clone(), crates.join("bundles"), tui.join("bundles")] {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
-        let mut found: Vec<_> = entries.map(|e| e.expect("dir entry").path()).collect();
-        found.sort();
-        for krate in found {
+        for entry in entries {
+            let krate = entry.expect("dir entry").path();
             let name = krate
                 .file_name()
                 .expect("a crate dir")
                 .to_string_lossy()
                 .into_owned();
-            let src = krate.join("src");
-            if name == "fantastic-kernel" || !src.is_dir() {
-                continue;
-            }
-            let debt_file = here
-                .join("src/refusal/prose_debt")
-                .join(format!("{name}.txt"));
-            let debt = std::fs::read_to_string(&debt_file).unwrap_or_default();
-            checked += 1;
-            problems.extend(
-                prose_debt_problems(&src, &[], &debt, &format!("refusal/prose_debt/{name}.txt"))
-                    .into_iter()
-                    .map(|p| format!("{name}: {p}")),
-            );
+            found.push((name, krate));
         }
+    }
+    // the shell's own crate is the folder that holds its bundles
+    found.push(("fantastic-tui".to_string(), tui));
+    found.sort();
+    for (name, krate) in found {
+        let src = krate.join("src");
+        if name == "fantastic-kernel" || !src.is_dir() {
+            continue;
+        }
+        let debt_file = here
+            .join("src/refusal/prose_debt")
+            .join(format!("{name}.txt"));
+        let debt = std::fs::read_to_string(&debt_file).unwrap_or_default();
+        checked += 1;
+        problems.extend(
+            prose_debt_problems(&src, &[], &debt, &format!("refusal/prose_debt/{name}.txt"))
+                .into_iter()
+                .map(|p| format!("{name}: {p}")),
+        );
     }
     assert!(
         problems.is_empty(),

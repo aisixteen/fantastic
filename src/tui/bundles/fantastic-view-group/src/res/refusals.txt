@@ -1,0 +1,20 @@
+@@ dock.no_layout
+dock: {id} has no layout
+
+@@ dock.no_member
+dock: {target} is no member of {id}
+
+@@ dock.itself
+dock: an agent cannot be docked onto itself
+
+@@ dock.cannot
+dock: {id} cannot be docked onto {target}
+
+@@ undock.no_layout
+undock: {id} has no layout
+
+@@ undock.no_member
+undock: {member} is no member of {id}
+
+@@ layout.no_tree
+layout: `layout` is no valid tree

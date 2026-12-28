@@ -66,6 +66,15 @@ pub struct WebMcpBundle;
 /// declared verbs (`docs`, `reflect`).
 const MAN: &str = include_str!("res/man.txt");
 
+/// This bundle's refusal and error texts (`res/refusals.txt`, #760).
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
+/// This bundle's text `key` with its parameters filled.
+fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
+
 #[async_trait]
 impl Handler for WebMcpBundle {
     type Call = verbs::Call;
@@ -205,7 +214,7 @@ pub fn config_error(kernel: &Arc<Kernel>, agent_id: &AgentId) -> Option<String> 
 pub fn server_entry() -> Result<Value, String> {
     let exe = std::env::current_exe()
         .and_then(|p| p.canonicalize())
-        .map_err(|e| format!("the binary's own path is unknown: {e}"))?;
+        .map_err(|e| text("own_path", &[("why", &e.to_string())]))?;
     Ok(json!({"command": exe.display().to_string(), "args": ["mcp"]}))
 }
 
@@ -217,13 +226,13 @@ pub fn with_entry(doc: &str, entry: &Value) -> Result<Option<String>, String> {
     } else {
         match serde_json::from_str::<Value>(doc) {
             Ok(Value::Object(m)) => m,
-            Ok(_) => return Err("the file is not a JSON object".into()),
-            Err(e) => return Err(format!("the file is not JSON: {e}")),
+            Ok(_) => return Err(text("config.no_object", &[])),
+            Err(e) => return Err(text("config.no_json", &[("why", &e.to_string())])),
         }
     };
     let servers = root.entry("mcpServers").or_insert_with(|| json!({}));
     let Some(servers) = servers.as_object_mut() else {
-        return Err("`mcpServers` is not an object".into());
+        return Err(text("config.servers", &[]));
     };
     if servers.get(SERVER_NAME) == Some(entry) {
         return Ok(None);
@@ -244,7 +253,7 @@ async fn sync_config(agent_id: &AgentId, kernel: &Arc<Kernel>, done: Then<Result
         .resolve_target(agent_id.as_str())
         .map(|e| e.record().meta.clone())
     else {
-        return done(Err(format!("{agent_id}: no such agent"))).await;
+        return done(Err(text("no_agent", &[("id", agent_id.as_str())]))).await;
     };
     let name = |k: &str| meta.get(k).and_then(Value::as_str).map(str::to_string);
     let on_kernel = legs(kernel);
@@ -274,9 +283,13 @@ async fn sync_config(agent_id: &AgentId, kernel: &Arc<Kernel>, done: Then<Result
     match (name(CONFIG_BRIDGE_FIELD), name(CONFIG_FILE_FIELD)) {
         (None, _) => recorded(Ok(())).await,
         (Some(bridge), None) => {
-            recorded(Err(format!(
-                "{agent_id}: file_bridge_id {bridge:?} is set but {CONFIG_FILE_FIELD} is not — name the \
-                 config's path on that bridge (e.g. .mcp.json)"
+            recorded(Err(text(
+                "config.no_file",
+                &[
+                    ("id", agent_id.as_str()),
+                    ("bridge", &format!("{bridge:?}")),
+                    ("field", CONFIG_FILE_FIELD),
+                ],
             )))
             .await;
         }
@@ -365,13 +378,22 @@ fn read_from(
                     bytes.extend_from_slice(b);
                 }
                 if out.result.get("eof").and_then(Value::as_bool) == Some(true) {
-                    let text = String::from_utf8(bytes)
-                        .map_err(|e| format!("{bridge} {path}: not utf-8 ({e})"));
+                    let text = String::from_utf8(bytes).map_err(|e| {
+                        text(
+                            "config.not_utf8",
+                            &[
+                                ("bridge", &bridge),
+                                ("path", &path),
+                                ("why", &e.to_string()),
+                            ],
+                        )
+                    });
                     return done(text).await;
                 }
                 let Some(next) = out.result.get("next_offset").and_then(Value::as_u64) else {
-                    return done(Err(format!(
-                        "{bridge} read_stream {path}: the reply names no next_offset"
+                    return done(Err(text(
+                        "config.no_next",
+                        &[("bridge", &bridge), ("path", &path)],
                     )))
                     .await;
                 };
@@ -440,21 +462,12 @@ fn row(o: &Outcome) -> Value {
 /// The one short generic text of what this bundle is for: told to a client in
 /// `initialize`. Everything else a client
 /// learns is rendered from the agents' own declarations (`reflect`).
-pub const INSTRUCTIONS: &str = "A live Aisixteen Fantastic kernel: a tree of agents that all answer one verb, send. Start with `reflect` and no arguments for the agent tree and the bundles; reflect an agent before you send to it. A tool call answers only an acknowledgement with a pid; its result arrives later as the server notification `notifications/settle` whose `re` is that pid. A refusal is an ordinary result.";
+pub const INSTRUCTIONS: &str = include_str!("res/instructions.txt");
 
 /// What `fantastic mcp` prints to stderr on start, for a coding CLI that ran it
 /// in a shell to learn what it is: what the server is, and how to register it
 /// as an MCP server in each client's own configuration.
-pub const SHAPE: &str = "fantastic mcp — the MCP face of the Aisixteen Fantastic kernel in this directory (stdio, protocol 2025-11-25; tools: reflect, send).\n\
-\n\
-Register it ONCE as a stdio MCP server — command `fantastic`, args [\"mcp\"] — and it serves the project directory it is started in: it attaches to the kernel already running there (the terminal UI or the canvas), or runs it itself.\n\
-\x20\x20Claude Code: claude mcp add --scope user fantastic -- fantastic mcp\n\
-\x20\x20Codex:       ~/.codex/config.toml   [mcp_servers.fantastic] command = \"fantastic\", args = [\"mcp\"]\n\
-\x20\x20Cursor:      ~/.cursor/mcp.json     {\"mcpServers\": {\"fantastic\": {\"command\": \"fantastic\", \"args\": [\"mcp\"]}}}\n\
-\x20\x20Gemini CLI:  ~/.gemini/settings.json  {\"mcpServers\": {\"fantastic\": {\"command\": \"fantastic\", \"args\": [\"mcp\"]}}}\n\
-\x20\x20VS Code:     .vscode/mcp.json       {\"servers\": {\"fantastic\": {\"type\": \"stdio\", \"command\": \"fantastic\", \"args\": [\"mcp\"]}}}\n\
-The server must start in the project directory.\n\
-\n";
+pub const SHAPE: &str = include_str!("res/shape.txt");
 
 /// The carrier-agnostic MCP handler for one leg.
 pub struct McpCore {
@@ -500,7 +513,7 @@ impl McpCore {
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tools() })),
             "tools/call" => Ok(self.call(&params, on_task, on_settle).await),
-            other => Err((-32601, format!("Method not found: {other}"))),
+            other => Err((-32601, text("no_method", &[("method", other)]))),
         };
         Some(match result {
             Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
@@ -536,9 +549,7 @@ impl McpCore {
         let items = match name {
             "reflect" => reflect_items(&args),
             "send" => send_items(&args),
-            other => Err(format!(
-                "unknown tool `{other}` — this server has `reflect` and `send`"
-            )),
+            other => Err(text("no_tool", &[("tool", other)])),
         };
         let items = match items {
             Ok(i) => i,
@@ -591,7 +602,7 @@ impl McpCore {
                     false,
                 )
             }
-            _ => tool_error(&format!("the leg did not take the batch: {}", ack.result)),
+            _ => tool_error(&text("batch_refused", &[("why", &ack.result.to_string())])),
         }
     }
 }
@@ -699,6 +710,15 @@ pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bundle's resource file loads, and every call names a key it holds with exactly its
+    /// parameters (#760).
+    #[test]
+    fn the_texts_match_their_calls() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let problems = fantastic_kernel::refusal::check::check_sources(&TEXTS, &root);
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
 
     #[test]
     fn the_surface_is_exactly_reflect_then_send() {

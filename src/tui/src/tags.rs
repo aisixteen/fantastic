@@ -64,12 +64,12 @@ fn first_line(text: &str) -> String {
 /// A person's row, and any other sender's, is not. A streamed digest names the role as its
 /// `kind` when the row has none, so a kind equal to the role is no kind.
 pub fn chat_wrote(row: &serde_json::Value, agent: &str) -> bool {
-    let text = |p: &str| row.pointer(p).and_then(serde_json::Value::as_str);
-    let role = text("/role");
-    let kind = text("/kind").unwrap_or("");
+    let at = |p: &str| row.pointer(p).and_then(serde_json::Value::as_str);
+    let role = at("/role");
+    let kind = at("/kind").unwrap_or("");
     role != Some("user")
         || (!kind.is_empty() && Some(kind) != role)
-        || text("/attributes/source") == Some(agent)
+        || at("/attributes/source") == Some(agent)
 }
 
 #[cfg(test)]

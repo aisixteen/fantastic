@@ -56,7 +56,7 @@ fn never(keys: &[&str], props: &mut Map<String, Value>) {
     for k in keys {
         props.insert(
             (*k).to_string(),
-            serde_json::json!({"enum": [], "description": "Structural: not the caller's to set."}),
+            serde_json::json!({"enum": [], "description": crate::text("record.structural", &[])}),
         );
     }
 }
@@ -67,7 +67,7 @@ fn child_record(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::
     let mut props = Map::new();
     props.insert(
         "handler_module".into(),
-        serde_json::json!({"type": "string", "minLength": 1, "description": "The bundle the child runs."}),
+        serde_json::json!({"type": "string", "minLength": 1, "description": crate::text("record.handler_module", &[])}),
     );
     never(&STRUCTURAL, &mut props);
     serde_json::from_value(serde_json::json!({

@@ -125,7 +125,7 @@ pub fn store_of(host: &Host, me: &AgentId) -> Result<String, String> {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
         })
-        .ok_or_else(|| format!("`{me}` names no `memory_store_id`: it keeps nothing"))
+        .ok_or_else(|| crate::text("no_store", &[("canvas", me.as_str())]))
 }
 
 /// THE ASKER'S CHECK of a create under `parent` ([`Kernel::check_asker_create`]) for a
@@ -213,7 +213,7 @@ pub async fn create_child<F, Fut>(
             spec.insert("id".into(), json!(ok.id));
             spec.extend(ok.forced);
             let itself = by.asking_chat(host).map(|chat| {
-                crate::TEXTS.render(
+                crate::text(
                     "create.line_hint",
                     &[("asker", chat.as_str()), ("canvas", parent.as_str())],
                 )

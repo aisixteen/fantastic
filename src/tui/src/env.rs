@@ -31,10 +31,14 @@ impl Paths {
     /// is joined to the current dir); else the current dir.
     pub fn resolve(statedir: Option<&Path>, workdir: Option<&Path>) -> Result<Self, String> {
         let store = fantastic_kernel::bootstrap::state_dir_for(statedir, workdir)
-            .map_err(|e| format!("no working directory: {e}"))?;
-        let cwd = || std::env::current_dir().map_err(|e| format!("no working directory: {e}"));
+            .map_err(|e| crate::text("no_workdir", &[("why", &e.to_string())]))?;
+        let cwd = || {
+            std::env::current_dir()
+                .map_err(|e| crate::text("no_workdir", &[("why", &e.to_string())]))
+        };
         let work = match workdir {
-            Some(w) => std::path::absolute(w).map_err(|e| format!("no working directory: {e}"))?,
+            Some(w) => std::path::absolute(w)
+                .map_err(|e| crate::text("no_workdir", &[("why", &e.to_string())]))?,
             None => match recorded_workdir(&store) {
                 Some(w) if w.is_absolute() => w,
                 Some(w) => cwd()?.join(w),

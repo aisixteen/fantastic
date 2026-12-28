@@ -29,6 +29,15 @@ pub mod verbs;
 /// declared verbs (`docs`, `reflect`).
 const MAN: &str = include_str!("res/man.txt");
 
+/// This bundle's refusal and error texts (`res/refusals.txt`, #760).
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
+/// This bundle's text `key` with its parameters filled.
+fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
+
 /// THE RENDERER: the ES module the page mounts in the agent list's frame.
 const RENDERER: &str = include_str!("agents_renderer.js");
 
@@ -36,8 +45,11 @@ const RENDERER: &str = include_str!("agents_renderer.js");
 fn unnamed(me: &AgentId, verb: &str, field: &str) -> Value {
     refusal_hint(
         NOT_FOUND,
-        format!("{verb}: `{}` names no `{field}`", me.as_str()),
-        format!("set `{field}` on `{}`", me.as_str()),
+        text(
+            "unnamed",
+            &[("verb", verb), ("me", me.as_str()), ("field", field)],
+        ),
+        text("unnamed.hint", &[("field", field), ("me", me.as_str())]),
     )
 }
 
@@ -74,7 +86,7 @@ fn read_target(
         verbs::Call::Boot(_) | verbs::Call::Reflect(_) | verbs::Call::Inquiries(_) => {
             Err(refusal_hint(
                 BAD_ARG,
-                "agents: not one of its reads",
+                text("not_a_read", &[]),
                 "tree, chats, list, watch_path, unwatch_path",
             ))
         }
@@ -269,6 +281,15 @@ pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bundle's resource file loads, and every call names a key it holds with exactly its
+    /// parameters (#760).
+    #[test]
+    fn the_texts_match_their_calls() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let problems = fantastic_kernel::refusal::check::check_sources(&TEXTS, &root);
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
 
     /// A test call as the operator: the settle's reply.
     async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {

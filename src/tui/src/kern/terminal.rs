@@ -141,7 +141,7 @@ const CELL_PTY: (u16, u16) = (80, 24);
 /// as a terminal. `done` gets its id. Nothing is started: the pane attaches to it ([`open`]).
 pub async fn run_cell(host: &Host, argv: &[String], done: Done<Result<String, String>>) {
     if argv.is_empty() {
-        return done(Err("run: no command".to_string())).await;
+        return done(Err(crate::text("run.no_command", &[]))).await;
     }
     let canvas = match fantastic_host::find::canvas(&host.kernel) {
         Ok(c) => c,
@@ -154,7 +154,10 @@ pub async fn run_cell(host: &Host, argv: &[String], done: Done<Result<String, St
     create["display_name"] = json!(argv.join(" "));
     host.operator_then("kernel", create, move |out| async move {
         done(match out.result.get("error").and_then(Value::as_str) {
-            Some(e) => Err(format!("could not create `{exec}`: {e}")),
+            Some(e) => Err(crate::text(
+                "run.not_created",
+                &[("exec", &exec), ("why", e)],
+            )),
             None => Ok(exec),
         })
         .await;
@@ -167,7 +170,7 @@ pub async fn run_cell(host: &Host, argv: &[String], done: Done<Result<String, St
 /// before settled.
 pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String, String>>) {
     let Some((cmd, args)) = argv.split_first() else {
-        return done(Err("run: no command".to_string())).await;
+        return done(Err(crate::text("run.no_command", &[]))).await;
     };
     let start = json!({"type": "start", "command": cmd, "args": args, "pty": {"cols": CELL_PTY.0, "rows": CELL_PTY.1}});
     let h2 = host.clone();
@@ -183,7 +186,7 @@ pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String,
             let id = exec.clone();
             h2.operator_then(&exec, start, move |r| async move {
                 done(match r.result.get("error").and_then(Value::as_str) {
-                    Some(e) => Err(format!("`{id}` did not start: {e}")),
+                    Some(e) => Err(crate::text("run.not_started", &[("id", &id), ("why", e)])),
                     None => Ok(id),
                 })
                 .await;
@@ -200,11 +203,11 @@ pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String,
 pub async fn open(host: &Host, id: &str, cols: u16, rows: u16, done: Done<Result<Attach, String>>) {
     let id = id.to_string();
     if !host.kernel.exists(&id) {
-        return done(Err(format!("no terminal `{id}` in the tree"))).await;
+        return done(Err(crate::text("terminal.gone", &[("id", &id)]))).await;
     }
     // the program: the argv its one line names (what `run` gave)
     let Some(argv) = recorded(host, &id).filter(|a| !a.is_empty()) else {
-        return done(Err(format!("`{id}` allows no line to run"))).await;
+        return done(Err(crate::text("terminal.no_line", &[("id", &id)]))).await;
     };
     // A live PTY job is re-attached, never doubled.
     let h = host.clone();
@@ -247,8 +250,14 @@ pub async fn open(host: &Host, id: &str, cols: u16, rows: u16, done: Done<Result
                     let e = r.get("error").and_then(Value::as_str);
                     let why = r.get("reason").and_then(Value::as_str).or(e);
                     match why {
-                        Some(why) => Err(format!("`{id}` did not start {shown}: {why}")),
-                        None => Err(format!("`{id}` start named no job: {r}")),
+                        Some(why) => Err(crate::text(
+                            "terminal.not_started",
+                            &[("id", &id), ("shown", &shown.to_string()), ("why", why)],
+                        )),
+                        None => Err(crate::text(
+                            "terminal.no_job",
+                            &[("id", &id), ("r", &r.to_string())],
+                        )),
                     }
                 }
             })

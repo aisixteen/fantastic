@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use super::follow::{self, CANVAS, FRAME};
 use super::state::{self, Doc, TERMINAL_RENDERERS};
-use super::{verbs, By};
+use super::{text, verbs, By};
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
 
@@ -30,7 +30,14 @@ fn child(host: &Host, me: &AgentId, verb: &str, id: &str) -> Result<(), Value> {
     } else {
         Err(refusal(
             NOT_FOUND,
-            format!("{verb}: no cell {id:?} on `{}`", me.0),
+            text(
+                "page.no_cell",
+                &[
+                    ("verb", verb),
+                    ("id", &format!("{id:?}")),
+                    ("canvas", &me.0),
+                ],
+            ),
         ))
     }
 }
@@ -92,10 +99,12 @@ pub(crate) async fn terminal_renderer(
     if !TERMINAL_RENDERERS.contains(&a.value.as_str()) {
         return done(refusal(
             BAD_ARG,
-            format!(
-                "terminal_renderer: {:?} is none of {}",
-                a.value,
-                TERMINAL_RENDERERS.join(", ")
+            text(
+                "page.terminal_renderer",
+                &[
+                    ("value", &format!("{:?}", a.value)),
+                    ("values", &TERMINAL_RENDERERS.join(", ")),
+                ],
             ),
         ))
         .await;
