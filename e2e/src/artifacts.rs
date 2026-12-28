@@ -22,6 +22,15 @@ use std::time::SystemTime;
 /// Where staged artifacts live (repo-relative). Wipe-and-rebuild safe.
 pub const DIST: &str = "e2e/dist";
 
+/// The debug CLI in a prebuilt artifacts' directory: `fantastic-tui` with its default features,
+/// whatever profile the rest has. Its page carries the debug page hook, which a release build
+/// has not (#922).
+pub const DEBUG_CLI: &str = "fantastic-debug";
+
+/// The release CLI there, the same features: what E282 holds against the debug one. The
+/// `fantastic` beside it has the profile the rest was built with, which a run cannot tell.
+pub const RELEASE_CLI: &str = "fantastic-release";
+
 /// How a run stages the kernel under test ([`crate::Harness::kernel`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kernel {
