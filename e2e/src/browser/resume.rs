@@ -17,7 +17,7 @@ use std::future::Future;
 const SHOW_S: f64 = 15.0;
 
 /// From here on `window.__ws` is the socket the page last sent on.
-const HOOK_JS: &str = "(() => { if (!window.__wsHook) { window.__wsHook = 1; const o = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { window.__ws = this; return o.call(this, d); }; } })()";
+pub const HOOK_JS: &str = "(() => { if (!window.__wsHook) { window.__wsHook = 1; const o = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { window.__ws = this; return o.call(this, d); }; } })()";
 
 /// Close the page's socket at once; the sockets it opens fail until [`LET_BACK_JS`]. False
 /// when the page has sent on no socket since [`hook`].
