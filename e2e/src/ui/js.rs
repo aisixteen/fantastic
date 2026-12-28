@@ -13,6 +13,10 @@ use serde_json::Value;
 /// * `opt(f)` — `f()`, or `null` when it throws `miss`;
 /// * `seen(e)` — `""` when `e` is drawn (a box, visible), else why not;
 /// * `hit(e)` — `e`'s centre when a click there lands on `e`, else throws why not;
+/// * `rest(get)` — the box of what `get()` finds, once it is laid out (5 s at most) and kept its
+///   place for two frames of the page: a press aimed at an element that still moves lands beside
+///   it. It is asked for at each frame, so one drawn anew meanwhile is the one read;
+/// * `still(get)` — `hit(get())` after `rest(get)`;
 /// * `txt(e)` — the text `e` shows, its shadow root's included (no style or script);
 /// * `box(e)` — `{x, y, w, h}` on the screen;
 /// * `focused()` — the focused element, through shadow roots;
@@ -67,6 +71,19 @@ const hit = (e) => {
   if (!within(e, t)) throw new Error(`its centre (${Math.round(x)}, ${Math.round(y)}) is covered by ${named(t)}`);
   return {x, y};
 };
+const rest = async (get) => {
+  const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+  const end = performance.now() + 5000;
+  let was = '', same = 0;
+  while (same < 2) {
+    const b = box(get()), now = JSON.stringify(b);
+    same = now === was && (b.w > 0 || performance.now() > end) ? same + 1 : 0;
+    was = now;
+    if (same < 2) await frame();
+  }
+  return box(get());
+};
+const still = async (get) => { await rest(get); return hit(get()); };
 const txt = (n) => {
   if (n.nodeType === 3) return n.data;
   if (n.nodeType !== 1 && n.nodeType !== 11) return '';

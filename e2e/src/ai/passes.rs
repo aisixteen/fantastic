@@ -610,6 +610,9 @@ pub struct ChainEnd {
     /// in `ps` (#795), so without it a long generation reads as an end.
     passes: Option<Passes>,
     ps_at: Option<Instant>,
+    /// When something last held the chain. What held it ends with a message that wakes the
+    /// AI (a job's exit, a peer's report): the pass it wakes is not there at that very moment.
+    held_at: Option<Instant>,
 }
 
 /// What `ps` says of a chain at the end check.
@@ -646,6 +649,7 @@ impl ChainEnd {
             aid: aid.to_string(),
             passes,
             ps_at: None,
+            held_at: None,
         }
     }
 
@@ -697,8 +701,16 @@ impl ChainEnd {
             None => false,
         };
         match hold(&rows, &self.aid, owned, idle, waiting) {
-            Hold::Busy => return Ok((String::new(), true)),
-            Hold::Peers => return Ok((String::new(), false)), // no call, and a peer is still working
+            Hold::Busy => {
+                self.held_at = Some(now);
+                return Ok((String::new(), true));
+            }
+            Hold::Peers => {
+                self.held_at = Some(now);
+                return Ok((String::new(), false)); // no call, and a peer is still working
+            }
+            // over once nothing held it at the check before this one either
+            Hold::Over if self.held_at.take().is_some() => return Ok((String::new(), false)),
             Hold::Over => {}
         }
         // DUMP THE TABLE. "no pass and nothing in flight" is a conclusion; the rows are

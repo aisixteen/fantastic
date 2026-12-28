@@ -72,6 +72,9 @@ async fn wide(rig: &Rig, pg: &Page, info: &mut Map<String, Value>, throttle: f64
     pg.js("window.__stale = true; location.reload()").await?;
     ui.expect("the reloaded page", 20.0, || async { Ok(pg.js("!window.__stale && window.__draws > 0").await? == json!(true) && ui.canvas().cells().await?.len() == 2) }).await?;
     ui.canvas().set_view_mode("spatial").await?;
+    // the lists beside the canvas come after it and move it: they are there before a cell is pressed
+    ui.expect("the lists", 20.0, || ui.agents_list().shown()).await?;
+    pg.settled().await?;
     // a slow machine: the CPU throttled (the order must hold however long each step takes)
     pg.cdp("Emulation.setCPUThrottlingRate", json!({"rate": throttle})).await?;
     for round in 0..3 {

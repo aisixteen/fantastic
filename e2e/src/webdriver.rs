@@ -599,11 +599,11 @@ impl WebKitGtk {
 
     /// The element reference `path` reaches (the UI driver's queries, searched through shadow roots
     /// as `crate::ui` does): it must be drawn, in the viewport and the top element at its centre
-    /// (the driver's `hit`).
+    /// (the driver's `hit`), and in place for two frames (`still`).
     async fn reach(&self, step: &str, path: &[crate::ui::Q]) -> crate::Result<String> {
         let sels: Vec<String> = path.iter().map(crate::ui::Q::css).collect();
         let p = crate::ui::js::path(&sels);
-        let body = format!("(hit(one({p})), one({p}))");
+        let body = format!("still(() => one({p})).then(() => one({p}))");
         let v = crate::ui::js::answer(step, self.js(&crate::ui::js::wrap(&body)).await?)?;
         Ok(v.get(ELEMENT)
             .or_else(|| v.as_object().and_then(|o| o.values().next()))
@@ -632,7 +632,7 @@ impl WebKitGtk {
     pub async fn hover(&self, step: &str, path: &[crate::ui::Q]) -> crate::Result<()> {
         let sels: Vec<String> = path.iter().map(crate::ui::Q::css).collect();
         let body = format!(
-            "(() => {{ const r = one({}).getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; }})()",
+            "rest(() => one({})).then((r) => [Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2)])",
             crate::ui::js::path(&sels)
         );
         let v = crate::ui::js::answer(step, self.js(&crate::ui::js::wrap(&body)).await?)?;

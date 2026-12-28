@@ -197,7 +197,8 @@ async fn wide(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     }
     r.set(&format!("{tag}: d1 a drag out leaves the cell on the canvas"), out);
     // e) reload
-    pg.js("location.reload()").await?;
+    let at = pg.js("location.href").await?;
+    pg.open(at.as_str().ok_or("the page has no address")?).await?;
     ui.until(30.0, || canvas.present()).await?;
     r.set(&format!("{tag}: e1 a reload keeps the dock"), ui.until(30.0, || async { ui.at(&[Q::part("dock")]).present().await }).await?);
     // the reloaded page asks for each view's renderer; the cleanup deletes the cells, and a renderer
@@ -235,7 +236,8 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, ids: &
     // d) does not apply in the column view
     info.insert(format!("{tag} d1"), json!("not here: the column view has no free canvas to drag a cell out onto (its dock takes no drag out, dock_page.js)"));
     // e) reload: the column tree is the browser's own, kept in its storage
-    pg.js("location.reload()").await?;
+    let at = pg.js("location.href").await?;
+    pg.open(at.as_str().ok_or("the page has no address")?).await?;
     ui.until(30.0, || canvas.present()).await?;
     r.set(&format!("{tag}: e1 a reload keeps the dock (the column's tabs)"), ui.until(30.0, || async { Ok(ui.tabs().await? == [ga, gb]) }).await?);
     // as in wide: every view is mounted before the cleanup deletes its cell

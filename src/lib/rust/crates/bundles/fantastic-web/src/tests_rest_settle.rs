@@ -117,14 +117,25 @@ async fn watching(kernel: &Arc<Kernel>, port: u16, web_id: &str) -> TestWs {
 /// The client does not read, and two events of the leg, each more than the bound of
 /// live events (8 MiB), wait for it: the first is being written, the second fills the
 /// queue to its bound.
-async fn fill_the_queue(kernel: &Arc<Kernel>) {
+async fn fill_the_queue(kernel: &Arc<Kernel>, ws: &TestWs) {
+    let tokio_tungstenite::MaybeTlsStream::Plain(tcp) = ws.get_ref() else {
+        panic!("a plain socket")
+    };
     let big = "x".repeat(8 * 1024 * 1024 + 1024);
     let rs = AgentId::from("rs");
     for n in 1..=2 {
         let blob = json!({"type": "blob", "n": n, "pad": big});
         fantastic_kernel::send::as_operator(kernel.emit(&rs, blob)).await;
-        // the first is taken off the queue to be written before the second lands
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // the first is taken off the queue to be written before the second lands: more of it
+        // than any small frame holds is at the client, which does not read it
+        let mut some = vec![0; 16 * 1024];
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while tcp.peek(&mut some).await.unwrap() < some.len() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the first event is being written");
     }
 }
 
@@ -171,7 +182,7 @@ async fn a_rest_settle_reaches_a_client_whose_event_queue_is_at_its_bound() {
     let web_id = "web_rest_settle";
     let (kernel, port) = host(&tmp, web_id).await;
     let mut ws = watching(&kernel, port, web_id).await;
-    fill_the_queue(&kernel).await;
+    fill_the_queue(&kernel, &ws).await;
     let ack = post(
         port,
         "/rs/kernel_state",
@@ -202,7 +213,7 @@ async fn an_emitted_event_named_settle_is_dropped_like_any_live_event() {
     let web_id = "web_rest_forged";
     let (kernel, port) = host(&tmp, web_id).await;
     let mut ws = watching(&kernel, port, web_id).await;
-    fill_the_queue(&kernel).await;
+    fill_the_queue(&kernel, &ws).await;
     let forged = json!({"type": "settle", "re": 4242, "status": "completed", "data": {}});
     fantastic_kernel::send::as_operator(kernel.emit(&AgentId::from("rs"), forged)).await;
     tokio::time::sleep(Duration::from_millis(300)).await;

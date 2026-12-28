@@ -2581,6 +2581,28 @@ async fn usage_survives_a_restart() {
     assert_eq!(got["cache_read_tokens"], json!(1000), "{got}");
 }
 
+/// Until the agent's store holds its total of `requests`: the row is written after the pass.
+async fn stored_usage(kernel: &Arc<Kernel>, id: &str, requests: i64) {
+    let end = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let agent = AgentId::from(id);
+    loop {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let read = fantastic_ai::remote_provider::kept_usage(&agent, kernel, tx, |tx, v| async {
+            let _ = tx.send(v);
+        });
+        fantastic_kernel::test_support::as_agent(agent.clone(), read).await;
+        let kept = rx.await.expect("the read ran its next step");
+        if kept
+            .as_ref()
+            .is_some_and(|v| v["requests"] == json!(requests))
+        {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < end, "never stored: {kept:?}");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn usage_survives_a_restart_through_the_params_store() {
     let tmp = TempDir::new().unwrap();
@@ -2591,6 +2613,7 @@ async fn usage_survives_a_restart_through_the_params_store() {
         !Sidecar::of(&AgentId::from("u_store"), &kernel).is_some_and(|f| f.path().is_file()),
         "this agent has no usage file"
     );
+    stored_usage(&kernel, "u_store", 1).await;
     // a restart: the counts this process held are gone, the store kept its row
     forget_counts(&kernel, "u_store");
     let got = call(&kernel, "u_store", json!({"type": "usage"})).await;
@@ -2599,6 +2622,7 @@ async fn usage_survives_a_restart_through_the_params_store() {
     assert_eq!(got["cache_read_tokens"], json!(1000), "{got}");
     // a new pass adds to what the store held
     pass(&kernel, "u_store").await;
+    stored_usage(&kernel, "u_store", 2).await;
     forget_counts(&kernel, "u_store");
     let got = call(&kernel, "u_store", json!({"type": "usage"})).await;
     assert_eq!(got["requests"], json!(2), "{got}");

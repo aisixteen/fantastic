@@ -669,6 +669,27 @@ impl<'p> Ui<'p> {
             .to_string())
     }
 
+    /// The pointer onto the centre of what `path` reaches, no button held, once that stopped
+    /// moving: a control only a hovered cell shows is shown by it, and it need not take the
+    /// pointer yet.
+    async fn onto(&self, step: &str, path: &[Q]) -> crate::Result<()> {
+        let body = format!("rest(() => one({}))", js_path(path));
+        let at = self.run(step, &body).await?;
+        let n = |k: &str| at[k].as_f64().unwrap_or(f64::NAN);
+        let (x, y) = (n("x") + n("w") / 2.0, n("y") + n("h") / 2.0);
+        if !x.is_finite() || !y.is_finite() {
+            return Err(format!("ui step `{step}` failed: no point ({at})").into());
+        }
+        // a move with a button held is a drag (`Page::mouse` holds the left)
+        self.pg
+            .cdp(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseMoved", "x": x, "y": y}),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// A real left click at the centre of what `path` reaches, once [`js::PRELUDE`]'s `hit`
     /// says the click lands on it.
     async fn click(&self, step: &str, path: &[Q]) -> crate::Result<()> {
@@ -676,8 +697,9 @@ impl<'p> Ui<'p> {
         if let Under::WebKit(wk) = self.pg {
             return wk.click(step, path).await;
         }
+        self.onto(step, path).await?;
         let at = self
-            .run(step, &format!("hit(one({}))", js_path(path)))
+            .run(step, &format!("still(() => one({}))", js_path(path)))
             .await?;
         let (x, y) = (
             at["x"].as_f64().unwrap_or(f64::NAN),
@@ -936,43 +958,25 @@ impl<'p> Part<'p> {
         Ok(())
     }
 
-    /// A touchpad's pinch over its middle: `times` 2 spreads the fingers to twice, 0.5 closes them to
-    /// half. A page that does not take it is zoomed as a whole (`visualViewport.scale`).
+    /// A touchpad's pinch over its middle: `times` 2 spreads the fingers to twice, 0.5 closes them
+    /// to half. A page that does not take it is zoomed as a whole (`visualViewport.scale`). It is
+    /// sent as the page gets it, eight turns of the wheel with Ctrl held, each taken before the
+    /// next: the browser's own gesture joins its events when it is busy, and its size is not exact.
     ///
     /// # Errors
     /// Absent, or the page's.
     pub async fn pinch(&self, times: f64) -> crate::Result<()> {
+        const TURNS: u32 = 8;
         let r = self
             .rect()
             .await?
             .ok_or_else(|| format!("ui step `pinch {}` failed: it is absent", self.name))?;
-        self.ui
-            .pg
-            .cdp(
-                "Input.synthesizePinchGesture",
-                json!({"x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0, "scaleFactor": times, "gestureSourceType": "mouse"}),
-            )
-            .await?;
-        Ok(())
-    }
-
-    /// A pinch by its own events: `n` turns of the wheel with Ctrl held, as the browser gives a
-    /// touchpad's pinch to the page, `times` in all, each taken before the next. The browser
-    /// joins the events of [`Part::pinch`] when it is busy, so its size is not exact.
-    ///
-    /// # Errors
-    /// Absent, or the page's.
-    pub async fn pinch_steps(&self, times: f64, n: u32) -> crate::Result<()> {
-        let r = self
-            .rect()
-            .await?
-            .ok_or_else(|| format!("ui step `pinch {}` failed: it is absent", self.name))?;
-        for _ in 0..n {
+        for _ in 0..TURNS {
             self.ui
                 .pg
                 .cdp(
                     "Input.dispatchMouseEvent",
-                    json!({"type": "mouseWheel", "x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0, "deltaX": 0, "deltaY": -100.0 * times.ln() / f64::from(n), "modifiers": 2}),
+                    json!({"type": "mouseWheel", "x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0, "deltaX": 0, "deltaY": -100.0 * times.ln() / f64::from(TURNS), "modifiers": 2}),
                 )
                 .await?;
         }
@@ -983,9 +987,10 @@ impl<'p> Part<'p> {
     /// the action lands on it.
     async fn point(&self, act: &str) -> crate::Result<(f64, f64)> {
         let step = format!("{act} {}", self.name);
+        self.ui.onto(&step, &self.path).await?;
         let at = self
             .ui
-            .run(&step, &format!("hit(one({}))", js_path(&self.path)))
+            .run(&step, &format!("still(() => one({}))", js_path(&self.path)))
             .await?;
         let (x, y) = (
             at["x"].as_f64().unwrap_or(f64::NAN),
@@ -1006,19 +1011,9 @@ impl<'p> Part<'p> {
         if let Under::WebKit(wk) = self.ui.pg {
             return wk.hover(&format!("hover {}", self.name), &self.path).await;
         }
-        let r = self
-            .rect()
-            .await?
-            .ok_or_else(|| format!("hover {}: it is absent", self.name))?;
-        // no button held: a move with one is a drag (`Page::mouse` holds the left)
         self.ui
-            .pg
-            .cdp(
-                "Input.dispatchMouseEvent",
-                json!({"type": "mouseMoved", "x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0}),
-            )
-            .await?;
-        Ok(())
+            .onto(&format!("hover {}", self.name), &self.path)
+            .await
     }
 
     /// Focus it; the page's focus (through shadow roots) must then be it.

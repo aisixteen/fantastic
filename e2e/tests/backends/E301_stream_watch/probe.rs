@@ -116,6 +116,11 @@ async fn case(hk: &HostKernel, mock: &Mock, id: &str, replies: Vec<String>) -> R
     Ok((reqs, took, out))
 }
 
+/// What the pass streamed, whole: a part's text comes in pieces, cut wherever the stream was.
+fn said(out: &fantastic_e2e::fixtures::passes::PassOut) -> String {
+    out.events.iter().filter(|e| e["type"] == "part_delta").filter_map(|e| e["text"].as_str()).collect()
+}
+
 /// The assistant message of a re-ask (the answer that went back), if any.
 fn answer_back(r: &Request) -> String {
     r.body_or_empty()["messages"]
@@ -152,7 +157,7 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     let tail = prose(60, "AFTER-STOP");
     let stop = stop_text(STOP_WHY);
     let (reqs, _, out) = case(hk, mock, "sw_end", vec![format!("{}{stop}\n{tail}", prose(2, "before"))]).await?;
-    c.need(reqs.len() == 1 && out.dump().contains(STOP_WHY), format!("end: one request, the pass ends with the stop's reason: {} {}", reqs.len(), out.note(200)));
+    c.need(reqs.len() == 1 && said(&out).contains(STOP_WHY), format!("end: one request, the pass ends with the stop's reason: {} {}", reqs.len(), out.note(200)));
     let h = hk.send("sw_end", json!({"type": "rows", "limit": 50})).await?.to_string();
     c.need(h.contains("before 0") && !h.contains("AFTER-STOP"), "end: the text after the stop is not kept");
 
@@ -232,7 +237,7 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     // ── together ──────────────────────────────────────────────────────────
     chat(hk, mock, "sw_end_first", on.clone(), c).await?;
     let (reqs, _, out) = case(hk, mock, "sw_end_first", vec![format!("{}{}\n{}", prose(2, "x"), stop_text(STOP_WHY), looping())]).await?;
-    c.need(reqs.len() == 1 && out.dump().contains(STOP_WHY), format!("together: a stop before the loop ends it, no re-ask: {} {}", reqs.len(), out.note(200)));
+    c.need(reqs.len() == 1 && said(&out).contains(STOP_WHY), format!("together: a stop before the loop ends it, no re-ask: {} {}", reqs.len(), out.note(200)));
 
     // the cap (50 tokens, ~200 chars) comes before the first block (256 + 32 bytes): whichever
     // check fires first ends the stream

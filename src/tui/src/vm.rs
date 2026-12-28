@@ -869,14 +869,25 @@ mod tests {
         .await;
         assert!(made.result.get("error").is_none(), "{:?}", made.result);
         until(" later call watch").await;
-        let sent = fantastic_host::cps::op(
-            &host,
-            "later",
-            json!({"type": "send", "text": "hello", "client_id": "t", "to": ["later"]}),
-        )
-        .await;
-        assert_eq!(sent.result["accepted"], json!(true), "{:?}", sent.result);
-        until(" later user").await;
+        // the line says the watch was asked, not that it is in place: a message is sent until
+        // the stream has one
+        let seen = until(" later user");
+        tokio::pin!(seen);
+        loop {
+            let sent = fantastic_host::cps::op(
+                &host,
+                "later",
+                json!({"type": "send", "text": "hello", "client_id": "t", "to": ["later"]}),
+            )
+            .await;
+            assert_eq!(sent.result["accepted"], json!(true), "{:?}", sent.result);
+            if tokio::time::timeout(Duration::from_millis(300), &mut seen)
+                .await
+                .is_ok()
+            {
+                break;
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
