@@ -13,5 +13,6 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id E352_tui_ke
 | `palette` | `@` and `/` open their palettes in the composer; Backspace keeps a palette open until its trigger is gone and closes it with the trigger (#512) |
 | `scrolled_back` | a conversation longer than its panel, scrolled up, holds its place and shows `↓ new` while a question and its answer arrive below; End goes back to the last row and the mark is gone (#1242) |
 | `own_view` | an agent whose record holds a `view.ratatui` is drawn with it and not with the default view; one whose view does not parse shows the refusal, which names the block and what it lacks (#453) |
+| `streamed` | a chat's answer is on the screen while it is written: the first line is shot before the server sends the rest (#1026) |
 
-`scenario.yaml` is the script; the runner is `e2e/src/tui/`.
+The runs share one work directory, in this order. `scenario.yaml` is the script; the runner is `e2e/src/tui/`.

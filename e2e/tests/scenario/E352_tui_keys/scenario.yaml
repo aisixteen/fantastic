@@ -250,3 +250,35 @@ runs:
     after_exit:
       exit_code: 0
       lock_released: true
+
+  # ── an answer drawn as it is written (#1026): the server sends the first line, and the
+  #    rest only once `first_part` is shot, so that frame can hold the first line only if
+  #    the panel draws an answer before it is whole ──
+  - name: streamed
+    replies:
+      - text: "part-one part-one part-one part-one part-one\npart-two"
+        rest_after: first_part
+    script: |
+      until 30000 ● talk
+      click 80 36
+      type @tal
+      until 20000 │ talk
+      key enter
+      until 20000 Conversation
+      type Write it in parts
+      key enter
+      until 60000 part-one
+      shot first_part
+      until 60000 part-two
+      until 60000 generating false
+      shot whole
+      key ctrl-c
+      wait 150
+      key ctrl-c
+      exit 8000
+    frames:
+      first_part: {contains: ["part-one", "generating true"], lacks: ["part-two"]}
+      whole: {contains: ["part-one", "part-two", "generating false"]}
+    after_exit:
+      exit_code: 0
+      lock_released: true
