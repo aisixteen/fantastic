@@ -21,8 +21,8 @@ Every check keeps its member's name, prefixed with the case id (`E276: wide: 3 �
   put back as the launch had it (E276 and E277 pick day, then dark). The host is never restarted.
 
 Free (`costs: free`, no model). A fresh canvas page (the group's launch also seeds `a` and `b`, two more rows): the sidebar's two lists draw beside the canvas,
-each by its own renderer; each column has its own show/hide control; the canvas takes the width a
-hidden column frees.
+each by its own renderer; each column has its own show/hide control; the canvas takes the whole width
+of a hidden column, whose control stands in the title row of the other one (#1366).
 
 It runs once in each Chrome run its registry tag (`layout`) lists (#926); each check name starts
 with its run (`wide: 3 …`). The `webkit` run opens the page in a WebKitGTK window (Linux; a machine with none notes why in `info`) and holds checks 1-6 and 10 there, by the same driver: its reads, the window's own clicks. Check 9 needs a wheel (Chrome's input) and stays the wide run's; WebDriver reads no page console, so 8 is not judged there.
@@ -33,9 +33,9 @@ with its run (`wide: 3 …`). The `webkit` run opens the page in a WebKitGTK win
 |---|---|---|
 | wide | 1 | the page draws `kernels` and `agents`, in that order, left of the canvas; both lists draw (a kernel row, an agent row) |
 | wide | 2 | the three boxes sit side by side and fill the page: `kernels \| agents \| canvas` with no gap |
-| wide | 3 | the kernels column hides on a click of its control (the agents column stays); the canvas takes exactly the width it frees; a click again gives it back |
-| wide | 4 | the same for the agents column |
-| wide | 5 | with both hidden the canvas is the page less the two control strips; both shown again, the first layout |
+| wide | 3 | the kernels column hides on a click of its control (the agents column stays as wide); the canvas takes exactly the width it had, so no empty strip is left; its control, `Show kernels`, stands small at the left of the agents' title row; a click on it gives the column back |
+| wide | 4 | the same for the agents column, its control at the left of the kernels' title row |
+| wide | 5 | with both hidden the canvas is the page less one 28 px strip that holds the two controls, one under the other; both shown again, the first layout |
 | wide | 6 | the dark and the light skin: both lists still draw and each control's text is readable against the page (dark text on light, light on dark) |
 | wide | 9a-9e | the agents list scrolls, and keeps its scroll position and the row in view when an agent above it is deleted and one is made below it |
 | wide | 10a | a kernel that dials in (a `hello {guid, leg}` on the host's ws face, as a `ws_bridge` leg says it) is a row of the kernels list |
