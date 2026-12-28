@@ -10,6 +10,8 @@
 //!   A1  thread A: each answer writes `line_summary` A-<k> until a fold lands; its title is the
 //!       latest A line its members write;
 //!   C   the person clears the context (`context_clear`): a new thread starts at the clear row;
+//!   R   a `context_fold` whose range starts on the clear row is refused, and the reply's hint
+//!       says a whole fold may be taken into a range (#1355);
 //!   B1  thread B: answers write NO line until a fold lands: that fold has no line, so it keeps the
 //!       summariser's title (asked for a title line), never an A line, and holds no A row;
 //!   B2  thread B goes on, each answer writing `line_summary` B-<k>, until a fold lands that holds
@@ -85,6 +87,14 @@ async fn steps(rig: &mut Rig, rt: &str, token: &str, summariser_title: &str) -> 
     let stale = head.iter().any(|x| x["id"].as_i64().is_some_and(|i| i < cleared));
     let ids: Vec<&serde_json::Value> = head.iter().map(|x| &x["id"]).take(12).collect();
     rig.need(!stale, format!("C: the new thread holds none of thread A's rows: {ids:?}"));
+
+    // ── R · a range that holds the clear row is refused, with the hint ────
+    rig.exchange("B0 first step", &format!("B0 first step noted.\n{DONE}")).await?;
+    let rows = rig.history().await?;
+    let to = rows.iter().rev().find(|x| x["role"] == "assistant").and_then(|x| x["id"].as_i64());
+    let r = rig.hk.send(AI, json!({"type": "context_fold", "from": cleared, "to": to, "summary": "x"})).await?;
+    rig.need(r["error"].as_str().is_some_and(|e| e.contains("crosses a fold or clear row")), format!("R: the range is refused: {}", short(&r, 200)));
+    rig.need(r["hint"].as_str().is_some_and(|h| h.starts_with("take the whole fold into the range")), format!("R: the reply's hint says a whole fold may be taken: {:?}", r["hint"]));
 
     // ── B1 · thread B, no lines: its fold keeps the summariser's title ─────
     let titled_before = rig.asks(TITLED_ASK).len();
