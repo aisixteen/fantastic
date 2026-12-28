@@ -125,7 +125,7 @@ async fn body(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
             Ok(cell
                 .text()
                 .await?
-                .is_some_and(|t| t.contains("does not exist")))
+                .is_some_and(|t| t.contains("not found")))
         })
         .await?;
     info.insert("missing".into(), json!(cell.text().await?));

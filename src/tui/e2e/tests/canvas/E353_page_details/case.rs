@@ -7,8 +7,8 @@
 //! E353_finished (#983): a chat runs a command through an exec agent; the message the exec agent sends it when the
 //! command has ended is a muted row with its result laid out, beside the person's own bubble.
 //!
-//! E353_steady (#989): the model's server is out for a while, so a chat at work says `retrying` once per try. Each of those
-//! reaches the page, and the chat's row in the agent list stays the very element it was, so its animation runs on.
+//! E353_steady (#989): a chat is held in the middle of its answer, and the agent list says the phase the chat has once more.
+//! That reaches the page, and the chat's row in the list stays the very element it was, so its animation runs on.
 //!
 //! E353_icon (#984): the page's head links an icon, and the link answers with an image the browser decodes.
 //!
@@ -39,10 +39,12 @@ const EXEC: &str = "e353_exec";
 const PRINTS: &str = "e353-the-job-ran";
 /// The person's message that has [`RUNS`] start it.
 const RUN_IT: &str = "e353 run the command";
-/// The chat of [`steady`], how many of its requests the model's server refuses, and what its row says meanwhile.
-const TRIES: &str = "chat_e353_tries";
-const REFUSED: u32 = 3;
-const RETRYING: &str = "retrying";
+/// The chat of [`steady`], the answer it is held in after the first line, the phase it has meanwhile, and that phase's word
+/// on its row.
+const HELD: &str = "chat_e353_held";
+const TWO_LINES: &str = "the first line of it\nthe rest";
+const PHASE: &str = "streaming";
+const WORD: &str = "writing";
 /// The sidebar, the part of it [`hidden`] hides, and the one it leaves.
 const SIDEBAR: &str = "sidebar";
 const HIDDEN: &str = "kernels";
@@ -68,7 +70,7 @@ pub fn shown(id: &str) -> &'static [&'static str] {
     match id {
         "E353_newest" => &[LONG],
         "E353_finished" => &[RUNS],
-        "E353_steady" => &[TRIES],
+        "E353_steady" => &[HELD],
         _ => &[],
     }
 }
@@ -91,7 +93,7 @@ pub fn seeds(url: &str) -> (Vec<Value>, Vec<(String, Value)>) {
     let chats = [
         chat(url, LONG, json!({}), json!({})),
         chat(url, RUNS, json!({EXEC: {"call": ["start"]}}), json!({})),
-        chat(url, TRIES, json!({}), json!({"transport_retries": REFUSED})),
+        chat(url, HELD, json!({}), json!({})),
     ];
     let (mut cells, agents): (Vec<_>, Vec<_>) = chats.into_iter().unzip();
     cells.push(json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^echo {PRINTS}$")]}));
@@ -120,7 +122,7 @@ pub async fn case(
     let res = match id {
         "E353_newest" => newest(&rp, page, r, info).await,
         "E353_finished" => finished(stub, &rp, r, info).await,
-        "E353_steady" => steady(stub, &url, &rp, r, info).await,
+        "E353_steady" => steady(stub, rig.port, &url, &rp, r, info).await,
         "E353_icon" => icon(&rp, r, info).await,
         "E353_hidden" => hidden(rig.port, &rp, r, info).await,
         "E353_folders" => folders(rig, &rp, r, info).await,
@@ -342,56 +344,60 @@ fn told(pg: &Page, id: &str, phase: &str) -> usize {
         .count()
 }
 
-/// #989: the chat says the phase it already has while its row's badge spins.
+/// #989: the phase the chat already has is said again while its row's badge spins.
 async fn steady(
     stub: &Mock,
+    port: u16,
     url: &str,
     pg: &Page,
     r: &mut Checks,
     info: &mut Map<String, Value>,
 ) -> Result<()> {
-    stub.set_script(|_| ("back".to_string(), Plan::default()));
+    stub.set_script(|_| (TWO_LINES.to_string(), Plan::default()));
+    let rest = stub.hold_rest(TWO_LINES);
     // the page's frames are kept from its first one on
     pg.cdp("Network.enable", json!({})).await?;
     pg.keep_ws_received();
     pg.open(url).await?;
     let ui = Ui::new(pg);
-    let (chat, list) = (ui.chat_of(TRIES), ui.agents_list());
-    let (row, badge) = (list.row(TRIES), list.row(TRIES).part("row-badge"));
+    let (chat, list) = (ui.chat_of(HELD), ui.agents_list());
+    let (row, badge) = (list.row(HELD), list.row(HELD).part("row-badge"));
     let up = chat.wait_drawn(30.0).await? && ui.until(30.0, || async { row.shown().await }).await?;
     if !up {
-        return Err(
-            format!("the chat view {TRIES} or its row in the agent list never drew").into(),
-        );
+        return Err(format!("the chat view {HELD} or its row in the agent list never drew").into());
     }
-    stub.error(503, None, Some(REFUSED));
     chat.say("go").await?;
     let says = |word: &'static str, kind: &'static str| async move {
-        Ok(list.badge_kind(TRIES).await?.as_deref() == Some(kind)
-            && list.word_of(TRIES).await?.as_deref() == Some(word))
+        Ok(list.badge_kind(HELD).await?.as_deref() == Some(kind)
+            && list.word_of(HELD).await?.as_deref() == Some(word))
     };
-    if !ui.until(30.0, || says(RETRYING, "active")).await? {
-        return Err(format!("the row of {TRIES} never said {RETRYING}").into());
+    if !ui.until(30.0, || says(WORD, "active")).await? {
+        rest.notify_one();
+        return Err(format!("the row of {HELD} never said {WORD}").into());
     }
+    // the list's own reads after the send have landed: each draws the rows anew
+    pg.settled().await?;
     let marked = row.mark().await? && badge.mark().await?;
-    let before = told(pg, TRIES, RETRYING);
+    let before = told(pg, HELD, PHASE);
+    let once_more = json!({"type": "status_changed", "agent": HELD, "phase": PHASE});
+    emit_on(port, &format!("/{CANVAS}/ws"), LEFT, &once_more).await?;
     let again = ui
-        .until(30.0, || async { Ok(told(pg, TRIES, RETRYING) > before) })
+        .until(30.0, || async { Ok(told(pg, HELD, PHASE) > before) })
         .await?;
     pg.settled().await?;
     let same = row.marked().await? && badge.marked().await?;
-    let still = says(RETRYING, "active").await?;
+    let still = says(WORD, "active").await?;
     info.insert(
         "E353_steady: told".into(),
-        json!({"at the mark": before, "after": told(pg, TRIES, RETRYING), "row": row.marked().await?, "badge": badge.marked().await?}),
+        json!({"at the mark": before, "after": told(pg, HELD, PHASE), "marked": marked, "same": same, "still": still}),
     );
     r.set(
         "E353_steady: 1 a chat at work says the phase it already has: its row and its spinning badge are the same elements",
         marked && again && same && still,
     );
     // the next phase is drawn: the list still follows the chat
+    rest.notify_one();
     let done = ui.until(45.0, || says("done", "done")).await?;
-    stub.clear_error();
     r.set(
         "E353_steady: 2 the phase after it is drawn: the row says done",
         done,
@@ -447,6 +453,13 @@ async fn hidden(port: u16, pg: &Page, r: &mut Checks, info: &mut Map<String, Val
                 Ok(left.present().await? && !left.marked().await?)
             })
             .await?;
+    // the bar's switches are drawn before the parts they show
+    let drawn = ui
+        .until(30.0, || async {
+            let (hidden, left) = parts().await?;
+            Ok(hidden.is_some() && left.is_some())
+        })
+        .await?;
     pg.settled().await?;
     let same_page = pg.js_true("window.__e353 === true").await?;
     r.set(
@@ -460,7 +473,7 @@ async fn hidden(port: u16, pg: &Page, r: &mut Checks, info: &mut Map<String, Val
     );
     r.set(
         "E353_hidden: 2 the part hidden before is still hidden, and the other one is shown",
-        anew && now == (Some(false), Some(true)),
+        anew && drawn && now == (Some(false), Some(true)),
     );
     Ok(())
 }

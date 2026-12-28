@@ -10,7 +10,7 @@ Scripted (a stub vLLM model, no key), with a browser (`costs: free`).
 | | 2 | the rows of the older pages are drawn above, out of the view |
 | `E353_finished` (#983) | 1 | a chat has an exec agent run a command; the message that says the command ended is one muted row at the left, and the person's own bubble beside it is at the right, on another background |
 | | 2 | that row holds its head on a line of its own, then the command's result, one field a line |
-| `E353_steady` (#989) | 1 | the model's server refuses three requests, so the chat says `retrying` once per try; after one of these that the page received while the row said it already, the row and its spinning badge in the agent list are the elements they were |
+| `E353_steady` (#989) | 1 | a chat is held in the middle of its answer and the agent list says its phase once more; after the page received that, the row and its spinning badge in the agent list are the elements they were |
 | | 2 | the phase that comes next is drawn: the row says done |
 | `E353_icon` (#984) | 1 | the page's head links an icon |
 | | 2 | the link, asked for by the page, answers 200 with an image type, and the browser decodes a picture from it |
