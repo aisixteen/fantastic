@@ -1271,13 +1271,13 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
     let chat = pair_chat(&kernel, &backend).await;
     let mut rx = rebind_backend_inbox(&kernel, &chat);
     send_once(&kernel, &backend, "c_eof2").await;
-    // a thinking-only answer is re-asked, and every attempt is one: the harness stops
-    // the pass (#795); the chat's own stream shows the span, closed once per attempt
+    // a thinking-only answer says nothing: the pass fails at once, never asked again
+    // (#1359); the chat's own stream shows the span, closed once
+    let errs = error_rows(&kernel, &backend).await;
     assert!(
-        last_answer(&kernel, &backend)
-            .await
-            .starts_with("{\"name\":\"stop\""),
-        "{:?}",
+        errs.iter()
+            .any(|e| e.contains("The answer held no text and no call")),
+        "{errs:?} {:?}",
         chat_rows(&kernel, &backend).await
     );
     let evs = drain(&mut rx).await;
