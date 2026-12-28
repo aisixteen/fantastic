@@ -55,6 +55,9 @@ pub struct RatatuiSpan {
     /// Dotted path into the reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// Dotted path into the same reply or row: the span is drawn only where nothing is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub without: Option<String>,
     /// The span's style.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<Style>,

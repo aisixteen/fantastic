@@ -77,8 +77,12 @@ fn marked(block: Block<'static>, state: &ViewState, id: &str) -> Block<'static> 
     }
 }
 
-/// A span's text as the value has it, and its style.
+/// A span's text as the value has it, and its style; no text where its `without` holds a value.
 fn styled(s: &RatatuiSpan, root: &Value) -> (String, Style) {
+    let held = |p: &String| !text_at(root, p).is_empty();
+    if s.without.as_ref().is_some_and(held) {
+        return (String::new(), Style::default());
+    }
     let text = match (&s.text, &s.path) {
         (Some(t), _) => t.clone(),
         (None, Some(p)) => text_at(root, p),

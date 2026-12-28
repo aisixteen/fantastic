@@ -3,7 +3,8 @@
   "blocks": [
     {"id": "rows", "widget": "list", "title": "Conversation",
      "read": {"verb": "rows"}, "items": "rows",
-     "item": [{"path": "role", "style_of": {"user": {"fg": "Cyan"}, "assistant": {"fg": "Green"}}},
+     "item": [{"path": "attributes.source", "without": "kind"}, {"text": "  ", "without": "kind"},
+              {"path": "role", "style_of": {"user": {"fg": "Cyan"}, "assistant": {"fg": "Green"}}},
               {"text": "  "}, {"path": "content"}]},
     {"id": "live", "widget": "paragraph", "title": "Pass",
      "read": {"verb": "status"},
