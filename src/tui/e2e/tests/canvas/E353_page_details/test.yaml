@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. Scripted: a stub vLLM model (no key, no GPU).
+id: page_details
+group: canvas
+title: "small promises of the canvas page on one launch: a chat with several pages of old rows opens at its newest message (#217)"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 150   # the cases' budgets together (#925): newest 150
+env: {}
+cases: [E353_newest]

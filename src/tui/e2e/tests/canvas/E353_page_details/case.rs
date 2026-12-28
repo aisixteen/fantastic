@@ -1,0 +1,209 @@
+//! E353 page_details — the cases of the group `probe.rs` runs (#351). Each reads one small promise of the
+//! canvas page from what the page drew, and names its checks `<case id>: <check>`.
+//!
+//! E353_newest (#217): a chat whose rows fill several pages of its history is opened: the view stands at its
+//! newest message. The rows are messages sent to the chat before any page is open.
+
+use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
+use fantastic_e2e::browser::rig::{chat_pair, with, Rig, FOLDER};
+use fantastic_e2e::cdp::Page;
+use fantastic_e2e::kernel_fx;
+use fantastic_e2e::mocks::{newest_message, Mock, Plan};
+use fantastic_e2e::ui::Ui;
+use fantastic_e2e::Result;
+use serde_json::{json, Map, Value};
+use std::time::Duration;
+
+/// The chat of [`newest`].
+const LONG: &str = "chat_e353_long";
+/// Where every chat stands: one is shown at a time.
+const AT: [i64; 4] = [300, 200, 440, 520];
+/// How many rows the view asks its chat's history for (`historyTail`'s `keep`, `chat_renderer.js`).
+const KEEP: i64 = 300;
+/// How many pages of the history the old rows fill at least.
+const PAGES: usize = 3;
+/// The newest message, and what the model answers it.
+const LAST: &str = "e353 the last question";
+const ANSWER: &str = "e353 the last answer";
+
+/// The cells of case `id`, the only ones its page shows.
+pub fn shown(id: &str) -> &'static [&'static str] {
+    match id {
+        "E353_newest" => &[LONG],
+        _ => &[],
+    }
+}
+
+/// Chat `id` on the stub at `url`, with `lines` of its own and `fields` over its record: its
+/// cell, and its provider beneath it.
+fn chat(url: &str, id: &str, lines: Value, fields: Value) -> (Value, (String, Value)) {
+    let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": url, "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
+    let map = |v: Value| v.as_object().cloned().unwrap_or_default();
+    let (cell, provider) = chat_pair(&map(plug), id, &map(lines), None);
+    let at = json!({"x": AT[0], "y": AT[1], "w": AT[2], "h": AT[3]});
+    (
+        with(with(cell, fields), at),
+        (format!("{FOLDER}/agents/{id}"), provider),
+    )
+}
+
+/// What the launch seeds: the chats' cells, and the agents beneath them.
+pub fn seeds(url: &str) -> (Vec<Value>, Vec<(String, Value)>) {
+    let (long, provider) = chat(url, LONG, json!({}), json!({}));
+    (vec![long], vec![provider])
+}
+
+/// The case `id` on the group's host: its page is closed with the origin's storage cleared.
+///
+/// # Errors
+/// A page or a call failed, or a state the case starts from never came.
+pub async fn case(
+    id: &str,
+    rig: &mut Rig,
+    stub: &Mock,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    let page = if id == "E353_newest" {
+        fill(rig, stub, info).await?
+    } else {
+        0
+    };
+    let rp = rig.page(1600, 1000, &[]).await?;
+    let res = match id {
+        "E353_newest" => newest(&rp, page, r, info).await,
+        other => Err(format!("{other}: no such case in this group").into()),
+    };
+    reset::clear_page(rig, rp).await?;
+    res
+}
+
+/// Whether chat `id` has no pass under way, within 60 s.
+async fn rests(rig: &Rig, id: &str) -> Result<bool> {
+    kernel_fx::until(Duration::from_secs(60), || async {
+        let st = rig.cell_call(id, json!({"type": "status"})).await?;
+        Ok(st["generating"] == json!(false))
+    })
+    .await
+}
+
+/// The history of [`LONG`], page by page as its view reads it, the newest page first: each page's rows.
+async fn pages(rig: &Rig) -> Result<Vec<Vec<Value>>> {
+    let mut out: Vec<Vec<Value>> = Vec::new();
+    let mut ask = json!({"type": "history", "limit": KEEP});
+    loop {
+        let got = rig.cell_call(LONG, ask).await?;
+        let rows = got["rows"]
+            .as_array()
+            .ok_or_else(|| format!("{LONG} history: {got}"))?;
+        out.push(rows.clone());
+        match got["next"].as_i64() {
+            Some(before) => ask = json!({"type": "history", "before": before, "limit": KEEP}),
+            None => return Ok(out),
+        }
+    }
+}
+
+/// The old rows, sent until they fill [`PAGES`] pages; then, with the chat at rest, the last question and its answer.
+/// How many rows the newest page holds.
+async fn fill(rig: &Rig, stub: &Mock, info: &mut Map<String, Value>) -> Result<usize> {
+    stub.set_script(|req| {
+        let said = if newest_message(req).contains(LAST) {
+            ANSWER
+        } else {
+            "ok"
+        };
+        (said.to_string(), Plan::default())
+    });
+    let mut sent = 0;
+    while pages(rig).await?.len() < PAGES {
+        for _ in 0..20 {
+            let text = format!("old note {sent}: {}", "a line of an older talk, ".repeat(6));
+            rig.cell_call(
+                LONG,
+                json!({"type": "send", "text": text, "client_id": "outside"}),
+            )
+            .await?;
+            sent += 1;
+        }
+    }
+    if !rests(rig, LONG).await? {
+        return Err(format!("{LONG} never came to rest after its old messages").into());
+    }
+    rig.cell_call(
+        LONG,
+        json!({"type": "send", "text": LAST, "client_id": "outside"}),
+    )
+    .await?;
+    let answered = kernel_fx::until(Duration::from_secs(60), || async {
+        let newest = pages(rig).await?.swap_remove(0);
+        Ok(newest.last().is_some_and(|m| {
+            m["role"] == "assistant" && m["head"].as_str().is_some_and(|t| t.contains(ANSWER))
+        }))
+    })
+    .await?;
+    if !answered {
+        return Err(format!("{LONG} never stored the answer to its last message").into());
+    }
+    let sizes: Vec<usize> = pages(rig).await?.iter().map(Vec::len).collect();
+    info.insert(
+        "E353_newest: rows per page, newest first".into(),
+        json!(sizes),
+    );
+    Ok(sizes[0])
+}
+
+/// #217: the page was opened on a chat with several pages of old rows, `page` of them on the newest one, and
+/// nobody scrolled it.
+async fn newest(
+    pg: &Page,
+    page: usize,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    let ui = Ui::new(pg);
+    let chat = ui.chat_of(LONG);
+    if !chat.wait_drawn(30.0).await? {
+        return Err(format!("the chat view {LONG} never drew").into());
+    }
+    let down = chat.part("down")?;
+    let stands = || async {
+        let seq = chat.sequence().await?;
+        let n = seq.len();
+        let last = n >= 2
+            && seq[n - 1].0 == "assistant"
+            && seq[n - 1].1.contains(ANSWER)
+            && seq[n - 2].0 == "user"
+            && seq[n - 2].1.contains(LAST);
+        Ok(last && chat.at_end().await? && !down.shown().await?)
+    };
+    let opened = ui.until(30.0, stands).await?;
+    // it stays there once the page has settled
+    pg.settled().await?;
+    let stays = stands().await?;
+    r.set(
+        "E353_newest: 1 the chat opens at its newest message: its last two bubbles are the last question and its answer, and the view stands at its end",
+        opened && stays,
+    );
+    // the rows of the older pages are drawn too, further up than the view reaches
+    let seq = chat.sequence().await?;
+    let older = seq.len() > page
+        && seq
+            .first()
+            .is_some_and(|(role, text)| role == "user" && text.contains("old note "));
+    let scrolled = chat
+        .part("dialog")?
+        .eval("(d) => ({top: d.scrollTop, height: d.clientHeight})")
+        .await?;
+    let above = scrolled["top"].as_f64() > scrolled["height"].as_f64();
+    info.insert(
+        "E353_newest: drawn".into(),
+        json!({"bubbles": seq.len(), "first": seq.first(), "last": seq.last(), "scrolled": scrolled}),
+    );
+    r.set(
+        "E353_newest: 2 the older pages are drawn above it, out of the view",
+        older && above,
+    );
+    Ok(())
+}

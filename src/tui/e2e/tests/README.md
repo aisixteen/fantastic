@@ -37,6 +37,7 @@ folder's `test.yaml` lists the cases; a member keeps its folder with a `case.rs`
 | E280 `chat_hidden_thinking` | E280, E281, E298, E304, E305, E350, E307 |
 | E285 `state_capture` | E285 (its states are named runs) |
 | E286 `view_group` | E286, E287, E69 |
+| E353 `page_details` | E353_newest |
 
 | id | capability | inferred from | kind |
 |---|---|---|---|
@@ -72,6 +73,7 @@ folder's `test.yaml` lists the cases; a member keeps its folder with a `case.rs`
 | E156 `scheduler_view` | scripted, browser: a seeded `scheduler.tools` under the canvas is placed, its renderer shows `nothing scheduled`, and the page has no error (the `list` verb is a unit test in fantastic-scheduler) | #507: the scheduler view | scripted |
 | E306 `views_resume` | scripted, browser: a terminal, a file tree, a file's preview and the agents list show what changed while the page could not hear of it: after its socket dropped and came back, after the server dropped events, and (the three cells) after a close and a show; the change is made from outside the page each time (a line the shell prints, a file made, the file written, an agent made) | #1251: view-models that outlive the view | scripted |
 | E351 `small_views_resume` | scripted, browser: the credential store's view, an MCP connector's view and the kernel list show what changed while the page could not hear of it, as E306's views do; a change is a made-up value set on a declared ref (the view names its field, never the value), a tool the fake MCP server lists from now on, a kernel that dials in while another goes | #1251: view-models that outlive the view | scripted |
+| E353 `page_details` | scripted, browser: small promises of the page, each a case: a chat with several pages of old rows opens at its newest message | #351: what only units covered; #217 | scripted |
 | E158 `sidebar_render` | scripted, browser: the tree cell (the agent list under the canvas) draws the agent list's renderer as the one tree widget: header, agent rows (root, user, files), the Waiting box hidden when empty, the Files switch shows the project's files inside the tree, a click on an agent row opens its view, the open folders survive a reload, the filter; two chats on a stub model driven through the agent states on their real paths, each row's badge checked (Working: thinking, queued, writing, retrying, waiting; Done ✓; Failed ×; Stalled !; Asks you ?; Paused II with the face greyed; resume → no badge) | #608: the one tree widget; #714: agent states | scripted |
 
 The Home page and its host are gone, and the Home twins E83–E86 with them. The canvas twins below
