@@ -4,7 +4,7 @@
 //! kernel agent and redrawn after a reload.
 //!
 //! a) `g_b` onto the centre of `g_a`: a dock with two tabs; b) `g_c` onto the right edge: a split of three;
-//! c) the second tab picked, its ticks advance; d) `g_c` dragged out: free again; e) a reload keeps the dock;
+//! c) the first tab picked, then the second, each pick waited until the group holds it; its ticks advance; d) `g_c` dragged out: free again; e) a reload keeps the dock;
 //! f) cleanup, no page error.
 //!
 //! It runs once in each Chrome run its registry tag lists (#926), each run with its own three
@@ -110,6 +110,24 @@ async fn second_tab(pg: &Page, ui: &Ui<'_>) -> Result<bool> {
     Ok(pick_tab(pg, ui, 0).await? && pick_tab(pg, ui, 1).await?)
 }
 
+/// The tab group `group` holds as the shown one (its root's `active`, by its own `reflect`); `None`: its root is no tabs.
+async fn held_tab(rig: &Rig, group: &str) -> Result<Option<u64>> {
+    Ok(rig.page_call(CANVAS, group, json!({"type": "reflect"})).await?["layout"]["active"].as_u64())
+}
+
+/// The second tab picked from the first, each pick waited until the group holds it. The page draws
+/// a pick at once and tells the group, and the group's answer (its `layout` event) is drawn when it
+/// comes: a second pick made before the first one's answer is drawn over by that answer (the first
+/// tab shown again, the split with `g_c` hidden), so the next pick waits for the group.
+async fn second_tab_held(rig: &Rig, pg: &Page, ui: &Ui<'_>, group: &str) -> Result<bool> {
+    for n in 0..2 {
+        if !pick_tab(pg, ui, n).await? || !ui.until(10.0, || async { Ok(held_tab(rig, group).await? == Some(n as u64)) }).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The last tick on the screen of `id`, a terminal shown in a dock (0: none).
 async fn last_tick(ui: &Ui<'_>, id: &str) -> Result<i64> {
     let text = ui.column_terminal(id).text(None).await?.unwrap_or_default();
@@ -153,7 +171,10 @@ async fn wide(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     let split = ui.until(20.0, || leaf_c.present()).await?;
     r.set(&format!("{tag}: b1 an edge drop makes a split"), split);
     // c) a click on the second tab shows it
-    r.set(&format!("{tag}: c1 a click on the second tab selects it"), second_tab(pg, &ui).await?);
+    let group = dock.attr("data-agent").await?.unwrap_or_default();
+    r.set(&format!("{tag}: c1 a click on the second tab selects it"), second_tab_held(rig, pg, &ui, &group).await?);
+    // a tick drawn after the group held the pick came down the page's socket behind the group's
+    // answer: the dock is drawn from it, and stays as it is for the drag
     r.set(&format!("{tag}: c2 the terminal in it goes on ticking"), ticks_on(&ui, gb).await?);
     // d) drag g_c out of the dock onto empty canvas: it is a cell with a frame again
     let head = ui.at(&[Q::of(gc, "leaf"), Q::part("leaf-head")]);
@@ -166,11 +187,23 @@ async fn wide(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     }
     pg.mouse("mouseReleased", sx, sy + 400.0, 1, 0).await?;
     let frame = ui.cell(gc).frame();
-    r.set(&format!("{tag}: d1 a drag out leaves the cell on the canvas"), ui.until(20.0, || frame.present()).await?);
+    let out = ui.until(20.0, || frame.present()).await?;
+    if !out {
+        info.insert(
+            format!("{tag} d_not_out"),
+            json!({"leaf_still": ui.at(&[Q::of(gc, "leaf")]).present().await?, "overlay": ui.at(&[Q::part("dock-overlay")]).present().await?,
+                "group": rig.page_call(CANVAS, &group, json!({"type": "reflect"})).await?.get("layout"), "head": [h.x, h.y, h.w, h.h], "logs": pg.logs()}),
+        );
+    }
+    r.set(&format!("{tag}: d1 a drag out leaves the cell on the canvas"), out);
     // e) reload
     pg.js("location.reload()").await?;
     ui.until(30.0, || canvas.present()).await?;
     r.set(&format!("{tag}: e1 a reload keeps the dock"), ui.until(30.0, || async { ui.at(&[Q::part("dock")]).present().await }).await?);
+    // the reloaded page asks for each view's renderer; the cleanup deletes the cells, and a renderer
+    // asked for a cell deleted meanwhile is refused (a page error): every view is mounted first
+    let mounted = ui.until(30.0, || async { Ok(ui.column_terminal(ga).present().await? && ui.column_terminal(gb).present().await? && ui.terminal(gc).present().await?) }).await?;
+    info.insert(format!("{tag} e_views_mounted"), json!(mounted));
     Ok(())
 }
 
@@ -205,6 +238,9 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, ids: &
     pg.js("location.reload()").await?;
     ui.until(30.0, || canvas.present()).await?;
     r.set(&format!("{tag}: e1 a reload keeps the dock (the column's tabs)"), ui.until(30.0, || async { Ok(ui.tabs().await? == [ga, gb]) }).await?);
+    // as in wide: every view is mounted before the cleanup deletes its cell
+    let mounted = ui.until(30.0, || async { Ok(ui.column_terminal(ga).present().await? && ui.column_terminal(gb).present().await? && ui.column_terminal(gc).present().await?) }).await?;
+    info.insert(format!("{tag} e_views_mounted"), json!(mounted));
     Ok(())
 }
 

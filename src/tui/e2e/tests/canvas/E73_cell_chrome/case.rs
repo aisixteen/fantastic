@@ -15,8 +15,9 @@
 //!
 //! Why whole product: the chrome shows on the pointer outside a cell, corner handles resize it, and the frame rate and GPU process CPU are measured in a real browser.
 //!
-//! It runs once in each Chrome run its registry tag lists (#926), each check named by its run:
-//! wide is the free canvas above; narrow (under 768 px) forces col, which draws the cells as the
+//! It runs once in each run its registry tag lists (#926), each check named by its run:
+//! wide is the free canvas above; webkit presses ▁, ⤢, 🔒, ⟳ and × in a WebKitGTK window (Linux)
+//! with the window's own pointer and click, each read back as wide reads it; narrow (under 768 px) forces col, which draws the cells as the
 //! dock's leaves with no frame, so no chrome, corner or head control: the narrow run holds that the
 //! leaves are every shown cell, and says why the rest is not there.
 //!
@@ -31,6 +32,7 @@ use fantastic_e2e::lines::ROOT;
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::ui::{Ui, ACT_S, Q};
 use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::webdriver::{self, WebKitGtk};
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::time::Instant;
@@ -63,9 +65,8 @@ async fn mv(pg: &Page, x: f64, y: f64) -> Result<()> {
 
 /// A user's click on a head control: the pointer comes to the button first, which hovers the
 /// cell and shows its chrome (unhovered, the head takes no pointer), then the click.
-async fn press(pg: &Page, cell: &fantastic_e2e::ui::Cell<'_>, name: &str) -> Result<()> {
-    let r = cell.part(name).rect().await?.ok_or_else(|| format!("no {name} button"))?;
-    mv(pg, r.x + r.w / 2.0, r.y + r.h / 2.0).await?;
+async fn press(cell: &fantastic_e2e::ui::Cell<'_>, name: &str) -> Result<()> {
+    cell.part(name).hover().await?;
     cell.control(name).await?;
     Ok(())
 }
@@ -111,12 +112,12 @@ async fn geo(ui: &Ui<'_>, id: &str) -> Result<Value> {
     Ok(json!(ui.cell(id).placed().await?))
 }
 
-async fn state(ui: &Ui<'_>) -> Result<Value> {
-    let c = ui.cell(BUTTONS);
+async fn state(ui: &Ui<'_>, id: &str) -> Result<Value> {
+    let c = ui.cell(id);
     Ok(json!({
         "min": c.minimized().await?,
         "full": c.full().await? && ui.canvas().full_view().await?,
-        "hash": ui.page().js("location.hash").await?,
+        "hash": ui.term_js("location.hash").await?,
         "glyph": c.part("max").text().await?,
     }))
 }
@@ -202,32 +203,66 @@ async fn wide(rig: &Rig, pg: &Page, info: &mut Map<String, Value>) -> Result<()>
     info.insert("sweep".into(), json!(best(&sweeps)));
     info.insert("samples".into(), json!({"rest": rests, "sweep": sweeps}));
     // 4. the ▁ and ⤢ buttons on c1
-    let mut steps = Map::new();
-    let c1 = ui.cell(BUTTONS);
-    press(&pg, &c1, "min").await?;
-    ui.until(5.0, || c1.minimized()).await?;
-    steps.insert("min".into(), state(&ui).await?);
-    press(&pg, &c1, "min").await?;
-    ui.until(5.0, || async { Ok(!c1.minimized().await?) }).await?;
-    steps.insert("unmin".into(), state(&ui).await?);
-    press(&pg, &c1, "max").await?;
-    ui.until(5.0, || c1.full()).await?;
-    steps.insert("max".into(), state(&ui).await?);
-    press(&pg, &c1, "max").await?;
-    ui.until(5.0, || async { Ok(!ui.canvas().full_view().await?) }).await?;
-    steps.insert("back".into(), state(&ui).await?);
-    info.insert("buttons".into(), Value::Object(steps));
+    info.insert("buttons".into(), buttons(&ui, BUTTONS).await?);
     // 5. every head control, pressed and read back from the canvas or the record (#923)
     let mut ctl = Map::new();
-    ctl.insert("lock".into(), outcome(lock(rig, pg, &ui).await));
-    ctl.insert("reload".into(), outcome(reload(rig, pg, &ui).await));
-    ctl.insert("close".into(), outcome(close(rig, pg, &ui).await));
+    ctl.insert("lock".into(), outcome(lock(rig, &ui, "c0").await));
+    ctl.insert("reload".into(), outcome(reload(rig, &ui, "c0").await));
+    ctl.insert("close".into(), outcome(close(rig, &ui, "c0").await));
     ctl.insert("shift_close".into(), outcome(shift_close(rig, pg, &ui).await));
     ctl.insert("head_double_click".into(), outcome(head_double_click(rig, &ui).await));
     ctl.insert("head_drag".into(), outcome(head_drag(rig, &ui).await));
     ctl.insert("menu_hide".into(), outcome(menu(rig, &ui, "c3", "hide").await));
     ctl.insert("menu_delete".into(), outcome(menu(rig, &ui, "c4", "delete").await));
     info.insert("controls".into(), Value::Object(ctl));
+    Ok(())
+}
+
+/// The ▁ and ⤢ buttons on cell `id`, each pressed twice: what the page shows after each press.
+async fn buttons(ui: &Ui<'_>, id: &str) -> Result<Value> {
+    let mut steps = Map::new();
+    let c = ui.cell(id);
+    press(&c, "min").await?;
+    ui.until(5.0, || c.minimized()).await?;
+    steps.insert("min".into(), state(ui, id).await?);
+    press(&c, "min").await?;
+    ui.until(5.0, || async { Ok(!c.minimized().await?) }).await?;
+    steps.insert("unmin".into(), state(ui, id).await?);
+    press(&c, "max").await?;
+    ui.until(5.0, || c.full()).await?;
+    steps.insert("max".into(), state(ui, id).await?);
+    press(&c, "max").await?;
+    ui.until(5.0, || async { Ok(!ui.canvas().full_view().await?) }).await?;
+    steps.insert("back".into(), state(ui, id).await?);
+    Ok(Value::Object(steps))
+}
+
+/// The cells the webkit run presses: the wide run hid c0 and c3 and deleted c1 and c4.
+const WEBKIT_BUTTONS: &str = "c2";
+const WEBKIT_CONTROLS: &str = "c5";
+
+/// The webkit run (#926): the free canvas in a WebKitGTK window (picked on the view switch: the
+/// window opens in the page's own default view), by the same driver: the window's own pointer and
+/// click. The ▁ and ⤢ buttons, 🔒, ⟳ and ×, each read back as the wide run reads it. The pointer
+/// at a point beside a cell, a corner's drag, the hover's cost, Shift+×, a double click, a head
+/// drag and the head's menu are made by Chrome's input: the wide run's.
+async fn webkit(rig: &Rig, wk: &WebKitGtk, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::webkit(wk);
+    info.insert("ua".into(), json!(wk.ua));
+    let canvas = ui.canvas();
+    ui.until(30.0, || canvas.present()).await?;
+    canvas.switch("spatial").click().await?;
+    ui.until(20.0, || async { Ok(ui.frames().await?.iter().any(|f| f == WEBKIT_BUTTONS) && ui.frames().await?.iter().any(|f| f == WEBKIT_CONTROLS)) }).await?;
+    let list = ui.agents_list();
+    ui.until(20.0, || list.shown()).await?;
+    info.insert("frames".into(), json!(ui.frames().await?));
+    info.insert("buttons".into(), buttons(&ui, WEBKIT_BUTTONS).await?);
+    let mut ctl = Map::new();
+    ctl.insert("lock".into(), outcome(lock(rig, &ui, WEBKIT_CONTROLS).await));
+    ctl.insert("reload".into(), outcome(reload(rig, &ui, WEBKIT_CONTROLS).await));
+    ctl.insert("close".into(), outcome(close(rig, &ui, WEBKIT_CONTROLS).await));
+    info.insert("controls".into(), Value::Object(ctl));
+    info.insert("not here".into(), json!("the chrome at a point beside a cell, the corners, the hover's cost, Shift+×, the head's double click, drag and menu are made by Chrome's input (CDP): the wide run's"));
     Ok(())
 }
 
@@ -287,34 +322,34 @@ fn renderer_asks(log: &str) -> usize {
     calls_to(log, ROOT).iter().filter(|l| l.split_whitespace().nth(2) == Some("renderer")).count()
 }
 
-/// 🔒 on c0, then again: the canvas holds the agent's delete lock on, then off.
-async fn lock(rig: &Rig, pg: &Page, ui: &Ui<'_>) -> Result<Value> {
-    let c = ui.cell("c0");
-    press(pg, &c, "lock").await?;
-    let (on, a) = until_held(rig, ui, "c0", |x| x.is_some_and(|x| x["delete_lock"] == true)).await?;
+/// 🔒 on cell `id` (the wide run's c0), then again: the canvas holds the agent's delete lock on, then off.
+async fn lock(rig: &Rig, ui: &Ui<'_>, id: &str) -> Result<Value> {
+    let c = ui.cell(id);
+    press(&c, "lock").await?;
+    let (on, a) = until_held(rig, ui, id, |x| x.is_some_and(|x| x["delete_lock"] == true)).await?;
     // the page sends on or off from what it heard: it has drawn the lock shut before the second press
-    ui.expect("c0's lock drawn shut", ACT_S, || async { Ok(c.part("lock").text().await?.as_deref() == Some("🔒")) }).await?;
-    press(pg, &c, "lock").await?;
-    let (off, b) = until_held(rig, ui, "c0", |x| x.is_some_and(|x| x["delete_lock"] == false)).await?;
+    ui.expect(&format!("{id}'s lock drawn shut"), ACT_S, || async { Ok(c.part("lock").text().await?.as_deref() == Some("🔒")) }).await?;
+    press(&c, "lock").await?;
+    let (off, b) = until_held(rig, ui, id, |x| x.is_some_and(|x| x["delete_lock"] == false)).await?;
     Ok(json!({"ok": on && off, "on": a["delete_lock"], "off": b["delete_lock"]}))
 }
 
-/// ⟳ on c0: the page asks the kernel for c0's renderer again (the kernel's own rows) and it draws again.
-async fn reload(rig: &Rig, pg: &Page, ui: &Ui<'_>) -> Result<Value> {
-    let c = ui.cell("c0");
+/// ⟳ on cell `id` (the wide run's c0): the page asks the kernel for its renderer again (the kernel's own rows) and it draws again.
+async fn reload(rig: &Rig, ui: &Ui<'_>, id: &str) -> Result<Value> {
+    let c = ui.cell(id);
     let before = renderer_asks(&read_lossy(&rig.log));
-    press(pg, &c, "reload").await?;
+    press(&c, "reload").await?;
     let asked = ui.until(ACT_S, || async { Ok(renderer_asks(&read_lossy(&rig.log)) > before) }).await?;
     let drawn = ui.until(ACT_S, || c.drawn()).await?;
     let text: Option<String> = c.text().await?.map(|t| t.chars().take(120).collect());
     Ok(json!({"ok": asked && drawn, "asks_before": before, "asks_after": renderer_asks(&read_lossy(&rig.log)), "drawn": drawn, "text": text}))
 }
 
-/// × on c0: the canvas holds it hidden, and its agent stays (in the canvas, its record on disk).
-async fn close(rig: &Rig, pg: &Page, ui: &Ui<'_>) -> Result<Value> {
-    press(pg, &ui.cell("c0"), "close").await?;
-    let (hidden, a) = until_held(rig, ui, "c0", |x| x.is_some_and(|x| x["place"]["hidden"] == true)).await?;
-    let kept = recorded(rig, "c0", true).await;
+/// × on cell `id` (the wide run's c0): the canvas holds it hidden, and its agent stays (in the canvas, its record on disk).
+async fn close(rig: &Rig, ui: &Ui<'_>, id: &str) -> Result<Value> {
+    press(&ui.cell(id), "close").await?;
+    let (hidden, a) = until_held(rig, ui, id, |x| x.is_some_and(|x| x["place"]["hidden"] == true)).await?;
+    let kept = recorded(rig, id, true).await;
     Ok(json!({"ok": hidden && kept, "place": a["place"], "record": kept}))
 }
 
@@ -384,11 +419,26 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     for run in ui_registry::runs_of(&cfg, &all, test)? {
         let tag = run.name();
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+        let mut ri = Map::new();
+        if cfg.driver(run) == Driver::Webkitgtk {
+            if let Some(why) = webdriver::no_window() {
+                info.insert(format!("{tag} run"), json!(format!("not run: {why}")));
+                continue;
+            }
+            // the two cells left shown stand in the grid's third column, past the window's right edge beside the lists:
+            // they are moved into it (the canvas's `move`, as the page sends it), where a pointer reaches their heads
+            for (id, y) in [(WEBKIT_BUTTONS, 120), (WEBKIT_CONTROLS, 480)] {
+                rig.move_cell(CANVAS, id, &json!({"x": 120, "y": y, "w": 360, "h": 280})).await?;
+            }
+            let (w, h) = cfg.viewport(run);
+            let mut wk = WebKitGtk::start(&rig.url, w, h, &rig.art).await?;
+            let res = webkit(rig, &wk, &mut ri).await;
+            wk.close().await;
+            res?;
+            r.extend(webkit_checks(&ri).into_iter().map(|(k, v)| (format!("{tag}: {k}"), v)));
+            info.insert(tag.into(), Value::Object(ri));
             continue;
         }
-        let mut ri = Map::new();
         let rp = rig.run_page(&cfg, run, &[]).await?;
         let res = if run == Run::Narrow { narrow(rig, &rp, &mut ri).await } else { wide(rig, &rp, &mut ri).await };
         ri.insert("console".into(), json!(rp.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect::<Vec<_>>()));
@@ -419,7 +469,20 @@ fn fixed(corner: &str, pair: &Value) -> bool {
     grew && keep
 }
 
+/// The webkit run's checks: the wide run's own, of the controls the window's pointer and click press.
+const IN_WEBKIT: [&str; 6] =
+    ["min_button_minimizes", "max_button_views_full", "max_button_goes_back", "lock_button_locks_and_unlocks", "reload_button_asks_the_renderer_again", "close_hides_the_cell_and_the_agent_stays"];
+
+fn webkit_checks(info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
+    checks_of(info, WEBKIT_BUTTONS).into_iter().filter(|(k, _)| IN_WEBKIT.contains(k)).collect()
+}
+
 fn checks(info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
+    checks_of(info, BUTTONS)
+}
+
+/// The checks from a run's facts; `buttons` is the cell whose ▁ and ⤢ were pressed (the address names it viewed full).
+fn checks_of(info: &Map<String, Value>, buttons: &str) -> Vec<(&'static str, bool)> {
     let s = |k: &str| info.get(k).and_then(Value::as_str).map(str::to_string);
     let b = info.get("buttons").cloned().unwrap_or_else(|| json!({}));
     let flag = |step: &str, k: &str, default: bool| b[step][k].as_bool().unwrap_or(default);
@@ -431,7 +494,7 @@ fn checks(info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
         ("chrome_shows_beside_the_cell", s("head_right").as_deref() == Some("1")),
         ("every_corner_resizes", ["nw", "ne", "sw", "se"].iter().all(|c| fixed(c, &corners[c]))),
         ("min_button_minimizes", flag("min", "min", false) && !flag("unmin", "min", true)),
-        ("max_button_views_full", flag("max", "full", false) && b["max"]["hash"].as_str().unwrap_or("").contains("c1") && b["max"]["glyph"].as_str() == Some("⤡")),
+        ("max_button_views_full", flag("max", "full", false) && b["max"]["hash"].as_str().unwrap_or("").contains(buttons) && b["max"]["glyph"].as_str() == Some("⤡")),
         ("max_button_goes_back", b["back"]["full"].as_bool() == Some(false) && b["back"]["glyph"].as_str() == Some("⤢")),
         ("lock_button_locks_and_unlocks", ctl("lock")),
         ("reload_button_asks_the_renderer_again", ctl("reload")),
