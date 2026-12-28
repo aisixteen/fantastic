@@ -11,8 +11,9 @@ HOST of the Renderers group (#925): `probe.rs` runs, on ONE launch, the cases it
 | E78 | a panel sizes its frame (`ctx.fit`), in each run of its registry entry | the page's `create` in the case |
 | E56 | a reference dev surface reacts to build / run / stop | `dev` and five panels with lines, seeded at the launch |
 | E306 | a terminal, a file tree, a file's preview and the agents list show what changed while the page could not hear of it | the page's `create` in the case |
+| E351 | the credential store's view and an MCP connector's view show what changed while the page could not hear of it | seeded at the launch, its fake MCP server up from then on |
 
-The reset before each case deletes what the last case's `create` calls made and hides every cell but the case's own (E155's, E156's and E275's cells all sit at 40,40); each case closes its last page with the origin's storage cleared, so the next case opens a fresh page. Every check keeps its member's name, prefixed `<case id>: `.
+The reset before each case deletes what the last case's `create` calls made and hides every cell but the case's own (E155's, E156's, E275's and E351's cells all sit at 40,40); each case closes its last page with the origin's storage cleared, so the next case opens a fresh page. Every check keeps its member's name, prefixed `<case id>: `.
 
 ## E155: the store view
 

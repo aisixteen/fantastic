@@ -52,6 +52,8 @@ pub struct Fake {
     pub server: Server,
     /// The key it demands as `Authorization: Bearer`.
     pub key: String,
+    /// The tools it lists now ([`Fake::offer`] adds one).
+    tools: Arc<Mutex<Vec<Value>>>,
     /// Woken at each request it takes: the event a wait on its calls rides.
     pub arrived: Arc<tokio::sync::Notify>,
 }
@@ -219,13 +221,13 @@ impl Fake {
 
     /// [`Fake::start`] with `tools` for its list.
     pub async fn serving(key: &str, tools: Vec<Value>) -> Result<Self> {
-        let tools = Arc::new(tools);
+        let tools = Arc::new(Mutex::new(tools));
         let seen: Arc<Mutex<Vec<(Value, Value)>>> = Arc::default();
         let (s2, key2) = (seen.clone(), key.to_string());
         let arrived = Arc::new(tokio::sync::Notify::new());
-        let a2 = arrived.clone();
+        let (a2, t2) = (arrived.clone(), tools.clone());
         let server = Server::start(None, move |req: Request, mut conn| -> Handled {
-            let (seen, key, arrived, tools) = (s2.clone(), key2.clone(), a2.clone(), tools.clone());
+            let (seen, key, arrived, tools) = (s2.clone(), key2.clone(), a2.clone(), t2.clone());
             Box::pin(async move {
                 if req.method == "GET" {
                     // the 2026-07-28 transport has no GET stream
@@ -240,7 +242,8 @@ impl Fake {
                 let h = req.headers_json();
                 seen.lock().expect("seen").push((h.clone(), body.clone()));
                 arrived.notify_waiters();
-                let (status, ctype, payload) = answer(&key, &tools, &h, &body);
+                let now = tools.lock().expect("tools").clone();
+                let (status, ctype, payload) = answer(&key, &now, &h, &body);
                 let _ = conn.bytes(status, ctype, &payload, &[]).await;
             })
         })
@@ -249,8 +252,17 @@ impl Fake {
             seen,
             server,
             key: key.to_string(),
+            tools,
             arrived,
         })
+    }
+
+    /// List `tool` too from now on, after the ones it lists; a client reads it at its next `tools/list`.
+    ///
+    /// # Panics
+    /// A poisoned lock.
+    pub fn offer(&self, tool: Value) {
+        self.tools.lock().expect("tools").push(tool);
     }
 
     pub fn url(&self) -> String {
@@ -355,6 +367,21 @@ mod tests {
             "the refused request is seen too"
         );
         assert_eq!(f.all().len(), 2);
+        // a tool offered while it runs is listed by the next `tools/list`
+        let last = tools().len();
+        f.offer(json!({"name": "late", "inputSchema": {"type": "object"}}));
+        let r = crate::http::request(
+            f.server.port,
+            "POST",
+            "/mcp",
+            &headers("kk"),
+            body(Some(&last.to_string())).to_string().as_bytes(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        let v: Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(v["result"]["tools"][0]["name"], "late", "{v}");
         let mut h = headers("kk");
         h[2].1 = "x".into();
         let r = crate::http::request(

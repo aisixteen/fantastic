@@ -1,9 +1,9 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: store_view
 group: canvas
-title: "the Renderers group (#925) on one launch: the store view of a seeded store reads its dump and draws (#505, #508), the scheduler view (#507), an agent's own page (#848 B1), a view drawn from its reflect (#483), ctx.fit (O5), a reactive dev surface (#839), and a terminal, a file tree, a preview and the agents list showing what changed while the page could not hear of it (#1251)"
+title: "the Renderers group (#925) on one launch: the store view of a seeded store reads its dump and draws (#505, #508), the scheduler view (#507), an agent's own page (#848 B1), a view drawn from its reflect (#483), ctx.fit (O5), a reactive dev surface (#839), and a terminal, a file tree, a preview, the agents list, the credential store's view and an MCP connector's view showing what changed while the page could not hear of it (#1251)"
 runner: probe.rs
 costs: free
 limits: {seconds: 1470}
 env: {}
-cases: [E155, E156, E275, E93, E78, E56, E306]
+cases: [E155, E156, E275, E93, E78, E56, E306, E351]
