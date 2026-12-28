@@ -1,7 +1,7 @@
 //! agentic_advanced/self_complete — done means STOPPING, unassisted.
 //!
-//! The taught contract: a chain ends on an explicit `{"name":"done"}` call; a silent pass
-//! is nudged ONCE by the runtime. This probe measures that a model under that contract
+//! The taught contract: a chain ends on an answer with no call. This probe measures that
+//! a model under that contract
 //! (1) does a small task and (2) then ends its own chain.
 //!
 //! Memory is FILES: the task's artifact is a text file written through a gated file
@@ -24,7 +24,7 @@ use serde_json::Map;
 pub const TASK: &str = "One small task: using the text editor agent `notes` (reflect it for its \
 verbs), write a file `status.md` whose entire content is the single line \
 `status: done`. Verify nothing, build nothing else. When it is written, \
-end your run by calling done: that is the correct way to finish.";
+end your run: that is the correct way to finish.";
 
 /// Cut reasons that mean the model did NOT stop by itself.
 pub const CUT: [&str; 3] = ["NO_PROGRESS", "RUNAWAY", "MAX_PASSES"];

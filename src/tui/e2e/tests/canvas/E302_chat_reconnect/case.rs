@@ -18,7 +18,7 @@ use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::mocks::{Mock, Plan, DONE};
+use fantastic_e2e::mocks::{Mock, Plan};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -57,7 +57,7 @@ fn responder(_req: &Value) -> (String, Plan) {
         let chat = CHAT.lock().expect("lock").clone();
         return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{chat}"}},"type":"nope_{n}"}}}}"#), plan);
     }
-    (format!("{ANSWER} {DONE}"), plan)
+    (format!("{ANSWER}"), plan)
 }
 
 /// The tool calls stored in the chat's history: its assistant rows that carry a call.

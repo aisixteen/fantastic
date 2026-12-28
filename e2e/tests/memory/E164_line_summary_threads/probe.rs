@@ -19,7 +19,7 @@
 //!       reflect returns the latest B line.
 
 use fantastic_e2e::host::{ensure_runtime, runtime};
-use fantastic_e2e::fixtures::line_fold::{filler, line, Fold, Rig, AI, BODY_ASK, DONE, TITLED_ASK};
+use fantastic_e2e::fixtures::line_fold::{filler, line, Fold, Rig, AI, BODY_ASK, TITLED_ASK};
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::short;
@@ -63,7 +63,7 @@ async fn steps(rig: &mut Rig, rt: &str, token: &str, summariser_title: &str) -> 
     let mut lined_a = |k: usize| {
         let text = format!("A-{token}-{k}");
         written.push(text.clone());
-        (format!("A step {k}: {}", filler(&format!("A{k}"))), format!("{}\nA step {k} noted.\n{DONE}", line(&text)))
+        (format!("A step {k}: {}", filler(&format!("A{k}"))), format!("{}\nA step {k} noted.", line(&text)))
     };
     let Some(fa) = rig.until_fold("A1", &mut known, &mut lined_a).await? else {
         return Ok(Some(Outcome::Fail(format!("{rt}: no fold in thread A"))));
@@ -88,7 +88,7 @@ async fn steps(rig: &mut Rig, rt: &str, token: &str, summariser_title: &str) -> 
 
     // ── B1 · thread B, no lines: its fold keeps the summariser's title ─────
     let titled_before = rig.asks(TITLED_ASK).len();
-    let mut bare = |k: usize| (format!("B0 step {k}: {}", filler(&format!("B0{k}"))), format!("B0 step {k} noted.\n{DONE}"));
+    let mut bare = |k: usize| (format!("B0 step {k}: {}", filler(&format!("B0{k}"))), format!("B0 step {k} noted."));
     let Some(fb1) = rig.until_fold("B1", &mut known, &mut bare).await? else {
         return Ok(Some(Outcome::Fail(format!("{rt}: no fold in thread B"))));
     };
@@ -109,7 +109,7 @@ async fn steps(rig: &mut Rig, rt: &str, token: &str, summariser_title: &str) -> 
         step += 1;
         let text = format!("B-{token}-{k}");
         written.push(text.clone());
-        (format!("B step {k}: {}", filler(&format!("B{k}"))), format!("{}\nB step {k} noted.\n{DONE}", line(&text)))
+        (format!("B step {k}: {}", filler(&format!("B{k}"))), format!("{}\nB step {k} noted.", line(&text)))
     };
     // a fold takes the oldest rows first: the first ones after B1 may still hold only rows
     // that wrote no line, or only folds, so thread B goes on until a fold holds an answer

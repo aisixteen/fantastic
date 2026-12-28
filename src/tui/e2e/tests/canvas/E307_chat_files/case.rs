@@ -31,7 +31,7 @@ use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::capture::png;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::kernel_fx;
-use fantastic_e2e::mocks::{Mock, Opts, Plan, Provider, DONE};
+use fantastic_e2e::mocks::{Mock, Opts, Plan, Provider};
 use fantastic_e2e::ui::chat::drawn_expr;
 use fantastic_e2e::ui::files::{self, STATE};
 use fantastic_e2e::ui::{js, Ui};
@@ -77,7 +77,7 @@ fn opens(acc: bool) -> Value {
 }
 
 fn responder(_: &Value) -> (String, Plan) {
-    (format!("{}\n{DONE}", TEXT.get().map_or("", String::as_str)), Plan::default())
+    (format!("{}", TEXT.get().map_or("", String::as_str)), Plan::default())
 }
 
 /// The case's stub: a stream in small pieces with time between them, so the page draws the answer as it grows.

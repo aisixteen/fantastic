@@ -22,8 +22,10 @@
 //!      request 4's messages, then this attempt and its fault;
 //!   5. attempt 3, a call INSIDE the thought and a real call in the answer: accepted;
 //!      the thought's call is not dispatched; nothing of attempts 1 and 2 is stored;
-//!   - 6-7 are ONE pass (#795): 6. an answer with no call, re-asked inside the pass;
-//!   7. a plain answer + `done`: the chain ends.
+//!   6. a plain answer with no call: the chain ends there (#1359), no further request, the
+//!      answer stored as it stands and no attempt kept for it;
+//!   7. a later message answered with a thought and nothing else: the pass fails at once
+//!      with its error, and is not asked again.
 //!
 //! Across the run: every request is a streamed chat completion naming the record's
 //! model, with no `tools` array; the backend made no `/models` or `/metrics` probe.
@@ -47,6 +49,8 @@ const AI: &str = "ai";
 const FILES: &str = "files";
 const PROV: &str = "ai_prov";
 const MODEL: &str = "mock-scripted";
+/// The answer that ends the chain: text, no call.
+const LAST: &str = "All finished: the file is written.";
 
 fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
@@ -95,10 +99,8 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
             send_text(FILES, &json!({"type": "write", "path": "think.txt", "bytes": "x"})),
             send_text(FILES, &json!({"type": "reflect"}))
         ),
-        // 6 · attempt 1 of the next pass: prose only
-        "Let me look at that reply first.".to_string(),
-        // 7 · a plain answer, and the chain ends
-        "All finished: the file is written.\n{\"name\":\"done\",\"arguments\":{}}".to_string(),
+        // 6 · a plain answer with no call: the chain ends
+        LAST.to_string(),
     ];
     let n = script.len();
     let history = || async {
@@ -135,7 +137,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         let lu = cut(&last_user(t), 400);
         println!("  ── request {} : last user message ──\n{}", i + 1, lu.lines().map(|l| format!("     {l}")).collect::<Vec<_>>().join("\n"));
     }
-    c.need(passes.len() == n, format!("one request per scripted answer, none after `done`: {} for {n}", passes.len()));
+    c.need(passes.len() == n, format!("one request per scripted answer, none after the answer with no call: {} for {n}", passes.len()));
     let mut u: Vec<String> = passes.iter().map(last_user).collect();
     u.resize(n.max(u.len()), String::new());
 
@@ -212,18 +214,25 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         u[5].contains(fantastic_e2e::ai::header::header("reply")) && u[5].contains(&format!("{FILES} reflect")),
         format!("request 6 carries the reflect reply of the accepted attempt: {:?}", cut(&u[5], 160)),
     );
-    // 6 → 7
+    // 6: the answer with no call is the end
+    let rows = history().await?;
+    let newest = rows.as_array().and_then(|r| r.last()).cloned().unwrap_or(Value::Null);
     c.need(
-        u[6].starts_with("[no call was dispatched]") && u[6].contains("make that call now, with the whole text in it"),
-        format!("request 7 carries the no-call report, which asks for a text to hand over in its call: {:?}", cut(&u[6], 160)),
+        newest["role"] == "assistant" && newest["head"] == LAST && newest["kind"] != "attempt",
+        format!("the answer with no call is the chat's newest row, as written, and no attempt: {}", short(&newest, 200)),
     );
+    // 7: an answer that says nothing fails its pass at once
+    m.reply_all(vec!["<think>Nothing to add.</think>".to_string()]);
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Anything else?"})).await?;
+    c.need(!truthy(&out["error"]), format!("the second send is accepted: {}", short(&out, 200)));
+    passes_at_least(m, n + 1, Duration::from_secs(60)).await;
+    c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chat settles after the empty answer");
+    c.need(m.passes().len() == n + 1, format!("an answer with no text and no call is not asked again: {} requests for {}", m.passes().len(), n + 1));
+    let stored = history().await?.to_string();
     c.need(
-        msgs[6].len() == msgs[5].len() + 2
-            && msgs[6][..msgs[6].len() - 2] == msgs[5][..]
-            && msgs[6][msgs[6].len() - 2] == ("assistant".to_string(), json!("Let me look at that reply first.")),
-        "request 7 is the re-ask: request 6's messages, then the answer and the report",
+        stored.contains("The answer held no text and no call, so the pass failed"),
+        "the failed pass says why: its error row holds the text",
     );
-    c.need(history().await?.to_string().contains("Let me look at that reply first."), "the call-less answer is kept as an attempt");
     // across the run
     c.need(
         passes.iter().all(|t| {

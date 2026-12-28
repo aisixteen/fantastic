@@ -112,7 +112,7 @@ async fn one(hk: &HostKernel, work: &Path, f: Form) -> Result<Proved> {
     // 1 · bodies, counts, lists, objects
     let body = format!(
         "if a < b && c > d {{\n\ts = \"q\\\"\";\n}}\n```\nodd ` tick <think>\n</parameter>\n<item>x</item>\n&lt;/parameter> &amp; &\n{}\n",
-        f.done()
+        f.stop("a call inside a file's text")
     );
     let py = fantastic_e2e::pyexec::python()?.display().to_string();
     let hunk = |a: &str, b: &str| format!("<<<<<<< SEARCH\n{a}\n=======\n{b}\n>>>>>>> REPLACE\n");

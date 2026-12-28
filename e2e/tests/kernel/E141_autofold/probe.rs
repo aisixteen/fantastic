@@ -182,7 +182,7 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));
 
     // ── P1 · the read reply is folded, with its summary, from its first send (#868) ──
-    m.reply(&[&format!("<think>PLAN-{token}</think>Reading.\n{read}"), &format!("<think>SEEN-{token}</think>Got it.\n{DONE}")]);
+    m.reply(&[&format!("<think>PLAN-{token}</think>Reading.\n{read}"), &format!("<think>SEEN-{token}</think>Got it.")]);
     let passes = run(hk, m, c, "P1", "read big.txt", 2).await?;
     c.need(passes.len() > 1 && user_texts(&passes[1]).last().is_some_and(|t| t.contains("<folded id=") && t.contains(fantastic_e2e::mocks::TASK_SUMMARY) && !t.contains("L100 ")),
            "P1: request 2 carries the read reply folded, with its summary, no body");
@@ -199,7 +199,7 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
     m.clear();
     m.reply(&[
         &send_text(AI, &json!({"type": "recall", "id": b.parse::<i64>().unwrap_or(0)})),
-        &format!("Noted.\n{DONE}"),
+        "Noted.",
     ]);
     let passes = run(hk, m, c, "P2", "next", 2).await?;
     let seen = passes.first().map(blob).unwrap_or_default();

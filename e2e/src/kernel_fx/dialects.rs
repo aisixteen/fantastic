@@ -130,7 +130,7 @@ impl Chat {
                     .lock()
                     .expect("script")
                     .take()
-                    .unwrap_or_else(|| form.done()),
+                    .unwrap_or_else(|| crate::mocks::DONE.to_string()),
             )
         });
     }

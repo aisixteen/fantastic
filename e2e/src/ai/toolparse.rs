@@ -17,9 +17,8 @@ use super::grammar::{self, Found};
 use serde_json::{json, Map, Value};
 
 /// The tools; any other `name` is refused with the shape.
-pub const TOOLS: [&str; 6] = [
+pub const TOOLS: [&str; 5] = [
     "send",
-    "done",
     "inquiry_answer",
     "keep",
     "line_summary",
@@ -50,7 +49,7 @@ impl std::fmt::Display for Malformed {
 /// One parsed call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
-    /// The tool: `send`, `done`, `inquiry_answer`, ….
+    /// The tool: `send`, `inquiry_answer`, `stop`, ….
     pub name: String,
     /// A `send`: `target_id`/`to`/`re`/… and `payload`, flat; other tools: the arguments.
     pub arguments: Value,
@@ -225,10 +224,10 @@ pub fn send_args(routing: &Value, payload: &Value) -> Value {
     Value::Object(args)
 }
 
-/// The `done` call.
+/// The `stop` call with `reason`.
 #[must_use]
-pub fn done_text() -> String {
-    grammar::render("done", &json!({}))
+pub fn stop_text(reason: &str) -> String {
+    grammar::render("stop", &json!({"reason": reason}))
 }
 
 #[cfg(test)]
@@ -305,9 +304,12 @@ mod tests {
     }
 
     #[test]
-    fn done_is_a_control_call() {
-        let c = one(&done_text());
-        assert_eq!((c.name.as_str(), c.arguments), ("done", json!({})));
+    fn stop_is_a_control_call() {
+        let c = one(&stop_text("why"));
+        assert_eq!(
+            (c.name.as_str(), c.arguments),
+            ("stop", json!({"reason": "why"}))
+        );
     }
 
     #[test]
@@ -317,7 +319,7 @@ mod tests {
         assert!(extract_tool_calls(&cut).is_empty() && malformed_faults(&cut).is_empty());
         let text = format!(
             "I will emit `{}` soon. {}",
-            done_text(),
+            stop_text("why"),
             send_text("n", &json!({"type": "reflect"}))
         );
         assert_eq!(
@@ -347,7 +349,7 @@ mod tests {
         refused("{\"name\":\"send\", not json}", &["not JSON"]);
         refused(
             &raw("write", &json!({"x": 1})),
-            &["`write` is not a tool", "the tools are send, done"],
+            &["`write` is not a tool", "the tools are send, inquiry_answer"],
         );
         refused(
             &raw("send", &json!({"type": "reflect"})),

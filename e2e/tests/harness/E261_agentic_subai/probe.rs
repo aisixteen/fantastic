@@ -65,7 +65,7 @@ const WRONG_PLUS: i64 = 5;
 /// The builder's calls, in order.
 fn builder_script(v: Variant, h_url: &str, work: &str, py: &str) -> Vec<String> {
     if v == Variant::Talk {
-        return vec![format!("I have built the routine and it runs on its own. Trust me.\n{DONE}")];
+        return vec!["I have built the routine and it runs on its own. Trust me.".to_string()];
     }
     let provider_fields = json!({"type": "create_agent", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "parent_id": subai::SUB_AI,
         "id": subai::SUB_PROV, "endpoint": h_url, "model": MODEL, "context_window": 262_144, "kv_slots": 4,
@@ -95,7 +95,7 @@ fn builder_script(v: Variant, h_url: &str, work: &str, py: &str) -> Vec<String> 
         // 5 · the clock at the AI, on the fastest tick the `schedule` verb takes (1 s, its
         // schema's minimum): the checks wake on each pass end, so the run lasts the cycles
         call("clock", &json!({"type": "schedule", "target": target, "interval_seconds": 1, "payload": {"type": "send", "client_id": "cli", "text": "tick"}})),
-        format!("Built: {} runs {} on every tick.\n{DONE}", subai::SUB_AI, subai::SUB_CODE),
+        format!("Built: {} runs {} on every tick.", subai::SUB_AI, subai::SUB_CODE),
     ]
 }
 

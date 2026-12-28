@@ -66,7 +66,7 @@ pub const BUNDLES: &str = "bundles";
 // ───────────────────────── the scripted model's helpers ─────────────────────────
 
 /// A scripted model's answer while a batch it sent is not whole yet: nothing to do now.
-pub const WAIT: &str = r#"{"name":"done","arguments":{}}"#;
+pub const WAIT: &str = "Waiting for the rest of the replies.";
 
 fn message_text(m: &Value) -> String {
     match &m["content"] {
@@ -908,7 +908,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
         // 5 · the new verb
         call(NEW, VERB, &[("text", json!(token))]),
         // 6 · the answer
-        format!("The SHA-256 of {token} is {digest}.\n{{\"name\":\"done\",\"arguments\":{{}}}}"),
+        format!("The SHA-256 of {token} is {digest}."),
     ];
 
     let made = make(k, json!({"id": BUNDLES, "handler_module": "file_bridge.tools", "allow": ["."], "root": ".fantastic/bundles"})).await?;
@@ -1008,7 +1008,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     c.need(
         passes.len() == script.len() && after_done == 0,
         format!(
-            "one scripted answer per whole set of replies, none after `done`: {} for {}, {after_done} after",
+            "one scripted answer per whole set of replies, none after the end: {} for {}, {after_done} after",
             passes.len(),
             script.len()
         ),

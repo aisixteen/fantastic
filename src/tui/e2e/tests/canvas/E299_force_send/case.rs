@@ -27,7 +27,7 @@ use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
+use fantastic_e2e::mocks::{newest_message, Mock, Plan};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -67,21 +67,21 @@ const ESC_PARTIAL: &str = "writing what Esc cuts";
 fn responder(req: &Value) -> (String, Plan) {
     let texts = req["messages"].as_array().map(|m| m.iter().map(|x| x["content"].to_string()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
     if newest_message(req).contains(FIRST) && !texts.contains(SECOND) {
-        return (format!("{PARTIAL}\nthe rest {DONE}"), Plan::stalled_mid(HOLD));
+        return (format!("{PARTIAL}\nthe rest"), Plan::stalled_mid(HOLD));
     }
     if newest_message(req).contains(STOP_Q) {
-        return (format!("{STOP_PARTIAL}\nthe rest {DONE}"), Plan::stalled_mid(HOLD));
+        return (format!("{STOP_PARTIAL}\nthe rest"), Plan::stalled_mid(HOLD));
     }
     if newest_message(req).contains(ESC_Q) {
-        return (format!("{ESC_PARTIAL}\nthe rest {DONE}"), Plan::stalled_mid(HOLD));
+        return (format!("{ESC_PARTIAL}\nthe rest"), Plan::stalled_mid(HOLD));
     }
     if newest_message(req).contains(LONG_Q) {
-        return (format!("{LONG_PARTIAL}\nthe rest {DONE}"), Plan::stalled_mid(HOLD));
+        return (format!("{LONG_PARTIAL}\nthe rest"), Plan::stalled_mid(HOLD));
     }
     if texts.contains(WAITS[0]) {
-        return (format!("short and titled {DONE}"), Plan::default());
+        return ("short and titled".to_string(), Plan::default());
     }
-    (format!("second answer {DONE}"), Plan::default())
+    ("second answer".to_string(), Plan::default())
 }
 
 /// The text of one request message.

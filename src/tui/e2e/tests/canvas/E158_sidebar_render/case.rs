@@ -19,7 +19,7 @@ use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{Rig, FOLDER, TREE_CELL};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::lines::{call, ROOT};
-use fantastic_e2e::mocks::{newest_message, Plan, DONE};
+use fantastic_e2e::mocks::{newest_message, Plan};
 use fantastic_e2e::ui::{Ui, Q};
 use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::value::truthy;
@@ -45,41 +45,41 @@ const WS: &str = "canvas_ws";
 /// The one line it allows, and the seconds that job runs (long enough for the chat's head to be
 /// read while it runs, #1290).
 const JOB_SECS: u32 = 15;
-/// A hands B a slow message and ends its answer (#795: `done`); B's answer to it is a message to A,
+/// A hands B a slow message and ends its answer there (#795); B's answer to it is a message to A,
 /// which wakes A (an ack of a message to another AI wakes nothing, so B hands its answer back).
 fn handoff() -> String {
-    format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{B}"}},"type":"send","text":"S_SLOWB"}}}}{{"name":"done","arguments":{{}}}}"#)
+    format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{B}"}},"type":"send","text":"S_SLOWB"}}}}"#)
 }
 
 /// The scripted model: the newest message's marker picks the answer.
 pub fn responder(req: &Value) -> (String, Plan) {
     let last = newest_message(req);
     if last.starts_with("[reply to") {
-        return (format!("noted {DONE}"), Plan::default());
+        return ("noted".to_string(), Plan::default());
     }
     if last.contains("S_SLOWB") {
-        return (format!(r#"slow b {{"name":"send","arguments":{{"routing":{{"target_id":"{A}"}},"type":"send","text":"S_BACK"}}}}{DONE}"#), Plan::stalled(8.0));
+        return (format!(r#"slow b {{"name":"send","arguments":{{"routing":{{"target_id":"{A}"}},"type":"send","text":"S_BACK"}}}}"#), Plan::stalled(8.0));
     }
     if last.contains("S_SLOW") {
-        return (format!("slow {DONE}"), Plan::stalled(6.0));
+        return ("slow".to_string(), Plan::stalled(6.0));
     }
     if last.contains("S_WRITE") {
-        return (format!("line one\nthe rest {DONE}"), Plan::stalled_mid(6.0));
+        return ("line one\nthe rest".to_string(), Plan::stalled_mid(6.0));
     }
     // the link retry asks again with the harness's own `[retry n/m]` note after the message: it dies again
     if last.contains("S_RETRY") || last.starts_with("[retry ") {
         return ("a stream that dies".to_string(), Plan::cut());
     }
-    // an empty answer is re-asked inside its pass (#795): it stays empty
-    if last.contains("S_DEAD") || last.starts_with("[no call was dispatched]") {
+    // an empty answer fails its pass at once (#1359)
+    if last.contains("S_DEAD") {
         return ("".to_string(), Plan::default());
     }
     if last.contains("S_JOB") {
-        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"type":"start","command":"sleep","args":["{JOB_SECS}"]}}}}{DONE}"#), Plan::default());
+        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"type":"start","command":"sleep","args":["{JOB_SECS}"]}}}}"#), Plan::default());
     }
     if let Some((_, fields)) = last.split_once(SET_FILES) {
         let fields = fields.lines().next().unwrap_or_default().trim_start_matches('{');
-        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{ROOT}"}},"type":"update_agent","id":"files",{fields}}}{DONE}"#), Plan::default());
+        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{ROOT}"}},"type":"update_agent","id":"files",{fields}}}"#), Plan::default());
     }
     if last.contains("S_HANDOFF") {
         return (handoff().to_string(), Plan::default());
@@ -87,7 +87,7 @@ pub fn responder(req: &Value) -> (String, Plan) {
     if last.contains("S_ASK") {
         return (ASK.to_string(), Plan::default());
     }
-    (format!("ok {DONE}"), Plan::default())
+    ("ok".to_string(), Plan::default())
 }
 
 fn starts(v: &Value, p: &str) -> bool {
@@ -278,17 +278,17 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String
     let x = p8.now("failed", info).await?;
     r.set(&format!("{tag}: 8g2 kept after the call: the cross on error, the word failed"), look(&x, "failed", "\u{d7}", "error", "accent_on", "failed"));
 
-    // An empty answer is no call: re-asked inside its pass (Working, retrying), then the
-    // harness stops the pass (Failed, #795)
+    // An empty answer (no text, no call) fails its pass at once, with nothing asked again
+    // (#1359)
     let n = p8.seen().await?.len();
     let dead = spawn_send(port, "S_DEAD");
     r.set(
-        &format!("{tag}: 8h an empty answer is re-asked (Working, retrying), then the pass is stopped (Failed)"),
-        p8.ends(n, &["active:thinking", "active:retrying", "failed:failed"], 30.0).await?,
+        &format!("{tag}: 8h an empty answer fails its pass at once (Working, then Failed)"),
+        p8.ends(n, &["active:thinking", "failed:failed"], 30.0).await?,
     );
     info.insert("dead".into(), joined(dead).await);
 
-    // A hands B a slow message and ends its answer with `done` (#795): B thinks meanwhile,
+    // A hands B a slow message and ends its answer there (#795): B thinks meanwhile,
     // A's own call has ended (Done); B's answer wakes A: Working, then Done
     let n = p8.seen().await?.len();
     let wait = spawn_send(port, "S_HANDOFF");
@@ -874,13 +874,12 @@ mod tests {
         assert!(pick("S_RETRY").1.cut);
         assert!(pick("[retry 1/1] the link dropped").1.cut);
         assert_eq!(pick("S_DEAD").0, "");
-        assert_eq!(pick("[no call was dispatched]\nx").0, "");
-        assert_eq!(pick("[reply to 1]").0, format!("noted {DONE}"));
+        assert_eq!(pick("[reply to 1]").0, "noted".to_string());
         assert!(pick("S_HANDOFF").0.contains(B) && pick("S_HANDOFF").0.contains("S_SLOWB"));
         assert_eq!(pick("S_ASK").0, ASK);
         assert!(pick("S_JOB").0.contains(EXEC) && pick("S_JOB").0.contains(r#""start""#));
         assert!(pick(r#"S_FILES {"root":"docs"}"#).0.contains(r#""id":"files","root":"docs"}}"#));
-        assert_eq!(pick("anything").0, format!("ok {DONE}"));
+        assert_eq!(pick("anything").0, "ok".to_string());
     }
 
     #[test]

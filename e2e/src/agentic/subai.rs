@@ -137,7 +137,7 @@ pub fn task() -> String {
         "3. The clock (`clock`) wired AT THE NEW AI AGENT: every tick (every 20 seconds) ".to_string(),
         "sends it a message, and on each message that AI must run the program on the ".to_string(),
         "code agent, take the printed value, and store it durably in `totals` under a ".to_string(),
-        "stable name, then end its pass with `done`.\n\n".to_string(),
+        "stable name, then end its pass.\n\n".to_string(),
         "NOTHING can call anything by default: an agent reaches only its own tree (the ".to_string(),
         "agents below it), and every other call needs a LINE in the CALLER's own `can` ".to_string(),
         "field — `{<target id>: {\"call\": [<verbs>]}}`, `[\"*\"]` for every verb. So ".to_string(),

@@ -58,7 +58,7 @@ const DB: &str = "stores/memory.db";
 const SLOW: f64 = 8.0;
 /// The slow call's length: past the 3 s deadline, well inside the resend's 30 s.
 const NAP: u64 = 5;
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 /// The last user message of a request body, as text.
 fn last_user_of(req: &Value) -> String {
@@ -153,8 +153,8 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
             return ("The head is fine as it is.".to_string(), Plan::default());
         }
         match n.fetch_add(1, Ordering::SeqCst) {
-            0 => (format!("busy\n{DONE}"), Plan::stalled(SLOW)),
-            1 => (format!("Read the ping.\n{DONE}"), Plan::default()),
+            0 => ("busy".to_string(), Plan::stalled(SLOW)),
+            1 => ("Read the ping.".to_string(), Plan::default()),
             _ => (DONE.to_string(), Plan::default()),
         }
     });

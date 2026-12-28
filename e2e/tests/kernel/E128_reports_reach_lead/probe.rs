@@ -42,7 +42,7 @@ pub const PROBE: Probe = Probe { id: "reports_reach_lead", endpoints: &[], roste
 
 const LEAD: &str = "lead";
 const WORKERS: [&str; 3] = ["w1", "w2", "w3"];
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 /// Every user message of a chat request, as text.
 fn users(req: &Value) -> Vec<String> {

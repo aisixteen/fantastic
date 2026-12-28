@@ -50,7 +50,7 @@ const BRIDGE: &str = "br";
 const MODEL_A: &str = "mock-a";
 const MODEL_B: &str = "mock-b";
 const MODEL_FAR: &str = "mock-far";
-const DONE: &str = "\n{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "";
 const B60: Duration = Duration::from_secs(60);
 
 async fn main(ctx: Ctx) -> Result<Outcome> {

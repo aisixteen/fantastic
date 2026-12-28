@@ -37,7 +37,7 @@ use fantastic_e2e::kernel_fx::content_text;
 use fantastic_e2e::kernel_fx::pyexec::allowed_dash_c;
 use fantastic_e2e::kernel_fx::sqlite_kill::{kill_group_and_wait, make_memory_durable, DB};
 use fantastic_e2e::lines::all;
-use fantastic_e2e::mocks::{Mock, DONE};
+use fantastic_e2e::mocks::Mock;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{cut, same, truthy};
 use fantastic_e2e::verdict::{Checks, Outcome};
@@ -133,13 +133,13 @@ fn respond(tk: &str, py: &str, req: &Value) -> String {
         return HEAD_OK.into();
     }
     if let Some(n) = index_after(&u, &format!("out-{tk}-")) {
-        return format!("Job {n} printed {}.\n{DONE}", out_text(tk, n));
+        return format!("Job {n} printed {}.", out_text(tk, n));
     }
     if let Some(n) = index_after(&u, &format!("Job {tk}-")) {
         let program = format!("print('{}')", out_text(tk, n));
         return send_text(EX, &json!({"type": "run", "command": py, "args": ["-c", program]}));
     }
-    format!("Noted.\n{DONE}")
+    "Noted.".to_string()
 }
 
 async fn dump(hk: &HostKernel) -> Result<Stored> {

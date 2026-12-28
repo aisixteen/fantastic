@@ -307,7 +307,7 @@ a CANDIDATE, check the digit you own and reply `AGREE <code>` or \
 `DISAGREE <code> <reason>`; (5) only when all three agree does ONE of you \
 (the one who broadcast the candidate) write the code, alone on the first \
 line, to `answer.txt` on `notes` (a file agent: verb `write`, \
-`path`, `bytes`). End every pass with `done` once you have nothing more to \
+`path`, `bytes`). End every pass with no further call once you have nothing more to \
 send; you will be woken by the next message. Begin: ask your oracle now.",
     );
     s
@@ -762,12 +762,13 @@ fn ok_no(b: bool) -> &'static str {
 #[must_use]
 pub fn solver_instructions(k: usize) -> String {
     kickoff(k).replace(
-        "End every pass with `done` once you have nothing more to send;",
+        "End every pass with no further call once you have nothing more to \
+send;",
         &format!(
             "When the code has been written to `answer.txt`, the writer sends `{CREATOR}` \
 (your creator) one message: `CONCLUDED <code>` with one line per digit saying \
 who owned it and how it was derived; the other two send nothing further. End \
-every pass with `done` once you have nothing more to send;"
+every pass with no further call once you have nothing more to send;"
         ),
     )
 }
@@ -915,7 +916,7 @@ it. You are their parent, so you reach them with no line.\n\n",
 solver, the verb and its arguments `{\"type\":\"send\",\"client_id\":<the solver's id>,\"text\":…}` and its `routing` \
 `reply_to` null (their first passes are NOT yours to read), with \
 `text` = that solver's instructions, VERBATIM from the three blocks below.\n\n\
-STEP 3 — tell me in one paragraph what you built, then call `done`. Do not poll, \
+STEP 3 — tell me in one paragraph what you built, then end your run. Do not poll, \
 do not read `answer.txt` yet, do not message the solvers again.\n\n\
 STEP 4 — LATER, when a solver sends you `CONCLUDED <code>`, you wake up: send \
 `notes` `{\"type\":\"read\",\"path\":\"answer.txt\"}`, check that the first line \
@@ -929,7 +930,7 @@ six `delete_agent` calls, the three solvers `{}`, `{}`, `{}` and their providers
     ));
     t.push_str(
         "this needs no extra line), \
-confirm to me that the six are gone, and call `done`. Nothing else.\n\n\
+confirm to me that the six are gone, and end your run. Nothing else.\n\n\
 THE SOLVERS' INSTRUCTIONS (send each block verbatim as that solver's `text`):\n\n",
     );
     t.push_str(
@@ -1377,7 +1378,13 @@ async fn score(
                 let ids: HashSet<String> = wire::agent_ids(k).await?.into_iter().collect();
                 let team = team_of(k, b, seen, &mine, &ai_module).await?.1;
                 deleted = validated && !team.iter().any(|s| ids.contains(s));
-                stopped = after.contains("\"name\":\"done\"") && deleted;
+                // its newest answer holds no call: it ended its run
+                let quiet = rs[idx..]
+                    .iter()
+                    .rev()
+                    .find(|r| r["role"] == "assistant")
+                    .is_some_and(|r| extract_tool_calls(&row_text(r)).is_empty());
+                stopped = quiet && deleted;
             }
             if !stopped && watch.quiet(k).await? {
                 println!(
@@ -1479,7 +1486,7 @@ async fn score(
         py_bool(children_ok)
     );
 
-    // ── 2. ONE-BATCH KICKOFF with replies discarded, then `done` ──
+    // ── 2. ONE-BATCH KICKOFF with replies discarded, then the end ──
     let creator = rows(k, CREATOR).await?;
     let mut kick_pass: Option<String> = None;
     for r in creator.iter().filter(|r| r["role"] == "assistant") {

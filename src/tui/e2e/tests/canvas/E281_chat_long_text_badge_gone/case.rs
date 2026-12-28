@@ -17,7 +17,7 @@ use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::kernel_fx;
-use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
+use fantastic_e2e::mocks::{newest_message, Mock, Plan};
 use fantastic_e2e::ui::chat::{drawn_expr, Chat, COMPOSER_NOTED, NOTE_COMPOSER};
 use fantastic_e2e::ui::{js, Ui, Q};
 use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
@@ -45,18 +45,18 @@ fn responder(req: &Value) -> (String, Plan) {
         return (TOOL.replace("chat_e281", &CHAT.lock().expect("lock")), Plan::default());
     }
     if last.contains("zzzzzzzzzz") {
-        return (format!("tool done {DONE}"), Plan::default());
+        return ("tool done".to_string(), Plan::default());
     }
     if last.contains("ask me") {
         return (ASK.replace("chat_e281", &CHAT.lock().expect("lock")), Plan::default());
     }
     if last.contains("long") {
-        return (format!("{} {DONE}", "y".repeat(LEN)), Plan::default());
+        return (format!("{}", "y".repeat(LEN)), Plan::default());
     }
     if last.contains("ping") {
-        return (format!("pong live {DONE}"), Plan::default());
+        return ("pong live".to_string(), Plan::default());
     }
-    (format!("ok {DONE}"), Plan::default())
+    ("ok".to_string(), Plan::default())
 }
 
 fn len_of(v: &Value) -> usize {
