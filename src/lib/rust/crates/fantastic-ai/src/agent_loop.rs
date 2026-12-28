@@ -507,8 +507,12 @@ fn prepare_and_ask(run: Run) -> futures_util::future::BoxFuture<'static, ()> {
                 // NO MODEL, NO WORK: before the recall, the assembly and the projection, whose
                 // helpers are requests of their own
                 if let Some(fault) = pass.no_model() {
+                    // its `status` says so until the record or its provider names one
+                    let meta = crate::helpers::agent_meta(&run.self_id, &run.kernel);
+                    crate::model_format::model_id::note_no_model(&meta, &run.state);
                     return failed(run, GenFailure::Provider(fault_error(fault))).await;
                 }
+                crate::model_format::model_id::note_model(&run.state);
                 let (k, me, st) = (
                     Arc::clone(&run.kernel),
                     run.self_id.clone(),
