@@ -1,0 +1,11 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible server plays
+# the model of a chat in the product binary, and a scripted MCP client (`fantastic mcp`, over
+# stdio) is the person's coding CLI beside it.
+id: mcp_answers
+group: kernel
+title: "a chat asks the person two questions and an MCP client answers the second one: the client reads both, its answer closes that one alone, the model gets it under the question's number and goes on; a client that may only read is refused and both stay open"
+runner: probe.rs
+runtimes: [mcp]
+costs: free
+limits:
+  idle_seconds: 120
