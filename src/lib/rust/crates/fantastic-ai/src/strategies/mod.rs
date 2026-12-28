@@ -62,6 +62,10 @@ pub struct ProjectionCtx<'a> {
     pub kernel: &'a Arc<Kernel>,
     /// The conversation this projection is for.
     pub client_id: &'a str,
+    /// The chat's compaction marks ([`crate::context::marks`]).
+    pub marks: crate::context::Marks,
+    /// What `fold` asks a summary with: the chat's own request and its settings.
+    pub(crate) asking: fold::Asking<'a>,
 }
 
 /// Keep the largest SUFFIX of `messages` that fits `budget`, always including

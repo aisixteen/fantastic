@@ -35,9 +35,12 @@ pub const BUDGET_FLOOR: i64 = 256;
 /// Fold rows between automatic recalls.
 pub const RECALL_EVERY: usize = 3;
 
-/// THE TRIGGER: compaction fires once the calibrated prompt passes this share of
-/// the budget — early enough that the summariser itself has headroom.
-pub const TRIGGER: f64 = 0.8;
+/// THE TRIGGER, in percent of the budget, of a chat that sets no `fold_threshold`
+/// ([`crate::context::marks`]): compaction fires once the calibrated prompt passes this
+/// share of the budget — early enough that the summariser itself has headroom. The
+/// other marks ([`LOW`], [`FOLD_AT`], the strip's high mark) are written for this value
+/// and follow a chat's own threshold in the same ratio.
+pub const FOLD_THRESHOLD: i64 = 80;
 
 /// THE LONGEST WAIT A SERVER MAY STATE (its `Retry-After`) that a retry of the link
 /// holds off for, in seconds: a longer one is not waited out, the pass fails.
@@ -93,9 +96,6 @@ pub use fantastic_kernel::call_guard::MAX_CALL_DEPTH;
 
 // ─── folds ────────────────────────────────────────────────
 
-/// Chars handed to the summarizer per fold — never a 60k reply.
-pub const SUMMARY_INPUT_CAP: usize = 24_000;
-
 // ─── projection ─────────────────────────────────
 
 /// Fixed token budget reserved at the seam for the notice WRAPPER prose
@@ -125,10 +125,13 @@ pub const MAX_TITLE: usize = 140;
 /// rides beside it, outside the budget. A budget derived from the span (a fifth of
 /// it, minus the index) puts short, user-heavy chat spans on a tiny floor the
 /// model overshoots, and nothing folds.
+/// The number is the default of the record's `summary_tokens`
+/// ([`crate::context::summary_tokens`]); a chat may set its own.
 pub const SUMMARY_BUDGET: i64 = 1024;
 /// Re-summarises after the first answer; past them the fold fails LOUD (the pass
-/// ends `reason: fold_summary`), never a silent unfolded span.
-pub const SUMMARY_RETRIES: usize = 3;
+/// ends `reason: fold_summary`), never a silent unfolded span. The default of the
+/// record's `summary_retries` ([`crate::context::summary_retries`]).
+pub const SUMMARY_RETRIES: i64 = 10;
 /// THE THINKING ALLOWANCE on a summary call's `max_tokens`.
 /// The endpoint counts a reasoning model's thought against `max_tokens`; at a bare
 /// budget (as small as ~93 tokens for a short span) the thought alone hit the

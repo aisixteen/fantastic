@@ -42,8 +42,6 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-pub use crate::constants::LOW;
-
 /// Per-agent set of stripped rows, by id. In-memory, kept on the
 /// kernel ([`fantastic_kernel::Kernel::extension`]) — a strip is a VIEW decision and the
 /// durable store is untouched, so losing this on restart costs one re-strip and nothing
@@ -200,9 +198,9 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
             .is_some_and(|id| held.contains(&id))
     };
     let (mut rendered, mut n, mut saved) = render(body, ctx.self_id.as_str(), &done, &stub_chars);
-    if total(&rendered) > budget {
+    if total(&rendered) > (budget as f64 * ctx.marks.strip_at) as i64 {
         // OVER THE HIGH WATERMARK: strip oldest-first, in ONE batch, down to LOW.
-        let target = (budget as f64 * LOW) as i64;
+        let target = (budget as f64 * ctx.marks.low) as i64;
         for m in &body[1..body.len() - 1] {
             if total(&rendered) <= target {
                 break;

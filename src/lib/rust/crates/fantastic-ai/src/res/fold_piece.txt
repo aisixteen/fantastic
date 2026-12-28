@@ -1,0 +1,1 @@
+The piece is the part of this conversation from the message that begins "{from}" to the message that begins "{to}", which stands {after} messages before this one. What comes after it is not part of the piece.
