@@ -22,6 +22,15 @@ pub mod model;
 use cps::Done;
 use model::{AgentId as MyId, KernelErr, Record, Row, RowsAfter, Task, TreeNode};
 
+/// This crate's refusal and error texts (`res/refusals.txt`, #760).
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
+/// This crate's text `key` with its parameters filled.
+fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
+
 /// AGENTS FOUND BY WHAT THEY ARE (#920): the kernel's agents are flat peers, and what
 /// makes one special is what it does, never an id this shell knows. Host code that needs
 /// "a canvas", "the web host" or "a chat" finds it by its bundle (`handler_module`; picking
@@ -105,19 +114,22 @@ pub mod find {
         top_canvases(kernel)
             .into_iter()
             .next()
-            .ok_or_else(|| format!("the tree holds no canvas (`{CANVAS}`)"))
+            .ok_or_else(|| crate::text("find.no_canvas", &[("bundle", CANVAS)]))
     }
 
     /// The one agent of bundle `bundle`, or why there is none (or several).
     pub fn one(kernel: &Kernel, bundle: &str) -> Result<String, String> {
         match by_bundle(kernel, bundle).as_slice() {
             [one] => Ok(one.clone()),
-            [] => Err(format!("the tree holds no `{bundle}` agent")),
-            many => Err(format!(
-                "the tree holds {} `{bundle}` agents ({}): name one",
-                many.len(),
-                many.join(", ")
-            )),
+            [] => Err(crate::text("find.none", &[("bundle", bundle)])),
+            many => {
+                let count = many.len().to_string();
+                let agents = many.join(", ");
+                Err(crate::text(
+                    "find.several",
+                    &[("count", &count), ("bundle", bundle), ("agents", &agents)],
+                ))
+            }
         }
     }
 }
@@ -240,7 +252,7 @@ impl Host {
                     .as_str()
                     .map(str::to_string)
             })
-            .ok_or_else(|| "the root names no `memory_store_id`".to_string())
+            .ok_or_else(|| text("kernel_store.unnamed", &[]))
     }
 
     /// The call an agent's ratatui view makes when this shell shows it (`subscribe`): the
@@ -577,6 +589,48 @@ pub(crate) mod tests {
             .unwrap_err()
             .contains("2 `exec_bridge.tools`"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The words of a lookup that finds none, or several (#760).
+    #[test]
+    fn a_failed_lookup_says_what_the_tree_holds() {
+        let (h, dir) = host("find-texts");
+        let k = &h.kernel;
+        assert_eq!(
+            find::canvas(k).unwrap_err(),
+            "the tree holds no canvas (`canvas.tools`)"
+        );
+        assert_eq!(
+            find::one(k, find::WEB).unwrap_err(),
+            "the tree holds no `web.tools` agent"
+        );
+        for id in ["b", "a"] {
+            fantastic_kernel::test_support::register(
+                k,
+                Agent::new(
+                    AgentId::from(id),
+                    Some(find::WEB.to_string()),
+                    Some(AgentId::from("kernel")),
+                    Map::new(),
+                    dir.join(".fantastic"),
+                    false,
+                ),
+            );
+        }
+        assert_eq!(
+            find::one(k, find::WEB).unwrap_err(),
+            "the tree holds 2 `web.tools` agents (a, b): name one"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The crate's resource file loads, and every call names a key it holds with exactly its
+    /// parameters (#760).
+    #[test]
+    fn the_texts_match_their_calls() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let problems = fantastic_kernel::refusal::check::check_sources(&TEXTS, &root);
+        assert!(problems.is_empty(), "{problems:#?}");
     }
 
     #[test]
