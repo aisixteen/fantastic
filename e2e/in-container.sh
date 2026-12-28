@@ -1,6 +1,7 @@
 #!/bin/sh
 # Run the built end-to-end program in a rootless podman container (#1286): a test, and a model
-# that drives one, sees neither this machine's home folder nor its other files.
+# that drives one, sees neither this machine's home folder, nor its other files, nor the sources
+# of the tests.
 #
 #   cargo build --manifest-path e2e/Cargo.toml --locked
 #   e2e/target/debug/fantastic-e2e build --out /tmp/e2e-art --profile debug
@@ -45,6 +46,7 @@ program=$(CDPATH= cd -- "$(dirname -- "$program")" && pwd -P)/fantastic-e2e
 stamp=$(date +%Y%m%d-%H%M%S)-$$
 name=fantastic-e2e-$stamp
 work=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
+run=
 client=
 cleanup() {
     trap '' INT TERM HUP
@@ -52,6 +54,8 @@ cleanup() {
         echo "in-container: the container may still be there: podman rm --force $name" >&2
     # a file podman made in the root belongs to one of the user's subordinate ids
     rm -rf "$work" 2>/dev/null || podman unshare rm -rf "$work"
+    # a run that wrote nothing (--list, a refusal) leaves no folder
+    [ -z "$run" ] || rmdir "$run/e2e" "$run/canvas" "$run" 2>/dev/null || :
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -111,11 +115,45 @@ END
 : >"$root/etc/hostname"
 : >"$root/etc/resolv.conf"
 
-# ── the repo's place: read-only, but for the run folder ─────────────────────
-mkdir -p "$E2E/runs" "$REPO/src/tui/e2e/runs" "$E2E/dist" "$REPO/src/target"
-set -- --volume "$REPO:$REPO:ro" \
-    --volume "$E2E/runs:$REPO/e2e/runs" \
-    --volume "$REPO/src/tui/e2e/runs:$REPO/src/tui/e2e/runs" "$@"
+# ── the repo's place: a copy of what the program reads at run time ─────────
+# The program looks for its files where it was built, so the copy is mounted there. No test's
+# source is in it (probe.rs, case.rs), nor its README, nor .git. A file the program starts to
+# read has to be added here.
+tree=$work/tree
+mkdir -p "$tree"
+cd "$REPO"
+keep() { cp -R --parents -t "$tree" -- "$@"; }
+# the suite: each test's yamls, the scenarios (their README is checked at load), the UI registry
+keep e2e/.e2e-root e2e/ui_registry.yaml
+find e2e/tests src/tui/e2e/tests kiosk/e2e/tests -mindepth 3 -maxdepth 3 -type f \
+    \( -name test.yaml -o -name kernel.yaml -o -name scenario.yaml \) \
+    -exec cp --parents -t "$tree" -- {} +
+find e2e/scenarios -mindepth 2 -maxdepth 2 -type f \( -name README.md -o -name data.yaml \) \
+    -exec cp --parents -t "$tree" -- {} +
+# the model plug's sampling: the default, and the local one when there is one
+for f in e2e/backends/*.json; do keep "$f"; done
+# the product's own files a probe reads: the Python agent's helper (E149, E263 and every panel),
+# the marker texts (E141), the system agents' facts and renderers (E91)
+keep src/lib/rust/crates/bundles/fantastic-py-agent/res/fantastic_agent.py \
+    src/lib/rust/crates/fantastic-ai/src/model_format/res/texts
+for f in kiosk/src/fantastic-system-agents/src/renderers/*.js; do
+    keep "$f" "kiosk/src/fantastic-system-agents/src/$(basename "$f" .js).rs"
+done
+# the third-party checkouts two paid tests read (src/fetch.rs), when they are here
+for d in tmp/repos/coding/aider/aider tmp/repos/polyglot-benchmark/python/exercises/practice; do
+    [ -d "$d" ] || continue
+    mkdir -p "$tree/$d"
+    set -- --volume "$REPO/$d:$REPO/$d:ro" "$@"
+done
+
+# THE RUN FOLDER, the one place of this machine that can be written: a new one for each run, so
+# no earlier run's logs are in sight. The program writes in two places, both are in it.
+run=$E2E/runs/container-$stamp
+mkdir -p "$run/e2e" "$run/canvas" \
+    "$tree/e2e/runs" "$tree/src/tui/e2e/runs" "$tree/e2e/dist" "$tree/src/target"
+set -- --volume "$tree:$REPO:ro" --volume "$run/e2e:$REPO/e2e/runs" \
+    --volume "$run/canvas:$REPO/src/tui/e2e/runs" "$@"
+echo "in-container: this run's logs are in $run (e2e: the tests, canvas: the browser tests' files)" >&2
 
 # ── the environment ─────────────────────────────────────────────────────────
 # Passed BY NAME: podman reads the value from its own environment, so no value, a key's
