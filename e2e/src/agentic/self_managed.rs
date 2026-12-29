@@ -55,6 +55,10 @@ pub const PREFIX: &str = "g";
 /// Every group's worker chat, `<k>` its group: the id its model is asked for by.
 pub const WORKER: &str = "g<k>_worker";
 
+/// The variables a group's runner gets, those the recipe names ([`groups::master_prompt`]): the
+/// master's `create` line forces them, so no runner it makes holds the run's model key (#1286).
+pub const RUNNER_ENV: [&str; 2] = ["PATH", "HOME"];
+
 /// What the master's prompt names itself (ids, position, the provider the chat names, the
 /// model it sets on the chat), and the `can` its `create` line forces.
 pub const NAMED: [&str; 6] = ["type", "id", "parent_id", "provider_id", "model", "can"];
@@ -215,7 +219,8 @@ pub fn provider_can(bk: &Backend, ctx: u64) -> Result<Value> {
 
 /// The master's `create` line on ITSELF: `g*` ids, of the four bundles a group is (the
 /// worker chat, its provider, the editor, the runner), with exactly the fields the recipe
-/// sets (every field a create carries must be named by the line).
+/// sets (every field a create carries must be named by the line). The runner's `inherit_env` is
+/// forced to [`RUNNER_ENV`]: the kernel writes it over what the master names.
 ///
 /// # Errors
 /// As [`worker_pair`].
@@ -238,7 +243,7 @@ pub fn master_lines(bk: &Backend, ctx: u64) -> Result<Map<String, Value>> {
     );
     what.insert(
         "exec_bridge.tools".into(),
-        json!({"cwd": "*", "inherit_env": "*", "allowed": "*"}),
+        json!({"cwd": "*", "inherit_env": RUNNER_ENV, "allowed": "*"}),
     );
     let mut out = key_line(bk, ctx)?;
     out.insert(
@@ -771,6 +776,14 @@ mod tests {
             provider_can(&bk, 4096).unwrap()
         );
         assert_eq!(create["what"]["exec_bridge.tools"]["allowed"], "*");
+        // the runner's environment is the recipe's, whatever the master names
+        assert_eq!(
+            create["what"]["exec_bridge.tools"]["inherit_env"],
+            json!(["PATH", "HOME"])
+        );
+        assert!(master_prompt(&PromptSpec::new(1, "m", "/q")).contains(
+            r#"handler_module `exec_bridge.tools`, cwd `/q/<task>`, inherit_env ["PATH", "HOME"]"#
+        ));
         // a keyed plug hands the key line down: the chat above the provider carries it
         let mut keyed = Backend::new("vllm", "vllm_backend.tools", "m");
         keyed.key_ref = Some("vllm".into());

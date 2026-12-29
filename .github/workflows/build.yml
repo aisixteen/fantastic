@@ -504,6 +504,8 @@ jobs:
   # time is a third, and parallel jobs cost nothing on a public repo.
   # `needs: binaries` orders a call that builds AND tests; in a call that only
   # tests, `binaries` is skipped, and only a failed or cancelled run stops this.
+  # On Linux the run is in a rootless podman container (`e2e/in-container.sh`,
+  # #837): what a test finds there is the system's own, under /usr and /opt.
   e2e:
     if: inputs.e2e && !cancelled() && !failure() && needs.plan.outputs.e2e != '[]'
     needs: [plan, binaries]
@@ -522,10 +524,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: Set-MpPreference -DisableRealtimeMonitoring $true
+      # Linux takes the system's python3-pytest (the apt step): the container has no
+      # tool cache
       - uses: actions/setup-python@v6
+        if: runner.os != 'Linux'
         with:
           python-version: "3.12"
       - name: pytest (the coding exercises' suites run python3 -m pytest)
+        if: runner.os != 'Linux'
         run: python3 -m pip install --quiet pytest
       - uses: actions/setup-node@v7
         with:
@@ -534,7 +540,8 @@ jobs:
         id: chrome
         # (Chrome for Testing, as setup-chrome installs it, never answers CDP on
         # the macOS image.) Ubuntu 24.04 forbids the unprivileged user namespaces
-        # Chrome's sandbox is built on: allowed here, so the sandbox stays ON.
+        # Chrome's sandbox is built on, and rootless podman: allowed here, so the
+        # sandbox stays ON.
         run: |
           case "$RUNNER_OS" in
             Linux)
@@ -550,10 +557,10 @@ jobs:
       - uses: browser-actions/setup-chrome@v2
         if: runner.os == 'Windows'
         id: cft
-      - name: apt packages (ffmpeg; WebKitGTK's driver for E88)
+      - name: apt packages (ffmpeg; WebKitGTK's driver for E88; on Linux pytest and podman too)
         run: |
           case "$RUNNER_OS" in
-            Linux) sudo apt-get update -q && sudo apt-get install -y -q ffmpeg webkit2gtk-driver xvfb ;;
+            Linux) sudo apt-get update -q && sudo apt-get install -y -q ffmpeg webkit2gtk-driver xvfb python3-pytest podman ;;
             macOS) brew install ffmpeg ;;
             Windows) choco install ffmpeg --no-progress -y ;;
           esac
@@ -567,8 +574,20 @@ jobs:
           ls -l dist/e2e
       - uses: dtolnay/rust-toolchain@stable
         if: ${{ !cancelled() }}
+      - name: e2e (model-free), in a container (Linux)
+        # the container holds neither cargo nor the sources: the program is built first
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          CHROME: ${{ steps.chrome.outputs.path }}
+          # under e2e/runs, which in the container is the run's own folder
+          E2E_TUI_FRAMES: ${{ github.workspace }}/e2e/runs/tui-frames
+          E2E_ARTIFACTS: ${{ github.workspace }}/dist/e2e
+          E2E_PROFILE: ${{ inputs.profile }}
+        run: |
+          cargo build --manifest-path e2e/Cargo.toml --locked --quiet
+          e2e/in-container.sh --no-model --lanes ${{ matrix.lanes }} --shard ${{ matrix.shard }}/3
       - name: e2e (model-free)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
         env:
           CHROME: ${{ steps.chrome.outputs.path || steps.cft.outputs.chrome-path }}
           E2E_TUI_FRAMES: ${{ github.workspace }}/e2e/runs/tui-frames
@@ -576,9 +595,11 @@ jobs:
           E2E_PROFILE: ${{ inputs.profile }}
         run: cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- --no-model --lanes ${{ matrix.lanes }} --shard ${{ matrix.shard }}/3
       - name: the failures' logs, here
+        # a run in the container writes under e2e/runs/container-<stamp>/e2e/
         if: failure()
         run: |
-          for summary in e2e/runs/*/SUMMARY.txt; do
+          shopt -s nullglob
+          for summary in e2e/runs/*/SUMMARY.txt e2e/runs/container-*/e2e/*/SUMMARY.txt; do
             dir="$(dirname "$summary")"
             grep -v "^pass" "$summary" | cut -f2 | while read -r name; do
               log="$dir/$(printf '%s' "$name" | tr ':' '@').log"
@@ -592,9 +613,15 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: e2e-runs-${{ matrix.os }}-${{ matrix.shard }}
-          # the logs, not the runs' project dirs and browser profiles (~500 MB)
+          # the logs, not the runs' project dirs and browser profiles (~500 MB). A run in
+          # the container has the browser tests' files under e2e/runs too
           path: |
             e2e/runs/
+            !e2e/runs/container-*/canvas/**
+            e2e/runs/container-*/canvas/**/*.log
+            e2e/runs/container-*/canvas/**/*.txt
+            e2e/runs/container-*/canvas/**/*.json
+            e2e/runs/container-*/canvas/**/*.html
             src/tui/e2e/runs/**/*.log
             src/tui/e2e/runs/**/*.txt
             src/tui/e2e/runs/**/*.json

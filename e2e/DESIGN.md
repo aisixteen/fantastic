@@ -177,7 +177,8 @@ A run with a model prints one more table, before the final one (#1284): what eac
   - per run: `E2E_EXCLUDE_RUNTIME`;
   - from `E2E_ARTIFACTS`: `FANTASTIC_BIN`, `FANTASTIC_TUI_RIG`, `FANTASTIC_EMBEDDER`.
 - Each kernel is staged once per run, with `scripts/build/rust.sh` (the release recipe),
-  or taken from `E2E_ARTIFACTS`.
+  or taken from `E2E_ARTIFACTS`. A product's kernel is built once per run by its own command, or
+  is the file of its name in `E2E_ARTIFACTS`.
 
 ## Async only
 

@@ -192,6 +192,10 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- build --out /tmp/e2e-art --
 E2E_ARTIFACTS=/tmp/e2e-art E2E_PROFILE=release cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model
 ```
 
+Another repo's harness (`Kernel::Product`) takes its own program the same way: with
+`E2E_ARTIFACTS` it builds nothing and runs the file of that program's name in `<dir>`, and refuses
+to run without it.
+
 The kernels are staged under `e2e/dist/` with the `scenario-probes` feature (the
 probe bundles such as `user_probe.tools` live only there), and a stamp newer than the
 sources skips restaging. A kernel built by hand (`scripts/build/rust.sh` without that
@@ -203,7 +207,7 @@ kernel": delete `e2e/dist` and the next run restages.
 `e2e/in-container.sh` starts the built program in a rootless podman container (#1286), so a
 test, and a model that drives one, sees neither this machine's home folder, nor its other files,
 nor the sources of the tests. It needs Linux, an ordinary user and podman 4 or later. It builds
-and downloads nothing, so build first. The free tests:
+and downloads nothing, so build first. CI runs the free tests on Linux this way (#837). By hand:
 
 ```sh
 cargo build --manifest-path e2e/Cargo.toml --locked
@@ -233,7 +237,10 @@ There is no image: the root is made for the run, from this machine.
 | `e2e/dist`, `src/target` there | in memory | the kernel is unpacked in the one, a lock file is in the other |
 
 The copy holds each test's `test.yaml`, `kernel.yaml` and `scenario.yaml`, `scenarios/`,
-`ui_registry.yaml`, `backends/*.json`, and the few product files a probe loads. It has no
+`ui_registry.yaml`, `backends/*.json`, and the few product files a probe loads. In the three
+yamls of a test the comment lines are left out and the `title` is the test's `id`
+(`in-container.awk`), so they do not say in words what is checked; a scenario's `task`, `expect`
+and `script` are there, because the runner reads them from it. The copy has no
 `probe.rs`, no `case.rs`, no test's README and no `.git`. Two paid tests also read a third-party
 checkout under `tmp/repos/`, mounted when it is there. A probe that starts to read another file of
 the repo needs it added to the script.
@@ -245,14 +252,20 @@ container, because this machine's `/usr` must not be relabelled.
 
 Only the variables listed in the script are passed: the plug's (`BACKEND`, the model, endpoint,
 key, caching and price variables above), `E2E_PROFILE`, `LANES`, `E2E_CHROME_LANES`, `CHROME`,
-and the settings single tests read (`MAX_GROUPS`, `EXERCISES`, `LOAD_N`, …). They are passed by
+`E2E_TUI_FRAMES`, and the settings single tests read (`MAX_GROUPS`, `EXERCISES`, `LOAD_N`, …). They are passed by
 name, so a key is on no command line and in no output; podman keeps it in its own storage, under
 your user, until the container is removed. Proxy variables are not passed. `HOME`, `PATH`,
 `LANG`, `SHELL` and `E2E_ARTIFACTS` are the container's own.
 
+- **The model key** is in the program's environment, and so in each kernel's. An agent that a
+  model drives is seeded with the names it needs (`inherit_env: ["PATH", "HOME"]`), never with
+  `["*"]`: a unit in `src/suite.rs` reads the sources for it.
 - **A model server** has to be reachable from the container, whose `127.0.0.1` is its own: a
   server that listens only on this machine's loopback is not reached.
 - **`VLLM_API_KEY_FILE`** names a file the container does not have: use `VLLM_API_KEY`.
+- **`E2E_TUI_FRAMES`** (a folder to keep the shell's frames in) has to be under the repo's
+  `e2e/runs/`, the one place that can be written: the frames are then in the run's folder, under
+  `e2e/`.
 - **A tool outside `/usr` and `/opt`** is not there: `CHROME` has to name a file below them, and
   the coding tests need `pytest` in the system's Python.
 
