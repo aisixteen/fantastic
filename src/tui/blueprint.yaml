@@ -227,7 +227,7 @@ agents:
             ollama_backend.tools: &ollama_backend {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", num_ctx: "*", caching: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*"}
             openai_backend.tools: &openai_backend {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", caching: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*"}
             responses_backend.tools: &responses_backend {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", caching: "*", sampling: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*"}
-            py_agent.tools: &py_agent {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", exec_bridge_id: "*", file_bridge_id: "*", starter: "*", display_name: "*", delete_lock: "*"}
+            py_agent.tools: {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", exec_bridge_id: "*", file_bridge_id: "*", starter: "*", display_name: "*", delete_lock: "*", can: "*"}
             mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
             canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
             view_group.tools: {layout: "*", display_name: "*", delete_lock: "*"}
@@ -280,7 +280,20 @@ agents:
                 ollama_backend.tools: *ollama_backend
                 openai_backend.tools: *openai_backend
                 responses_backend.tools: *responses_backend
-                py_agent.tools: *py_agent
+                # `can`: the cap of the line its file agent, made with it, gets forced (above); the
+                # program itself calls as its exec agent, which holds none of it
+                py_agent.tools:
+                  command: "*"
+                  args: "*"
+                  verbs: "*"
+                  renderer: "*"
+                  folder: "*"
+                  exec_bridge_id: "*"
+                  file_bridge_id: "*"
+                  starter: "*"
+                  display_name: "*"
+                  delete_lock: "*"
+                  can: {files: {call: [list, read, watch_path, unwatch_path, watch, read_stream]}}
                 mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
                 canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
                 view_group.tools: {layout: "*", display_name: "*", delete_lock: "*"}
@@ -388,7 +401,7 @@ agents:
             ollama_backend.tools: {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", num_ctx: "*", caching: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
             openai_backend.tools: {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", caching: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
             responses_backend.tools: {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", caching: "*", sampling: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
-            py_agent.tools: {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", exec_bridge_id: "*", file_bridge_id: "*", starter: "*", display_name: "*", delete_lock: "*"}
+            py_agent.tools: {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", exec_bridge_id: "*", file_bridge_id: "*", starter: "*", display_name: "*", delete_lock: "*", can: "*"}
             mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*", can: "*"}
             canvas.tools: {main: false, display_name: "*", delete_lock: "*", memory_store_id: "*", sidebar_id: "*", programs_id: "*", files_id: "*", skin_id: "*", background_id: "*", web_id: "*", can: "*"}
             view_group.tools: {layout: "*", display_name: "*", delete_lock: "*", can: "*"}
