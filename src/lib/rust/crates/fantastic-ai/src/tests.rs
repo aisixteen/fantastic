@@ -6937,6 +6937,87 @@ async fn an_instant_answer_wakes_the_asker_once() {
     );
 }
 
+/// #510: an answer is in its reply ONCE. The reply the asking agent stores holds it in one
+/// field, `answer`, and so does the event an operator's inquiry ends in: a second field with
+/// the same text would be paid for by every caller, in every request after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_carries_the_answer_in_one_field() {
+    const ANSWER: &str = "SHIP-IT-510";
+    let tmp = TempDir::new().unwrap();
+    let (kernel, asker) = mk_kernel(&tmp, "inq_one_field").await;
+    let peer = add_peer(&kernel, &tmp, &asker).await;
+    let ask = call_envelope(
+        peer.as_str(),
+        json!({"type": "inquiry", "text": "ship?"}),
+        None,
+    );
+    let _a = script(
+        &asker,
+        vec![pass(ask), pass("finished"), pass("finished")],
+        Duration::ZERO,
+    );
+    let _p = script(
+        &peer,
+        vec![pass(answer_call(ANSWER)), pass(answer_call(ANSWER))],
+        Duration::ZERO,
+    );
+    let sent = |to: &AgentId, payload: Value| vec![Item::new(to.clone(), payload)];
+    let go = sent(
+        &asker,
+        json!({"type": "send", "text": "decide", "client_id": "probe"}),
+    );
+    let _ = settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(&kernel, go),
+    )
+    .await;
+    let rows = history_of(&kernel, &asker).await.expect("history");
+    let replies: Vec<&str> = rows
+        .iter()
+        .filter_map(|r| r["content"].as_str())
+        .filter(|c| c.contains(ANSWER))
+        .collect();
+    assert_eq!(replies.len(), 1, "one row holds the answer: {rows:?}");
+    let reply = replies[0];
+    assert!(reply.contains(&format!("{peer} inquiry")), "{reply}");
+    assert_eq!(reply.matches(ANSWER).count(), 1, "{reply}");
+    let body = &reply[reply.find('{').expect("the reply's body")..];
+    assert_eq!(
+        serde_json::from_str::<Value>(body).expect("the body is JSON"),
+        json!({"answer": ANSWER})
+    );
+
+    // the operator asks the same agent: the answer is an event on the agent's own inbox
+    let mut rx = rebind_backend_inbox(&kernel, &peer);
+    let question = sent(
+        &peer,
+        json!({"type": "inquiry", "text": "ship?", "reply_client_id": "cli"}),
+    );
+    let asked = settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(&kernel, question),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(asked["accepted"], json!(true), "{asked}");
+    let mut answers = Vec::new();
+    while let Some(m) = rx.try_recv() {
+        let p = m.into_payload();
+        if p["type"] == "inquiry_answer" {
+            answers.push(p);
+        }
+    }
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    assert_eq!(answers[0]["answer"], json!(ANSWER));
+    assert_eq!(
+        answers[0].to_string().matches(ANSWER).count(),
+        1,
+        "{}",
+        answers[0]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_inquiry_is_accepted_and_answered_later_under_its_pid() {
     let (_tmp, a, r) = inquiry_round("inq_async", vec![answer_call("ship it")]).await;

@@ -332,6 +332,42 @@ test("a live thought streams into its entry and is summed up with its time at it
   assert.equal(vm.entries.value[1].notSent.value, "stopped", "an aborted text is marked not sent");
 });
 
+// a call the model writes in its own form is text to the live stream; the stored row holds it in ours
+test("the raw text of a call in the model's own form goes once its answer is stored: the words and a tool row stand, with no reload (#951)", async () => {
+  const stored = [row(1, "user", "read the notes")];
+  const { kernel, page, clock, vm } = makeChat({ history: (_, p) => ({ rows: stored.filter((r) => p.after === undefined || r.id > p.after) }) });
+  await flush();
+  const ev = (p) => kernel.emit("lead", { source: "lead", client_id: page.kept.me, ...p });
+  const settle = async () => {
+    clock.tick(300);
+    await flush();
+  };
+  // one answer: it streams `words` and the raw call, ends, and is stored with the call in our form
+  const answer = async (id, words, raw) => {
+    ev({ type: "status", phase: "thinking", detail: { send_id: `s${id}` } });
+    await settle();
+    ev({ type: "part_start", kind: "text", stream_id: `p${id}` });
+    ev({ type: "part_delta", stream_id: `p${id}`, text: `${words}\n` });
+    ev({ type: "part_delta", stream_id: `p${id}`, text: raw });
+    assert.deepEqual(shownEntries(vm).at(-1), ["msg", `${words}\n${raw}`], "the stream shows what the model writes");
+    ev({ type: "part_end", stream_id: `p${id}` });
+    ev({ type: "status", phase: "done", detail: { send_id: `s${id}`, reason: "ok" } });
+    stored.push(row(id, "assistant", `${words}\n${JSON.stringify({ name: "send", arguments: { routing: { target_id: "files" }, type: "read" } })}`, "lead"));
+    await settle();
+  };
+  const calls = () => vm.entries.value.filter((e) => e.kind === "tools").map((e) => e.calls.map((c) => `${c.target} ${c.verb}`));
+  await answer(2, "Reading them.", '<invoke name="send">\n<parameter name="type">read</parameter>\n</invoke>');
+  assert.deepEqual(shownEntries(vm), [["msg", "read the notes"], ["msg", "Reading them."], ["tools", ""]]);
+  assert.deepEqual(calls(), [["files read"]]);
+  // the next answer of the same view too: the first one's drawing is not what a fresh view owes itself
+  stored.push(row(3, "user", "[reply to 7 · files read · ↑2 · 1 of 1 in batch 2]\nok", "lead"));
+  await answer(4, "Once more.", "<tool_call>\n<function=send>\n<parameter=type>read</parameter>\n</function>\n</tool_call>");
+  assert.deepEqual(shownEntries(vm), [["msg", "read the notes"], ["msg", "Reading them."], ["tools", ""], ["msg", "Once more."], ["tools", ""]]);
+  assert.deepEqual(calls(), [["files read"], ["files read"]]);
+  assert.equal(kernel.sent("lead", "reflect").length, 1, "the view never started again");
+  vm.dispose();
+});
+
 test("a question opens a card; the answer is a message in the chat with the question's re (#1260)", async () => {
   let open = [{ re: 4, text: "which one?", kind: "single", options: ["a", { value: "b", label: "Bee" }], ts: 280 }];
   const { kernel, page, vm } = makeChat({ history: { rows: [] }, inquiries: () => ({ inquiries: open }), send: { accepted: true, re: 9 } });

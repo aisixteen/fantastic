@@ -733,6 +733,57 @@ async fn a_view_caller_is_held_to_its_path_at_the_bridge() {
     assert!(view_scope(&k, &fb, None, "read", &read("b.txt")).is_none());
 }
 
+/// #157: a view needs nothing written on its bridge. What it reaches is read from its own record,
+/// so a view that `open_view` did not make (an older one) is reused as it is, reads its own file
+/// and no other, and follows its record when its path changes. A view whose record names no path,
+/// or another bridge, reaches nothing here.
+#[tokio::test]
+async fn a_view_open_view_did_not_make_is_held_to_its_own_record() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::write(served(&tmp).join("a.txt"), "one\n").unwrap();
+    std::fs::write(served(&tmp).join("b.txt"), "two\n").unwrap();
+    for (id, own) in [
+        ("old", json!({"bridge": "fb", "path": "a.txt"})),
+        ("pathless", json!({"bridge": "fb"})),
+        ("astray", json!({"bridge": "fb2", "path": "a.txt"})),
+    ] {
+        let mut record = json!({"type": "create_agent", "parent_id": "fb", "handler_module": HANDLER_MODULE,
+            "id": id, "view": "file", "can": {"$parent": {"call": ["read"]}}});
+        for (field, v) in own.as_object().unwrap() {
+            record[field] = v.clone();
+        }
+        let made = call(&k, "kernel_state", record).await;
+        assert_eq!(made["id"], id, "{made}");
+    }
+    let again = open(&k, "file", "a.txt").await;
+    assert_eq!(
+        again,
+        json!({"id": "old", "kind": "file", "path": "a.txt", "created": false})
+    );
+    let own = call(&k, "old", json!({"type": "read"})).await;
+    assert_eq!(own["lines"][0]["text"], "one", "{own}");
+    let fb = AgentId::from("fb");
+    let refused =
+        |id: &str, path: &str| view_scope(&k, &fb, Some(&AgentId::from(id)), "read", path);
+    assert!(refused("old", "a.txt").is_none());
+    for (id, path) in [("old", "b.txt"), ("pathless", "a.txt"), ("astray", "a.txt")] {
+        let r = refused(id, path).unwrap_or_else(|| panic!("{id} reaches {path}"));
+        assert_eq!(r["reason"], "unauthorized", "{id}: {r}");
+    }
+    // moved to b.txt by its record alone: it reaches b.txt, and a.txt no more
+    let up = call(
+        &k,
+        "kernel_state",
+        json!({"type": "update_agent", "id": "old", "path": "b.txt"}),
+    )
+    .await;
+    assert_eq!(up["updated"], true, "{up}");
+    let moved = call(&k, "old", json!({"type": "read"})).await;
+    assert_eq!(moved["lines"][0]["text"], "two", "{moved}");
+    assert!(refused("old", "a.txt").is_some(), "the old path is let go");
+}
+
 /// The bridge's binary channel, called AS `caller` (the kernel's dispatch identity).
 async fn binary_as(
     k: &Arc<Kernel>,
