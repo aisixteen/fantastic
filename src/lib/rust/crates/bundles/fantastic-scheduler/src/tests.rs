@@ -39,6 +39,8 @@ struct Hits(
     Arc<Mutex<HashMap<String, Seen>>>,
     /// How many times each probe was called (`hit` or `check`), by probe agent id.
     Arc<Mutex<HashMap<String, usize>>>,
+    /// The messages still unread: `(probe, sender, payload)`.
+    Arc<Mutex<Vec<(String, String, Value)>>>,
 );
 
 impl Hits {
@@ -86,6 +88,16 @@ impl Handler for ProbeBundle {
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
+    }
+    fn unread(
+        &self,
+        agent_id: &AgentId,
+        from: &AgentId,
+        payload: &Value,
+        _kernel: &Kernel,
+    ) -> bool {
+        let one = (agent_id.to_string(), from.to_string(), payload.clone());
+        self.hits.2.lock().unwrap().contains(&one)
     }
     async fn handle(
         &self,
@@ -2682,6 +2694,66 @@ async fn a_schedule_due_while_its_fire_runs_is_skipped() {
     assert!(
         wait_for(|| hits.count("tgt") == 2, 2.5).await,
         "no fire after the first settled"
+    );
+    stop_tick(&kernel, &sch).await;
+}
+
+/// #1441: a schedule that is due while its target has not read the last message is skipped, its
+/// check too: `next_run` moves on and the run count stays. Another schedule goes on, `tick_now`
+/// still fires, and once the message is read the next slot fires.
+#[tokio::test]
+async fn a_schedule_due_while_its_message_is_unread_is_skipped() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, hits) = mk_probed(&tmp, &["tgt", "chk", "other"], None, true).await;
+    let unread = (
+        "tgt".to_string(),
+        sch.to_string(),
+        json!({"type": "hit", "block": 0.0}),
+    );
+    hits.2.lock().unwrap().push(unread.clone());
+    let yes = json!({"target": "chk", "payload": {"type": "check", "reply": {"ok": true}}});
+    let r = schedule(
+        &kernel,
+        &sch,
+        "tgt",
+        1,
+        json!({"payload": unread.2, "only_if": yes}),
+    )
+    .await;
+    let sid = r["schedule_id"].as_str().expect("an id").to_string();
+    let r = schedule(&kernel, &sch, "other", 1, json!({})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    boot(&kernel, &sch).await;
+    assert!(
+        wait_for(|| hits.count("other") >= 2, 5.0).await,
+        "the other schedule was held"
+    );
+    assert_eq!(
+        (hits.count("tgt"), hits.count("chk")),
+        (0, 0),
+        "sent or checked with its last message unread"
+    );
+    let listed = ask(&kernel, &sch, json!({"type": "list"})).await;
+    let mine = listed["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == sid.as_str())
+        .expect("the schedule")
+        .clone();
+    assert_eq!(mine["run_count"], 0, "a skipped slot is no run: {mine}");
+    let r = ask(
+        &kernel,
+        &sch,
+        json!({"type": "tick_now", "schedule_id": sid}),
+    )
+    .await;
+    assert_eq!(r["fired"], true, "{r}");
+    assert_eq!(hits.count("tgt"), 1, "tick_now fires whatever is unread");
+    hits.2.lock().unwrap().clear();
+    assert!(
+        wait_for(|| hits.count("tgt") >= 2, 3.0).await,
+        "no fire after the message was read"
     );
     stop_tick(&kernel, &sch).await;
 }

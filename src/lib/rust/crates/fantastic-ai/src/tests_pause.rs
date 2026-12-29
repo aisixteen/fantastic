@@ -58,9 +58,8 @@ impl Provider for Mock {
     ) -> Result<ProviderStream, ProviderError> {
         self.served.requests.lock().unwrap().push(messages.to_vec());
         self.served.arrived.notify_one();
-        let ev: Vec<Result<ProviderEvent, ProviderError>> = vec![Ok(ProviderEvent::Token(
-            "answer".to_string(),
-        ))];
+        let ev: Vec<Result<ProviderEvent, ProviderError>> =
+            vec![Ok(ProviderEvent::Token("answer".to_string()))];
         Ok(Box::pin(futures_util::stream::iter(ev)))
     }
     fn model(&self) -> String {
@@ -612,4 +611,29 @@ async fn a_boot_keeps_the_stored_pause_and_holds_what_arrives() {
     await_request(&served, "after-boot-probe")
         .await
         .expect("the held message never reached the model");
+}
+
+/// #1441: a chat says of a `send` whether it still holds it unread: asked by its sender, about the
+/// same text, from the moment it is stored until a pass's request took it.
+#[tokio::test]
+async fn a_message_is_unread_until_a_pass_asks_with_it() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id) = setup(&tmp, "unread").await;
+    let served = served_for(&id);
+    let job = json!({"type": "send", "client_id": "job", "text": "line one\nline two"});
+    let (me, other) = (AgentId::from("kernel_state"), AgentId::from("other"));
+    let unread = |from: &AgentId, p: &Value| crate::chat::unread(&id, from, p, &kernel);
+    assert!(!unread(&me, &job), "nothing was sent yet");
+    send(&kernel, &id, json!({"type": "pause"})).await;
+    let r =
+        fantastic_kernel::test_support::as_agent(me.clone(), send(&kernel, &id, job.clone())).await;
+    assert_eq!(r["held"], 1, "{r}");
+    assert!(unread(&me, &job), "held by the pause, it is unread");
+    assert!(!unread(&other, &job), "another sender's");
+    let mut changed = job.clone();
+    changed["text"] = json!("line two");
+    assert!(!unread(&me, &changed), "another text");
+    send(&kernel, &id, json!({"type": "resume"})).await;
+    await_request(&served, "line two").await.expect("its pass");
+    assert!(!unread(&me, &job), "a request went out with it");
 }

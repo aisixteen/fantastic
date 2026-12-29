@@ -41,6 +41,11 @@
 //! delete) is looked at again before the fire. A check that is refused or fails is recorded
 //! as a `schedule_fired` event whose `error` says so.
 //!
+//! SO IS A SCHEDULE WHOSE LAST MESSAGE IS STILL UNREAD (#1441): the ack of a chat's `send` says
+//! the message is stored, not read. While the target holds the same message of this scheduler
+//! unread (a long step, a pause, a restart), a due slot sends nothing and runs no check.
+//! `tick_now` is a person's or an agent's own order and always fires.
+//!
 //! There is no `shutdown` VERB: the tick loop is a kernel task, stopped by deleting
 //! the agent (`on_delete`) or by cancelling that task — the same two doors every
 //! other bundle's background work has.
@@ -145,6 +150,21 @@ fn in_flight(kernel: &Kernel, agent: &AgentId, schedule: &str) -> bool {
     guard(&schedulers(kernel).in_flight)
         .get(agent)
         .is_some_and(|s| s.contains(schedule))
+}
+
+/// Does the target of `sch` still hold, unread, the message this scheduler sent it for `sch`?
+fn unread(kernel: &Kernel, agent: &AgentId, sch: &Value) -> bool {
+    let Some(target) = kernel.resolve_target(&sched_target(sch)) else {
+        return false;
+    };
+    let Some(bundle) = target
+        .handler_module
+        .as_deref()
+        .and_then(|module| kernel.bundles.get(module))
+    else {
+        return false;
+    };
+    bundle.unread(&target.id, agent, &sch["payload"], kernel)
 }
 
 /// What is taken for one read-edit-write of a file, across its awaits.
@@ -656,7 +676,10 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
                 });
                 // DUE WHILE ITS LAST RUN STILL WORKS (team #447): the slot is skipped, nothing
                 // is sent and it counts as no run; the next slot looks again
-                if in_flight(&kernel, &agent_id, sch["id"].as_str().unwrap_or_default()) {
+                // ... and so is one whose last message the target has not read (#1441)
+                if in_flight(&kernel, &agent_id, sch["id"].as_str().unwrap_or_default())
+                    || unread(&kernel, &agent_id, sch)
+                {
                     skipped = true;
                     continue;
                 }

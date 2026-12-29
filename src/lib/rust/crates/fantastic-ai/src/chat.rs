@@ -122,6 +122,14 @@ pub async fn on_delete(agent_id: &AgentId, kernel: &Arc<Kernel>) {
     });
 }
 
+/// Does this chat still hold, unread, the `send` that `from` made with `payload`?
+pub fn unread(agent_id: &AgentId, from: &AgentId, payload: &Value, kernel: &Kernel) -> bool {
+    payload["type"] == "send"
+        && payload["text"]
+            .as_str()
+            .is_some_and(|text| crate::life::unread_from(kernel, agent_id, from, text))
+}
+
 /// A cancel of one of this chat's tasks: a pass is none, and the cancel of its
 /// request ends it through the request's settle.
 ///
@@ -179,6 +187,15 @@ pub(crate) mod test_chat {
         ) -> Result<(), BundleError> {
             on_delete(agent_id, kernel).await;
             Ok(())
+        }
+        fn unread(
+            &self,
+            agent_id: &AgentId,
+            from: &AgentId,
+            payload: &Value,
+            kernel: &Kernel,
+        ) -> bool {
+            unread(agent_id, from, payload, kernel)
         }
         async fn on_cancel(
             &self,
