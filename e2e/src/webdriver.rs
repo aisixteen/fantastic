@@ -320,6 +320,18 @@ impl Session {
         .await
     }
 
+    /// [`Self::js`] for a `script` that only reads the page: like a GET, it is sent once more when
+    /// it reached no one ([`req`]).
+    ///
+    /// # Errors
+    /// The command failed or the script threw.
+    pub async fn read(&self, script: &str) -> crate::Result<Value> {
+        match self.js(script, &[]).await {
+            Err(e) if reached_no_one(e.as_ref()) => self.js(script, &[]).await,
+            r => r,
+        }
+    }
+
     /// `return await (expr)`: an expression's value, a promise awaited. A script that threw is
     /// an error naming `expr`.
     ///
@@ -824,6 +836,33 @@ mod tests {
                 && resendable("POST", "/session")
                 && !resendable("POST", "/session/x/execute/sync")
         );
+    }
+
+    #[tokio::test]
+    async fn a_script_that_only_reads_is_sent_once_more_when_it_reached_no_one() {
+        let start = || {
+            reply(
+                "200 OK",
+                r#"{"value":{"sessionId":"s1","capabilities":{}}}"#,
+            )
+        };
+        let (port, h) = serve(vec![
+            start(),
+            String::new(),
+            reply("200 OK", r#"{"value":true}"#),
+        ])
+        .await;
+        let mut s = Session::new(port);
+        s.start(json!({})).await.unwrap();
+        assert_eq!(s.read("return true").await.unwrap(), json!(true));
+        let seen = h.await.unwrap();
+        assert!(seen[2].starts_with("POST /session/s1/execute/sync HTTP/1.1"));
+        // an answer, a refusal too, is the answer: it is not asked again
+        let (port, h) = serve(vec![start(), reply("500 Error", r#"{"value":"thrown"}"#)]).await;
+        let mut s = Session::new(port);
+        s.start(json!({})).await.unwrap();
+        assert!(s.read("return x").await.is_err());
+        assert_eq!(h.await.unwrap().len(), 2);
     }
 
     #[tokio::test]

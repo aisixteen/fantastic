@@ -1,6 +1,6 @@
 # Test coverage of the closed issues
 
-Purpose: every closed issue of `aisixteen/fantastic` maps to the tests that prove its behaviour on `main`, so a later change, rewrite or merge cannot silently undo it (issue #351). Rebuilt 2026-12-10 (#919) against `main` at `4a0342bb6`, for the 311 closed issues numbered 45 to 989; extended 2026-12-11 against `main` at `fc8bf19a4` to the 322 closed issues numbered 45 to 1023, with every `missing` row checked by hand. A row names only a test whose name resolves in a file on `main` and an e2e folder that exists on `main`. The rows still `missing` are listed in the gap list at the end. #351 step 3 (2026-12-11) added unit tests for 13 of the 19 `missing` rows and moved 5 to `not on main`. Extended 2026-12-12 with the 14 issues closed since, against main at cb0917f87. Extended 2026-12-29 with the 121 closed issues that had no row, against `main` at `004106cd6`: 533 rows.
+Purpose: every closed issue of `aisixteen/fantastic` maps to the tests that prove its behaviour on `main`, so a later change, rewrite or merge cannot silently undo it (issue #351). Rebuilt 2026-12-10 (#919) against `main` at `4a0342bb6`, for the 311 closed issues numbered 45 to 989; extended 2026-12-11 against `main` at `fc8bf19a4` to the 322 closed issues numbered 45 to 1023, with every `missing` row checked by hand. A row names only a test whose name resolves in a file on `main` and an e2e folder that exists on `main`. The rows still `missing` are listed in the gap list at the end. #351 step 3 (2026-12-11) added unit tests for 13 of the 19 `missing` rows and moved 5 to `not on main`. Extended 2026-12-12 with the 14 issues closed since, against main at cb0917f87. Extended 2026-12-29 with the 121 closed issues that had no row, against `main` at `004106cd6`, and #351 itself: 534 rows.
 
 Update rule: when an issue closes, add or update its row in the same PR. A row names only tests that exist on `main`; never write a test name from memory.
 
@@ -553,6 +553,7 @@ Every name in the table was checked against an inventory of the `#[test]` / `#[t
 | #1438 | of two changes of one cell made at the same moment the page is told the newer one last | fix/view-switch-click | `the_last_news_of_a_cell_is_the_cell_as_it_is` in `src/tui/bundles/fantastic-canvas/src/tests.rs` | `src/tui/e2e/tests/canvas/E90_tree_drag` | covered |
 | #1439 | the page keeps the older of two quick changes (a second ticket for #1438) | none found | n/a | n/a (closed as not planned) | not on main |
 | #1441 | a job sends nothing while the target has not read its last message: a long step, a pause, a restart; `tick_now` always fires | fix/job-one-unread | `a_schedule_due_while_its_message_is_unread_is_skipped` in `src/lib/rust/crates/bundles/fantastic-scheduler/src/tests.rs`<br>`a_message_is_unread_until_a_pass_asks_with_it` in `src/lib/rust/crates/fantastic-ai/src/tests_pause.rs` | `e2e/tests/kernel/E112_scheduler_restart` | covered |
+| #351 | every closed issue has a row here naming the tests that prove it; a row that says missing, or names a test that is gone, fails the check; the line coverage per crate and the code no unit reaches are recorded | docs/coverage-numbers | `every_row_has_a_known_status_none_is_missing_and_an_accepted_row_has_a_gap_line`, `named_unit_tests_exist`, `named_e2e_folders_exist` in `src/tui/tests/coverage_doc.rs` | n/a (documentation and its check) | units only |
 | #1443 | an app whose port another program holds is told so, instead of naming that program's page | fix/terminal-task-env | `boot_kernel_boots_and_stops_a_folder_in_process` in `src/tui/tests/boot_kernel_public.rs`<br>`a_free_port_is_none_the_system_hands_out_itself` in `e2e/src/host.rs` | n/a (the port is picked and then taken by chance; the unit holds it) | units only |
 | #1320 | provider retries, limits and settings: a stated `Retry-After` is waited out up to 120 s; an answer cut at the output limit runs its finished call or fails with its text kept; a chat with no model says so | integ/wave3-1227 | `a_stated_wait_longer_than_the_backoff_is_waited_out`, `a_stated_wait_over_the_limit_fails_the_pass_at_once`, `a_stop_during_a_stated_wait_ends_the_pass_at_once` in `src/lib/rust/crates/fantastic-ai/src/tests_retries.rs`<br>`a_cut_answer_runs_its_finished_call_and_the_agent_goes_on`, `a_cut_answer_that_dispatched_nothing_fails_and_keeps_its_text` in `src/lib/rust/crates/fantastic-ai/src/tests_pass_retry.rs`<br>`a_cut_answers_text_reaches_the_chat_with_the_failed_reply`, `a_no_model_refusal_says_the_records_model_is_not_used` in `src/lib/rust/crates/fantastic-ai/src/tests_remote_provider.rs`<br>`status_says_no_model_after_a_pass_ended_for_want_of_one_until_one_is_set` in `src/lib/rust/crates/fantastic-ai/src/tests_keep.rs` | `e2e/tests/kernel/E137_failed_pass_retry` (4)<br>`e2e/tests/kernel/E150_chat_provider_split` (5)<br>`src/tui/e2e/tests/canvas/E350_chat_cut_answer` | covered |
 | #1321 | every provider keeps its usage totals across a restart; `reset` zeroes them; a file that cannot be read is an error and is never overwritten; a request costs the same in the provider's `usage` and on the chat's row | integ/wave3-1227, integ/duet-b12 | `a_restart_keeps_the_counts_and_shows_its_own_apart`, `an_unreported_cache_count_stays_unknown_after_a_restart`, `answers_that_end_together_all_reach_the_file`, `a_reset_zeroes_the_file_too`, `an_unreadable_file_is_an_error_and_is_never_overwritten` in `src/lib/rust/crates/fantastic-ai/src/usage.rs`<br>`a_reset_zeroes_the_usage_file_too` in `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/tests.rs`<br>`a_request_costs_the_same_in_the_usage_and_in_the_chat` in `src/lib/rust/crates/fantastic-ai/src/usage.rs` | `e2e/tests/kernel/E136_sqlite_history_restart` (usage) | covered |
@@ -578,55 +579,59 @@ Copied from #351. Ticked only where the missing test was verified on `main`; #11
 
 ## Unit coverage per crate and package
 
-Measured 2026-12-18 with `scripts/coverage/llvm-cov.sh` (`cargo llvm-cov --summary-only`, debug, Linux rig) at the head of this branch. Lines and branches per crate; `n/a` = no branch data (branch coverage needs nightly).
+Measured 2026-12-29 with `scripts/coverage/llvm-cov.sh` (`cargo llvm-cov --summary-only`, debug, Linux rig) at `6e55c2ab9`. Lines and branches per crate; `n/a` = no branch data (branch coverage needs nightly).
+
+The canvas page's JavaScript is measured with Node's own coverage (`--experimental-test-coverage`, its `tests/` left out), so no package is installed for it.
 
 | unit | line coverage | branch coverage |
 |---|---|---|
-| Rust `fantastic-bundle` | 83.41% | n/a |
-| Rust `fantastic-cli` | 98.03% | n/a |
-| Rust `fantastic-io-bridge` | 79.74% | n/a |
-| Rust `fantastic-kernel` | 89.12% | n/a |
-| Rust `fantastic-ai-core` | 53.69% | n/a |
-| Rust `fantastic-anthropic-backend` | 94.35% | n/a |
-| Rust `fantastic-bridge` | 91.65% | n/a |
-| Rust `fantastic-core` | 92.6% | n/a |
-| Rust `fantastic-credential-store` | 73.36% | n/a |
-| Rust `fantastic-exec-bridge` | 94.98% | n/a |
-| Rust `fantastic-file` | 96.82% | n/a |
-| Rust `fantastic-mcp-client` | 79.98% | n/a |
-| Rust `fantastic-ollama-backend` | 97.51% | n/a |
-| Rust `fantastic-py-agent` | 92.37% | n/a |
-| Rust `fantastic-ram-store` | 85.43% | n/a |
-| Rust `fantastic-responses-backend` | 88.63% | n/a |
-| Rust `fantastic-scenario-probes` | 74.01% | n/a |
-| Rust `fantastic-scheduler` | 92.9% | n/a |
-| Rust `fantastic-sqlite-store` | 87.84% | n/a |
-| Rust `fantastic-static-loader` | 96.19% | n/a |
-| Rust `fantastic-vllm-backend` | 94.66% | n/a |
-| Rust `fantastic-web` | 90.54% | n/a |
-| Rust `fantastic-web-rest` | 64% | n/a |
-| Rust `fantastic-web-ws` | 79.31% | n/a |
-| Rust `fantastic-home` | 96.04% | n/a |
-| Rust `fantastic-canvas-page` | 80.48% | n/a |
-| Rust `fantastic-user` | 80.63% | n/a |
-| Rust `fantastic-user-home-store` | 93.15% | n/a |
-| Rust `fantastic-web-mcp` | 84.6% | n/a |
-| Rust `fantastic-ai` | 96.18% | n/a |
-| Rust `fantastic-exec` | 2.06% | n/a |
-| Rust `fantastic-fs` | 63.64% | n/a |
-| Rust `fantastic-mail` | 81.81% | n/a |
-| Rust `fantastic-memory-rows` | 0% | n/a |
-| Rust `fantastic-openai-backend` | 89.14% | n/a |
-| Rust `fantastic-ratatui` | 89.39% | n/a |
-| Rust `fantastic-stdio-backend` | 91.23% | n/a |
-| Rust `fantastic-agents` | 94.89% | n/a |
-| Rust `fantastic-canvas` | 73.43% | n/a |
-| Rust `fantastic-host` | 79.39% | n/a |
-| Rust `fantastic-kernels` | 85.77% | n/a |
-| Rust `fantastic-sidebar` | 87.77% | n/a |
-| Rust `fantastic-tui` | 75.58% | n/a |
-| Rust `fantastic-view-group` | 86.29% | n/a |
-| TS canvas (`c8`) | not yet measured | not yet measured |
+| Rust `fantastic-bundle` | 88.36% | n/a |
+| Rust `fantastic-cli` | 97.14% | n/a |
+| Rust `fantastic-io-bridge` | 94.01% | n/a |
+| Rust `fantastic-kernel` | 92.49% | n/a |
+| Rust `fantastic-ai-core` | 67.66% | n/a |
+| Rust `fantastic-anthropic-backend` | 94.48% | n/a |
+| Rust `fantastic-bridge` | 94.93% | n/a |
+| Rust `fantastic-core` | 93.84% | n/a |
+| Rust `fantastic-credential-store` | 78.48% | n/a |
+| Rust `fantastic-exec-bridge` | 95.83% | n/a |
+| Rust `fantastic-file` | 97.81% | n/a |
+| Rust `fantastic-mcp-client` | 93.63% | n/a |
+| Rust `fantastic-ollama-backend` | 97.42% | n/a |
+| Rust `fantastic-py-agent` | 94.26% | n/a |
+| Rust `fantastic-ram-store` | 87.4% | n/a |
+| Rust `fantastic-responses-backend` | 90.97% | n/a |
+| Rust `fantastic-scenario-probes` | 89.64% | n/a |
+| Rust `fantastic-scheduler` | 93.95% | n/a |
+| Rust `fantastic-sqlite-store` | 95.46% | n/a |
+| Rust `fantastic-static-loader` | 98.1% | n/a |
+| Rust `fantastic-vllm-backend` | 94.44% | n/a |
+| Rust `fantastic-web` | 92.22% | n/a |
+| Rust `fantastic-web-rest` | 88% | n/a |
+| Rust `fantastic-web-ws` | 71.88% | n/a |
+| Rust `fantastic-home` | 96.89% | n/a |
+| Rust `fantastic-canvas-page` | 89.98% | n/a |
+| Rust `fantastic-user-home-store` | 99.32% | n/a |
+| Rust `fantastic-web-mcp` | 91.09% | n/a |
+| Rust `fantastic-ai` | 96.96% | n/a |
+| Rust `fantastic-exec` | 57.34% | n/a |
+| Rust `fantastic-fs` | 85.44% | n/a |
+| Rust `fantastic-mail` | 89.85% | n/a |
+| Rust `fantastic-memory-rows` | 74.23% | n/a |
+| Rust `fantastic-openai-backend` | 93.26% | n/a |
+| Rust `fantastic-ratatui` | 95.01% | n/a |
+| Rust `fantastic-stdio-backend` | 90.57% | n/a |
+| Rust `fantastic-agents` | 97.47% | n/a |
+| Rust `fantastic-canvas` | 97% | n/a |
+| Rust `fantastic-host` | 84.34% | n/a |
+| Rust `fantastic-kernels` | 92.84% | n/a |
+| Rust `fantastic-sidebar` | 88.32% | n/a |
+| Rust `fantastic-tui` | 90.77% | n/a |
+| Rust `fantastic-view-group` | 84.51% | n/a |
+| Rust `fantastic-background` | 90.79% | n/a |
+| Rust `fantastic-skin` | 80.95% | n/a |
+| Rust `fantastic-tui-channel` | 66.37% | n/a |
+| JS canvas page | 78.41% | 88.39% |
 
 ## Unreached public functions, verb handlers and error paths
 
