@@ -13,7 +13,7 @@ The script is the call sequence E160 asks a model to find:
 2. `kernel` `create_agent` of a `py_agent` (`handler_module` `py_agent.tools`) under the
    AI, the program on the record (`command`, `args`, `folder`, `verbs` as `{doc,
    schema}`), `file_bridge_id` `bundles`, and in its `agents` the exec agent that runs it,
-   whose one line lets it answer `sha`: the AI's `create` line on itself names both
+   whose one line lets it answer `sha`; its own `can` is `list` on `bundles`: the AI's `create` line on itself names both
    bundles, and the new agents are in its tree (position);
 3. `kernel` `update_agent` of the AI's own `can`, widened with a line on `sha`:
    refused, `not_allowed` naming `can` (an agent never writes its own `can`);

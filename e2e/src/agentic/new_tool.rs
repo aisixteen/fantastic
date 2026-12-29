@@ -766,7 +766,8 @@ pub const NEW_EXEC: &str = "sha_exec";
 /// The py_agent settings the script puts on the record, running the interpreter `py`:
 /// `command`, `args`, `verbs` (`{doc, schema}`), its `folder` under the file agent
 /// [`BUNDLES`], and the exec agent that runs it, made with it: the program's folder, the
-/// PATH it inherits, and the one line that lets it answer its parent.
+/// PATH it inherits, and the one line that lets it answer its parent. Its own one line is
+/// the `list` of that file agent, which the AI holds and hands out.
 #[must_use]
 pub fn settings(py: &str) -> Value {
     json!({
@@ -779,6 +780,8 @@ pub fn settings(py: &str) -> Value {
         "folder": FOLDER,
         "file_bridge_id": BUNDLES,
         "exec_bridge_id": NEW_EXEC,
+        // the shared file agent is not below it: the one line it needs there
+        "can": {BUNDLES: {"call": ["list"]}},
         "agents": [{"id": NEW_EXEC, "handler_module": "exec_bridge.tools", "cwd": folder_path(),
                     "allowed": [".*"], "inherit_env": ["PATH"],
                     "can": {NEW: {"call": ["result"]}}}]
@@ -902,7 +905,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
                 .join("\n")
         ),
         // 2 · the program made live: a py_agent UNDER the AI, its settings on the record,
-        // no line field: its tree, reached by position
+        // its one line on the file agent it shares; the AI reaches it by position
         create_call(&py),
         // 3 · the AI widening its OWN can: refused (`not_allowed` naming `can`)
         call(
