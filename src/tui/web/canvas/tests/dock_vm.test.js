@@ -189,6 +189,127 @@ test("a group's own view: its reflect, then each layout event; an edit is its `l
   assert.equal(kernel.watching("g1"), 0);
 });
 
+// AN EDIT OF THIS PAGE AND THE GROUP'S NEWS ABOUT IT (#1423): the group answers `layout` and says it on its inbox too;
+// what it says of an older edit comes after a newer one was made. The test settles the calls, in each order.
+const picked = (active) => ({ ...tabs(["a", "b", "c"]), active });
+const ownView = () => {
+  const kernel = fakeKernel();
+  const page = fakePage();
+  const g = new GroupVM({ agent: fakeAgent(kernel, "g1"), reflect: { layout: picked(0) }, onReconnect: page.onReconnect });
+  const says = (layout) => kernel.emit("g1", { type: "layout", layout });
+  const answers = async (type, value) => {
+    kernel.resolve(type, value);
+    await flush();
+  };
+  return { kernel, page, g, says, answers, reads: () => kernel.sent("g1", "reflect").length };
+};
+
+test("two edits: the news of the first does not bring it back, in whatever order the events and the answers come", async () => {
+  const event = (n) => ({ says }) => says(picked(n));
+  const answer = (n) => ({ answers }) => answers("layout", { layout: picked(n), alone: false });
+  const orders = {
+    "both events, both answers": [event(1), event(2), answer(1), answer(2)],
+    "each event with its answer": [event(1), answer(1), event(2), answer(2)],
+    "the answers alone": [answer(1), answer(2)],
+    "an event of the first, then the answers": [event(1), answer(1), answer(2)],
+  };
+  for (const [order, steps] of Object.entries(orders)) {
+    const v = ownView();
+    v.g.edit(picked(1));
+    v.g.edit(picked(2));
+    assert.equal(v.g.tree.value.active, 2, `${order}: the last pick shows at once`);
+    for (const [i, step] of steps.entries()) {
+      await step(v);
+      assert.equal(v.g.tree.value.active, 2, `${order}: after step ${i + 1}`);
+    }
+    assert.deepEqual(v.kernel.sent("g1", "layout").map((p) => p.layout.active), [1, 2], "each edit is told to the group");
+  }
+});
+
+test("a reflect asked before an edit does not replace it: it is read again, and that answer is taken", async () => {
+  for (const editFirst of [false, true]) {
+    const { page, g, answers, reads } = ownView();
+    page.reconnect();
+    g.edit(picked(1));
+    const order = editFirst ? ["layout", "reflect"] : ["reflect", "layout"];
+    for (const type of order) {
+      await answers(type, { layout: picked(type === "layout" ? 1 : 0) });
+      assert.equal(g.tree.value.active, 1, `after the ${type}, the edit answered ${editFirst ? "before" : "after"} the reflect`);
+    }
+    assert.equal(reads(), 2, "read again once the edit is answered");
+    await answers("reflect", { layout: picked(2) });
+    assert.equal(g.tree.value.active, 2);
+  }
+});
+
+test("a reconnect while an edit is unanswered: the group is read once it is answered", async () => {
+  const { page, g, answers, reads } = ownView();
+  g.edit(picked(1));
+  page.reconnect();
+  await answers("layout", { layout: picked(1) });
+  assert.equal(g.tree.value.active, 1);
+  assert.equal(reads(), 1);
+  await answers("reflect", { layout: picked(2) });
+  assert.equal(g.tree.value.active, 2);
+});
+
+test("a change by someone else is shown: at once after the edit was answered, with the answer when it came before it", async () => {
+  const { g, says, answers } = ownView();
+  g.edit(picked(1));
+  says(picked(1));
+  says(tabs(["c", "a"]));
+  assert.equal(g.tree.value.active, 1, "the edit is unanswered: the page's own tree stays");
+  await answers("layout", { layout: picked(1) });
+  assert.deepEqual(members(g.tree.value), ["c", "a"], "it came after the edit's own event, so it is the newer");
+  says(tabs(["b", "a"]));
+  assert.deepEqual(members(g.tree.value), ["b", "a"]);
+});
+
+test("a read overtaken by an event is read again, not drawn over it", async () => {
+  const { page, g, says, answers, reads } = ownView();
+  page.reconnect();
+  says(picked(2));
+  await answers("reflect", { layout: picked(0) });
+  assert.equal(g.tree.value.active, 2);
+  assert.equal(reads(), 2);
+  await answers("reflect", { layout: picked(2) });
+  assert.equal(g.tree.value.active, 2);
+  assert.equal(reads(), 2, "no news came meanwhile: that answer is the last");
+});
+
+test("an edit that is refused, or cut off with the socket, goes back to what the group last said", async () => {
+  const refusals = { refused: { error: "no", reason: "bad_arg" }, cut: { error: "the page's socket closed", reason: "transport_error" } };
+  for (const [how, refusal] of Object.entries(refusals)) {
+    const { g, says, answers } = ownView();
+    g.edit(picked(1));
+    assert.equal(g.tree.value.active, 1, `${how}: drawn at once`);
+    await answers("layout", refusal);
+    assert.equal(g.tree.value.active, 0, how);
+    // what the group said meanwhile is what it goes back to
+    g.edit(picked(1));
+    says(picked(2));
+    await answers("layout", refusal);
+    assert.equal(g.tree.value.active, 2, how);
+    // the first of two refused: the second stays, and is what the group holds
+    g.edit(picked(0));
+    g.edit(picked(1));
+    await answers("layout", refusal);
+    assert.equal(g.tree.value.active, 1, how);
+    await answers("layout", { layout: picked(1) });
+    assert.equal(g.tree.value.active, 1, how);
+  }
+});
+
+test("an edit answered after the view is gone changes nothing and reads nothing", async () => {
+  const { page, g, answers, reads } = ownView();
+  g.edit(picked(1));
+  page.reconnect();
+  g.dispose();
+  await answers("layout", { layout: picked(2) });
+  assert.equal(g.tree.value.active, 1);
+  assert.equal(reads(), 0);
+});
+
 // #1327: a `layout` event sent while the socket was down never comes
 test("a reconnect reads each followed group's layout again, for the canvas and the group's own view; a cut read changes nothing", async () => {
   let reply = { layout: tabs(["a", "b"]) };
