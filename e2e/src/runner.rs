@@ -601,25 +601,32 @@ pub async fn main(h: &crate::Harness, argv: &[String], reg: &'static Registry) -
     }
 }
 
+/// What a run on the prebuilt artifacts in `dir` needs there: base's own binaries, each handed on
+/// in its variable ([`PREBUILT_BINS`]), or a product's kernel.
+///
+/// # Errors
+/// One of them is not there.
+fn take_prebuilt(kernel: &artifacts::Kernel, dir: &Path) -> Result<()> {
+    match kernel {
+        artifacts::Kernel::Packaged => {
+            for (var, bin) in PREBUILT_BINS {
+                std::env::set_var(var, artifacts::prebuilt_bin(dir, Path::new(bin))?);
+            }
+        }
+        artifacts::Kernel::Product { bin, .. } => {
+            artifacts::prebuilt_bin(dir, bin)?;
+        }
+    }
+    Ok(())
+}
+
 async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> Result<i32> {
     let a = parse_args(argv)?;
     let repo = h.repo.clone();
     let e2e = h.e2e.clone();
-    // the other prebuilt binaries are base's own (its packaged release set)
-    if let Some(dir) = artifacts::prebuilt_dir().filter(|_| h.kernel == artifacts::Kernel::Packaged)
-    {
-        for (var, bin) in PREBUILT_BINS {
-            let p = oslayer::exe(&dir.join(bin));
-            if !p.is_file() {
-                println!(
-                    "REFUSING TO RUN — E2E_ARTIFACTS has no {} ({})",
-                    p.display(),
-                    dir.display()
-                );
-                return Ok(1);
-            }
-            std::env::set_var(var, &p);
-        }
+    let prebuilt = artifacts::prebuilt_dir();
+    if let Some(dir) = &prebuilt {
+        take_prebuilt(&h.kernel, dir)?;
     }
     let bk = match backend(a.no_model) {
         Ok(b) => b,
@@ -777,7 +784,8 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
     println!("═══ logs: {}\n", logdir.display());
     // BUILD EACH KERNEL ONCE, HERE — not once per cell, where concurrent builds would
     // serialise on the toolchain's lock and charge that time to the tests.
-    let built = stage_kernels(&h.kernel, &repo, &picked).await? | stage_tui(&repo, &picked).await?;
+    let built = stage_kernels(&h.kernel, &repo, &picked, prebuilt.as_deref()).await?
+        | stage_tui(&repo, &picked).await?;
     if built {
         println!();
     }
@@ -876,12 +884,14 @@ fn usage_of(
 
 /// BUILD EACH KERNEL ONCE, before any probe: base's packaged artifact per runtime the
 /// picked tests name, or a product's one build when an unmuted picked test spawns a
-/// kernel (a runtime cell) — a muted-only or kernel-less selection builds none.
+/// kernel (a runtime cell) — a muted-only or kernel-less selection builds none, and neither
+/// does a run whose product kernel is in `prebuilt` ([`take_prebuilt`] looked for it there).
 /// Returns whether anything was built.
 async fn stage_kernels(
     kernel: &artifacts::Kernel,
     repo: &Path,
     picked: &[TestCase],
+    prebuilt: Option<&Path>,
 ) -> Result<bool> {
     let on_kernel = |t: &&TestCase| {
         t.runtime
@@ -907,7 +917,8 @@ async fn stage_kernels(
             Ok(!prebuilt.is_empty())
         }
         artifacts::Kernel::Product { build, bin }
-            if picked.iter().filter(on_kernel).any(|t| t.muted().is_none()) =>
+            if prebuilt.is_none()
+                && picked.iter().filter(on_kernel).any(|t| t.muted().is_none()) =>
         {
             let t0 = Instant::now();
             let (r2, b2, bin2) = (repo.to_path_buf(), build.clone(), bin.clone());
@@ -1654,18 +1665,18 @@ mod tests {
             artifacts::kernel_bin(&kernel, &repo, "rust").is_err(),
             "no kernel before its build"
         );
-        assert!(!stage_kernels(&kernel, &repo, &pick(&["muted"]))
+        assert!(!stage_kernels(&kernel, &repo, &pick(&["muted"]), None)
             .await
             .unwrap());
         assert!(
-            !stage_kernels(&kernel, &repo, &pick(&["muted", "bare"]))
+            !stage_kernels(&kernel, &repo, &pick(&["muted", "bare"]), None)
                 .await
                 .unwrap(),
             "a kernel-less test needs no build"
         );
         assert_eq!(builds(), 0);
         assert!(
-            stage_kernels(&kernel, &repo, &pick(&["muted", "bare", "k1", "k2"]))
+            stage_kernels(&kernel, &repo, &pick(&["muted", "bare", "k1", "k2"]), None)
                 .await
                 .unwrap()
         );
@@ -1673,6 +1684,66 @@ mod tests {
         let bin = artifacts::kernel_bin(&kernel, &repo, "rust").unwrap();
         assert_eq!(bin, oslayer::exe(&repo.join("out/k")));
         assert!(bin.is_file());
+        std::fs::remove_dir_all(&repo).unwrap();
+    }
+
+    /// A PREBUILT PRODUCT KERNEL (#1286): with artifacts the build command is not run, and the
+    /// kernel is the file of the binary's name in their folder, also where the repo has a built
+    /// one; without that file the run is refused, in the words of a packaged run.
+    #[tokio::test]
+    async fn a_prebuilt_product_kernel_is_taken_and_nothing_is_built() {
+        let repo = oslayer::mkdtemp("e2e-unit-prebuilt-").unwrap();
+        let art = repo.join("art");
+        std::fs::create_dir_all(&art).unwrap();
+        let bin = PathBuf::from("out/k");
+        let kernel = artifacts::Kernel::Product {
+            build: ["sh", "-c", "echo b >> builds"].map(String::from).to_vec(),
+            bin: bin.clone(),
+        };
+        let mut cell = case("t/grp/k1", "k1:rust");
+        cell.runtime = Some("rust".into());
+
+        let prebuilt = oslayer::exe(&art.join("k"));
+        let refusal = |bin: &Path| {
+            format!(
+                "REFUSING TO RUN — E2E_ARTIFACTS has no {} ({})",
+                bin.display(),
+                art.display()
+            )
+        };
+        let built = oslayer::exe(&repo.join(&bin));
+        std::fs::create_dir_all(built.parent().unwrap()).unwrap();
+        std::fs::write(&built, "built").unwrap();
+        let said = |r: Result<()>| r.unwrap_err().to_string();
+        assert_eq!(said(take_prebuilt(&kernel, &art)), refusal(&prebuilt));
+        assert_eq!(
+            artifacts::product_kernel(&repo, &bin, Some(&art))
+                .unwrap_err()
+                .to_string(),
+            refusal(&prebuilt),
+            "the built one does not stand in for it"
+        );
+        // the packaged run: the first of its own binaries
+        assert_eq!(
+            said(take_prebuilt(&artifacts::Kernel::Packaged, &art)),
+            refusal(&oslayer::exe(&art.join(PREBUILT_BINS[0].1)))
+        );
+
+        std::fs::write(&prebuilt, "prebuilt").unwrap();
+        take_prebuilt(&kernel, &art).unwrap();
+        assert!(!stage_kernels(&kernel, &repo, &[cell], Some(&art))
+            .await
+            .unwrap());
+        assert!(!repo.join("builds").exists(), "nothing is built");
+        assert_eq!(
+            artifacts::product_kernel(&repo, &bin, Some(&art)).unwrap(),
+            prebuilt
+        );
+        assert_eq!(
+            artifacts::product_kernel(&repo, &bin, None).unwrap(),
+            built,
+            "without artifacts: the built one"
+        );
         std::fs::remove_dir_all(&repo).unwrap();
     }
 

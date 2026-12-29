@@ -192,6 +192,10 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- build --out /tmp/e2e-art --
 E2E_ARTIFACTS=/tmp/e2e-art E2E_PROFILE=release cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model
 ```
 
+Another repo's harness (`Kernel::Product`) takes its own program the same way: with
+`E2E_ARTIFACTS` it builds nothing and runs the file of that program's name in `<dir>`, and refuses
+to run without it.
+
 The kernels are staged under `e2e/dist/` with the `scenario-probes` feature (the
 probe bundles such as `user_probe.tools` live only there), and a stamp newer than the
 sources skips restaging. A kernel built by hand (`scripts/build/rust.sh` without that
