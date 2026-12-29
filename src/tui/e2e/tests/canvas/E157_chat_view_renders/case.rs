@@ -628,9 +628,12 @@ async fn history_controls(
         "E157: 12b the history's pages give every row once, so no Earlier is left after the press (#1277)",
         every_row_once && none_left,
     );
-    // h) scrolled up by the wheel, the view offers Down; a press brings the last message back
+    // h) scrolled up by the wheel, the view offers Down; a press brings the last message back. At the top
+    // already (12), it is not turned again: a Mac bounces there, and the bounce pulls the view off the end
     let down = chat.part("down")?;
-    chat.scroll(-3000.0).await?;
+    if chat.at_end().await? {
+        chat.scroll(-3000.0).await?;
+    }
     let up = ui.until(10.0, || async { down.shown().await }).await?;
     let left_end = !chat.at_end().await?;
     let mut back = false;

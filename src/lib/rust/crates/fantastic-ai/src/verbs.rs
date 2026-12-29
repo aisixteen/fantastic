@@ -1310,7 +1310,7 @@ pub async fn inquiry_accept(
 /// (#714) —, when its record offers `line_summary`, its last line (#709), and the
 /// messages stored after its last answer, which one pass reads; a store that refuses a
 /// read refuses the boot. After a kernel restart, the calls the previous process cut that
-/// concern this agent come to it as one notice ([`crate::route::resume_cut`]).
+/// concern this agent come to it as one notice ([`crate::route::cut_notice`]).
 pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     crate::state::bump_incarnation(kernel, agent_id);
     // A new incarnation starts with no pass: a request of the previous one that settles
@@ -1368,11 +1368,23 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
                     }
                     // WORK THE RESTART CUT (#726) goes on: what the previous process left
                     // in flight is a dead letter now, and this agent is told, once.
-                    crate::route::resume_cut(&k4, &me4, &k4.take_cut(&me4), left).await;
-                    crate::life::set_paused(&k4, &me4, paused);
-                    crate::life::set_booting(&k4, &me4, false);
-                    crate::life::wake(&k4, &me4);
-                    settle.reply(Value::Null);
+                    let told = crate::route::cut_notice(&k4, &me4, &k4.take_cut(&me4), left);
+                    let (k5, me5) = (Arc::clone(&k4), me4.clone());
+                    let go_on = move || async move {
+                        crate::life::set_paused(&k5, &me5, paused);
+                        crate::life::set_booting(&k5, &me5, false);
+                        crate::life::wake(&k5, &me5);
+                        settle.reply(Value::Null);
+                    };
+                    // THE NOTICE IS STORED BEFORE THE AGENT WAKES: one pass reads it with the
+                    // unread messages it speaks of. No arrival carries it: the agent's own id
+                    // is its client.
+                    match told {
+                        Some(text) => {
+                            crate::life::notice_then(&k4, &me4, &text, me4.as_str(), go_on).await;
+                        }
+                        None => go_on().await,
+                    }
                 })
                 .await;
             })

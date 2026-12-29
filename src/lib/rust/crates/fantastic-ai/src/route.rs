@@ -1716,13 +1716,13 @@ pub(crate) fn route_deadline(kernel: &Kernel) -> f64 {
 /// is the pass's plumbing, not the agent's work: the cut message that ran the pass
 /// says it. An agent with messages stored and unread at the stop is told too, and one whose
 /// last answer made calls of which nothing is stored (the kill came before they went out).
-/// Nothing cut and nothing unread, nothing told.
-pub(crate) async fn resume_cut(
+/// Nothing cut and nothing unread, nothing told (`None`).
+pub(crate) fn cut_notice(
     kernel: &Arc<Kernel>,
     self_id: &AgentId,
     cut: &[fantastic_kernel::executions::CutCall],
     crate::life::Left { unread, unheard }: crate::life::Left,
-) {
+) -> Option<String> {
     let me = self_id.as_str();
     // a call of its own that was cut is told below: the answer's calls had gone out
     let store = crate::memory::store_of(self_id, kernel).ok();
@@ -1794,16 +1794,11 @@ pub(crate) async fn resume_cut(
             )
         });
         let told: Vec<String> = no_record.into_iter().chain(waiting).collect();
-        if !told.is_empty() {
-            crate::life::notice(kernel, self_id, &told.join("\n"), self_id.as_str()).await;
-        }
-        return;
+        return (!told.is_empty()).then(|| told.join("\n"));
     }
     let text = crate::REFUSALS.render("route.restart", &[("lines", &lines.join("\n"))]);
     let told: Vec<String> = std::iter::once(text).chain(no_record).collect();
-    let text = told.join("\n");
-    // no arrival carries this notice: the agent's own id is its client
-    crate::life::notice(kernel, self_id, &text, self_id.as_str()).await;
+    Some(told.join("\n"))
 }
 
 /// One EMITTED thing, in emission order, the `units` tuple
