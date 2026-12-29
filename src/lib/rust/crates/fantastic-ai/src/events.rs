@@ -85,6 +85,8 @@ pub struct PartPublisher {
     /// `(stream_id, part, text)` held, in insertion order.
     pending: Vec<(String, Part, String)>,
     last: HashMap<String, Instant>,
+    /// A timer runs that sends what is held ([`PassParts::show`]).
+    timed: bool,
 }
 
 impl PartPublisher {
@@ -102,6 +104,32 @@ impl PartPublisher {
             re,
             pending: Vec::new(),
             last: HashMap::new(),
+            timed: false,
+        }
+    }
+
+    /// How long the delta of part `sid` is still held; zero when it may go now.
+    fn held_for(&self, sid: &str) -> Duration {
+        self.last
+            .get(sid)
+            .map_or(Duration::ZERO, |t| Self::BATCH.saturating_sub(t.elapsed()))
+    }
+
+    /// When the next held delta may go, from now; `None` when none is held.
+    fn next_due(&self) -> Option<Duration> {
+        self.pending.iter().map(|(s, _, _)| self.held_for(s)).min()
+    }
+
+    /// Send every held delta whose time has come.
+    async fn flush_due(&mut self) {
+        let due: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|(s, _, _)| self.held_for(s).is_zero())
+            .map(|(s, _, _)| s.clone())
+            .collect();
+        for sid in due {
+            self.flush(&sid).await;
         }
     }
 
@@ -162,11 +190,7 @@ impl PartPublisher {
                         }
                         None => self.pending.push((sid.clone(), part, text)),
                     }
-                    let due = match self.last.get(&sid) {
-                        Some(t) => t.elapsed() >= Self::BATCH,
-                        None => true,
-                    };
-                    if due {
+                    if self.held_for(&sid).is_zero() {
                         self.flush(&sid).await;
                     }
                 }
@@ -205,6 +229,40 @@ pub struct PassParts {
     pub splitter: PartSplitter,
     /// Routes the parts' events.
     pub publisher: PartPublisher,
+}
+
+impl PassParts {
+    /// The next chunk of the pass's text, shown as it comes. A delta that came too soon after
+    /// the last one is held; it goes out by itself once [`PartPublisher::BATCH`] is over, so
+    /// a model that pauses leaves none of its text unseen (#1424).
+    pub async fn show(this: &Arc<tokio::sync::Mutex<Self>>, chunk: &str) {
+        let mut p = this.lock().await;
+        let evs = p.splitter.feed(chunk);
+        p.publisher.push(evs, false).await;
+        if p.publisher.timed {
+            return;
+        }
+        let Some(mut wait) = p.publisher.next_due() else {
+            return;
+        };
+        p.publisher.timed = true;
+        drop(p);
+        let parts = Arc::clone(this);
+        fantastic_kernel::tasks::spawn_inherit(async move {
+            loop {
+                tokio::time::sleep(wait).await;
+                let mut p = parts.lock().await;
+                p.publisher.flush_due().await;
+                match p.publisher.next_due() {
+                    Some(next) => wait = next,
+                    None => {
+                        p.publisher.timed = false;
+                        return;
+                    }
+                }
+            }
+        });
+    }
 }
 
 impl std::fmt::Debug for PassParts {

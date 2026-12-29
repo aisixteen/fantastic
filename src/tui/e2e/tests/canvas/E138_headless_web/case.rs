@@ -15,6 +15,7 @@ use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
+use std::time::Duration;
 
 /// What a reflect answer must be: a map with an id and no error.
 fn answered(v: &Value) -> bool {
@@ -50,7 +51,16 @@ pub async fn case(rig: &Rig, page: &(u16, String), nonce: &str, r: &mut Checks, 
     let got = http_get(&format!("http://127.0.0.1:{}/static_files/file/note.txt", rig.port), 5.0).await;
     info.insert("note".into(), json!([got.0, got.1]));
     r.set("E138: b1 a second agent's route on the same host", got == (200, nonce.to_string()));
-    let log = read_lossy(&rig.log);
+    // the page answers as soon as the port is bound; the line is written once the web boot
+    // settled, a moment later: up to 10 s for it
+    let mut log = read_lossy(&rig.log);
+    for _ in 0..100 {
+        if after_mark(&log).contains("fantastic: the canvas:") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        log = read_lossy(&rig.log);
+    }
     // #1296: a headless start names the page its recorded host serves, once, on that host's port
     let said: Vec<&str> = after_mark(&log).lines().filter(|l| l.contains("fantastic: the canvas:")).collect();
     info.insert("announced".into(), json!(said));

@@ -16,6 +16,10 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id E352_tui_ke
 | `streamed` | a chat's answer is on the screen while it is written: the first line is shot before the server sends the rest (#1026) |
 | `asked` | a chat asks the person three questions (#1260): the first two are one block where they were asked, the third stands after the person's message; one that comes while the person types moves nothing; Ctrl-N goes to the first, a number picks an answer, `n` goes on, Enter opens the answer field; an answered one folds to a line, and the model's next request carries each answer with its `re` |
 
+In `asked` each frame that shows the row's counter is shot at a moment the script fixes: the chat is
+at rest, or its answer is held until the frame is taken (`rest_after`). A wait that runs out is told
+in the log at once.
+
 When a frame's check fails, the failure tells when the frame was shot and when each held rest of an
 answer (`rest_after`) was let go, in seconds from the run's start (#1424).
 

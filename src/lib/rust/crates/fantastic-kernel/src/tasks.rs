@@ -43,7 +43,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::Notify;
+use tokio::sync::{mpsc, Notify};
 use tokio::task_local;
 
 /// A task id — a message id. A pid.
@@ -264,6 +264,8 @@ struct Inner {
     /// Registration order — what `ps` sorts by. Non-reuse is the kernel
     /// counter's job now, not this table's.
     order: u64,
+    /// Who is told that a fork ended ([`TaskTable::fork_ends`]).
+    fork_watchers: Vec<mpsc::UnboundedSender<(AgentId, String)>>,
 }
 
 /// The live table of in-flight work. Lives on the [`Kernel`]; `ps` reads it,
@@ -453,6 +455,16 @@ impl TaskTable {
         remove_and_reparent(&mut inner, id);
     }
 
+    /// THE END OF A FORK, told from now on: the agent whose work it was and its verb, once its
+    /// row is gone. A call's end is a settle row in the kernel's log; a fork's writes none, so
+    /// whoever shows what runs learns it here.
+    pub fn fork_ends(&self) -> mpsc::UnboundedReceiver<(AgentId, String)> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut inner = self.inner.lock().expect("task table poisoned");
+        inner.fork_watchers.push(tx);
+        rx
+    }
+
     /// While draining, may a send made under task `id` start? Yes inside a live
     /// DISPATCH, inside a keepalive fork (a persister that must outlive the
     /// quiet phase) and inside a fork that finishes work already taken in
@@ -604,6 +616,11 @@ fn remove_and_reparent(inner: &mut Inner, id: &TaskId) -> Option<TaskEntry> {
         if e.parent.as_ref() == Some(id) {
             e.parent = entry.parent;
         }
+    }
+    if entry.forked {
+        inner
+            .fork_watchers
+            .retain(|w| w.send((entry.agent.clone(), entry.verb.clone())).is_ok());
     }
     Some(entry)
 }

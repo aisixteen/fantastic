@@ -5,6 +5,10 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed, terminal (#1424): a chat's panel keeps the text of a running answer, shows the newest rows and state, and an agent that finished is no longer marked as working. The panel took the copy of its own `status` read for an event and dropped the text, left out a read when one was already on its way, and nothing told it that an agent's last work had ended.
+- Fixed, AI chats (#1424): when a model pauses, all it has written is on the screen. The last piece of up to 50 ms was held until the next one came.
+- Internal (#1424): three e2e tests wait for what they read: the terminal's chat scenes, the headless start's page line, and the child a `subagent` call makes.
+- For embedders (#1424): `Kernel::tasks` has `fork_ends`, which tells the agent and the verb of each forked task that ends.
 - Fixed, canvas (#698): the Python agent's starter view writes its text in the page's skin. On the day skin it was light grey on light grey.
 - Internal (#928, #926, #1286, #1330, #351): the two switched-off tests are gone; the registry says why nine layout tests run in Chrome only; an agent a test's model makes gets `PATH` and `HOME` only; the kernel's load test is described as a run by hand before a release; units for four more behaviours only end-to-end tests covered.
 - Fixed, canvas (#1423): of two tabs picked right after each other the second stays. The first could show again for a moment, and after a reconnect it could stay. Of several picked quickly the group keeps the last one; it could keep an earlier one.

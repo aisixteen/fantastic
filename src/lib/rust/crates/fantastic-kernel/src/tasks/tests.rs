@@ -1383,6 +1383,32 @@ async fn a_call_shorter_than_the_interactive_quiet_finishes_at_a_quit() {
 
 // ── a fork is a message ────────────────────────────────────────────────
 
+/// The end of a fork writes no row: whoever asked for it is told, once the fork is out of the
+/// table; a call's end is not told there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_end_of_a_fork_is_told_and_a_calls_is_not() {
+    let sh = Arc::new(Shared::default());
+    let kernel = mk_kernel(Arc::clone(&sh));
+    let a = mk_agent(&kernel, "forker").await;
+    let mut ends = kernel.tasks.fork_ends();
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "reflect"}))],
+    )
+    .await;
+    let (go, wait) = tokio::sync::oneshot::channel::<()>();
+    let id = kernel.spawn_task(&a, "handing_on", async move {
+        let _ = wait.await;
+    });
+    assert!(ends.try_recv().is_err(), "nothing forked has ended");
+    go.send(()).expect("the fork waits");
+    let told = tokio::time::timeout(std::time::Duration::from_secs(5), ends.recv())
+        .await
+        .expect("told in time");
+    assert_eq!(told, Some((a, "handing_on".to_string())));
+    assert!(!kernel.tasks.pending(&[]).contains(&id), "its row is gone");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spawn_task_writes_a_task_row() {
     let sh = Arc::new(Shared::default());

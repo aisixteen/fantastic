@@ -384,6 +384,7 @@ async fn run(
                         tx.clone(),
                         h.kernel.rows.next_id() - 1,
                     );
+                    crate::kern::runner::spawn_fork_ends(&h, tx.clone());
                     crate::kern::runner::spawn_row_watch(Arc::clone(&h), tx.clone()).await;
                     crate::kern::runner::subscribe_state(&h, tx.clone());
                     cmds = Some(crate::kern::runner::spawn(Arc::clone(&h), tx.clone()));

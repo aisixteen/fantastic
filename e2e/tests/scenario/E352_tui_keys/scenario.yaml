@@ -326,8 +326,10 @@ runs:
       - Two are open.
       - '{"name":"send","arguments":{"routing":{"target_id":"asker"},"type":"inquiry","text":"How many?","kind":"text"}}'
       - Three are open.
-      - Painted.
-      - Signed.
+      - text: "Painted.\nAll of it."
+        rest_after: picked
+      - text: "Signed.\nIn ink."
+        rest_after: signed
     script: |
       until 30000 ● asker
       click 80 36
@@ -340,27 +342,34 @@ runs:
       type half a li
       until 60000 Two are open.
       until 20000 1 of 2 questions here
+      until 20000 generating false
+      until 20000 ● asker  ? 2
       shot came
       type ne
       key enter
       until 60000 Three are open.
       until 20000 1 of 3 questions here
+      until 20000 generating false
+      until 20000 ● asker  ? 3
       shot plain
       key ctrl-n
       until 20000 ▸  1 of 2 · Which colour?
       shot at_first
       type 2
-      until 60000 Painted.
       until 20000 2 more here, 2 in all
+      until 20000 phase streaming
+      until 20000 ● asker  ? 2
       shot picked
+      gone 20000 phase streaming
       type n
       until 20000 ▸  Whose name?
       key enter
       type Ada, not Nina
       until 20000 › Ada, not Nina▏
       key enter
-      until 60000 Signed.
       until 20000 1 more here, 1 in all
+      until 20000 phase streaming
+      until 20000 ● asker  ? 1
       shot signed
       key esc
       until 20000 1 of 1 questions here · Ctrl-N answer

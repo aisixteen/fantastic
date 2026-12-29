@@ -62,6 +62,11 @@ pub enum LinkEv {
     RowsMoved {
         agent: AgentId,
     },
+    /// Work an agent forked has ended: no row says so (a call's end is a settle row), so the
+    /// kernel's task table does.
+    ForkEnded {
+        agent: AgentId,
+    },
     /// A payload an agent received, from its inbox watch.
     AgentEvent {
         agent: AgentId,

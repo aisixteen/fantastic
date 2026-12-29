@@ -228,7 +228,7 @@ pub async fn run_rig(
     env: &[(String, String)],
     timeout: Duration,
 ) -> crate::Result<RigRun> {
-    use tokio::io::AsyncReadExt;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
     let mut cmd = tokio::process::Command::new(rig);
     cmd.arg(binary)
         .arg(script)
@@ -241,11 +241,26 @@ pub async fn run_rig(
     oslayer::group_tokio(&mut cmd);
     let mut child = cmd.spawn()?;
     let pid = child.id();
-    let mut so = child.stdout.take().ok_or("no rig stdout")?;
+    let so = child.stdout.take().ok_or("no rig stdout")?;
     let mut se = child.stderr.take().ok_or("no rig stderr")?;
+    // a wait the screen did not meet is told at once: a run stopped before its frames are
+    // read has no other word on where it stood (#1424)
+    let began = std::time::Instant::now();
     let a = tokio::spawn(async move {
+        let mut lines = tokio::io::BufReader::new(so).split(b'\n');
         let mut v = Vec::new();
-        let _ = so.read_to_end(&mut v).await;
+        while let Ok(Some(line)) = lines.next_segment().await {
+            let said = String::from_utf8_lossy(&line);
+            if missed_wait(&said) {
+                let at = began.elapsed().as_secs_f64();
+                println!(
+                    "  · not on the screen in time, at {at:.1} s: {}",
+                    said.trim()
+                );
+            }
+            v.extend_from_slice(&line);
+            v.push(b'\n');
+        }
         v
     });
     let b = tokio::spawn(async move {
@@ -273,6 +288,12 @@ pub async fn run_rig(
         out,
         frames: frames.to_path_buf(),
     })
+}
+
+/// Whether the rig's line says that an `until` or a `gone` of the script ran out of time.
+fn missed_wait(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("until: timeout ") || line.starts_with("gone: timeout ")
 }
 
 /// The frames a run shot, label to text (a label shot twice keeps the last).
@@ -458,8 +479,8 @@ pub fn remove(cwd: &Path, items: &Value) -> crate::Result<()> {
 // ── a scripted model server ──────────────────────────────────────────────────
 
 /// The scenario's scripted vLLM server (`mock: <model>`). It streams as a model does, a
-/// few characters at a time: a chat holds a part's first text back until more of it comes,
-/// so a first line sent whole would wait there for the rest.
+/// few characters at a time: an answer comes in pieces, and the scenes shoot the screen
+/// while it does.
 async fn mock_server(model: &str) -> crate::Result<Mock> {
     let opts = Opts {
         frame_chars: 12,

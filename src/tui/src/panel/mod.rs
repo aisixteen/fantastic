@@ -86,6 +86,9 @@ pub trait Panel {
     fn on_event(&mut self, payload: &Value, out: &mut Vec<Cmd>) -> bool;
     /// The agent just became the selection.
     fn on_select(&mut self, cx: &Cx<'_>, out: &mut Vec<Cmd>);
+    /// Work of this agent ended with no event of its own to say so: what the panel shows of
+    /// its state may have been read before that. Default: nothing kept.
+    fn on_work_ended(&mut self, _out: &mut Vec<Cmd>) {}
     /// A reply to something this panel asked for. Returns whether it took it.
     ///
     /// This is how a pane shows what a call answered. Sending a verb and seeing

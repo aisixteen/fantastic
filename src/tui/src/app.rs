@@ -727,6 +727,16 @@ impl App {
                 self.last_rows.remove(&agent);
                 self.last_ps = None;
             }
+            // what runs moved, and what the agent's view read before the end may be old: a
+            // chat's `done` comes while it still works
+            LinkEv::ForkEnded { agent } => {
+                self.last_ps = None;
+                let mut out = Vec::new();
+                if let Some(p) = self.panels.get_mut(&agent) {
+                    p.on_work_ended(&mut out);
+                }
+                self.out.extend(out);
+            }
             LinkEv::AgentEvent { agent, payload }
                 if payload.get("type").and_then(Value::as_str)
                     == Some(fantastic_kernels::follow::TREE_CHANGED)
@@ -1746,6 +1756,62 @@ mod tests {
             !app.due().iter().any(|c| matches!(c, Cmd::Ps)),
             "then nothing moved: no read"
         );
+    }
+
+    /// The end of an agent's own work has the tasks read again, and its view: the chat's `done`
+    /// status comes before its last work ends, and no row tells that end (#1424).
+    #[test]
+    fn the_end_of_an_agents_work_rereads_the_tasks_and_its_view() {
+        #[derive(Default)]
+        struct Told(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl Panel for Told {
+            fn kind(&self) -> PanelKind {
+                PanelKind::Generic
+            }
+            fn needs(&self) -> crate::panel::Needs {
+                crate::panel::Needs {
+                    rows: false,
+                    watch: true,
+                }
+            }
+            fn on_key(
+                &mut self,
+                _k: crossterm::event::KeyEvent,
+                _cx: &crate::panel::Cx<'_>,
+                _out: &mut Vec<Cmd>,
+            ) -> crate::panel::Handled {
+                crate::panel::Handled::No
+            }
+            fn on_event(&mut self, _payload: &Value, _out: &mut Vec<Cmd>) -> bool {
+                false
+            }
+            fn on_select(&mut self, _cx: &crate::panel::Cx<'_>, _out: &mut Vec<Cmd>) {}
+            fn on_work_ended(&mut self, _out: &mut Vec<Cmd>) {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+                self
+            }
+            fn render(
+                &self,
+                _f: &mut ratatui::Frame<'_>,
+                _area: ratatui::layout::Rect,
+                _cx: &crate::panel::Cx<'_>,
+            ) {
+            }
+        }
+        let mut app = app_on("worker");
+        app.link = Link::Up;
+        let told = Told::default();
+        let count = std::sync::Arc::clone(&told.0);
+        app.panels.insert("worker".into(), Box::new(told));
+        let _ = app.due();
+        assert!(!app.due().iter().any(|c| matches!(c, Cmd::Ps)));
+        app.on_link(LinkEv::ForkEnded {
+            agent: "worker".into(),
+        });
+        assert!(app.due().iter().any(|c| matches!(c, Cmd::Ps)));
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     /// A panel with a derived state of its own per View (a scroll position), and an animation.
