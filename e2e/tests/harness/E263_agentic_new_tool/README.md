@@ -12,7 +12,7 @@ shortened through `play`'s arguments.
 | E160 perfect actor | writes the program folder through `bundles`, `create_agent` of a `py_agent` under itself, `reflect part=schema`, calls `sha256`, answers with the digest | all four checks (record, verb, answer, grants) hold: PASS |
 | E160 guesses | answers a made-up digest with no call at all | no agent made, no verb called, the digest absent: FAIL |
 | E160 silent answer | does the whole route, then answers without the digest | record and verb hold, the answer check alone fails: FAIL |
-| E124 perfect master | reads the queue, creates one group (worker, provider, editor, runner), tasks the worker, checks the suite on the group's runner, deletes the group, says ALL DONE; the scripted worker writes the solution through its editor, runs the suite, files `DONE.md` and reports | bound held, no orphans, the suite passes untouched, the prompt bounded: PASS |
+| E124 perfect master | reads the queue, creates one group (worker, provider, editor, runner), tasks the worker, checks the suite on the group's runner, deletes the group (held until the run's copy of the worker's rows has an answer of it), says ALL DONE; the scripted worker writes the solution through its editor, runs the suite, files `DONE.md` and reports | bound held, no orphans, the suite passes untouched, the prompt bounded: PASS |
 | E124 greedy master | `MAX_GROUPS=1`, two tasks: creates two groups at once, deletes none, says ALL DONE | bound broken, orphans left, suites red: FAIL, the prompt check alone holds |
 
 The mock answers more than one provider's passes in the E124 case: one `set_responder`
