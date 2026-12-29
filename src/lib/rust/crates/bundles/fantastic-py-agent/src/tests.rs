@@ -782,14 +782,8 @@ async fn an_agent_born_from_a_starter_writes_its_program_and_runs_it() {
     )
     .await;
     assert_eq!(r["id"], "py_s1", "{r}");
-    let mut out = Value::Null;
-    for _ in 0..100 {
-        out = call(&kernel, "py_s1", json!({"type": "hello", "name": "s"})).await;
-        if out["greeting"] == "hello, s" {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    // the first call, made while the files are still being written: it waits for the start
+    let out = call(&kernel, "py_s1", json!({"type": "hello", "name": "s"})).await;
     assert_eq!(out["greeting"], "hello, s", "{out}");
     assert!(folder.join("agent.py").is_file());
     let meta = kernel.resolve_target("py_s1").unwrap().record().meta;

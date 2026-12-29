@@ -73,6 +73,17 @@ fn patch_of(settings: &str) -> Result<Map<String, Value>, String> {
     Ok(fields)
 }
 
+/// The verbs of the program `record` is still to be born with: its starter's, while the
+/// first boot has not written the program's settings on it. So the agent answers them from
+/// its create on, and a call made meanwhile waits for the start as any call does.
+pub(crate) fn verbs_to_come(record: &Map<String, Value>) -> Option<Value> {
+    if record.contains_key("command") {
+        return None;
+    }
+    let (settings, _) = find(record.get("starter")?.as_str()?).ok()?;
+    patch_of(settings).ok()?.remove("verbs")
+}
+
 /// The record a create or an update would leave, born from a starter: the starter is one
 /// py_agent ships, its settings hold, and the record names the `folder` it goes in.
 pub(crate) fn check(record: &Map<String, Value>) -> Result<(), String> {
