@@ -545,3 +545,42 @@ test("a refused show holds against no news: the state asked for before it is tak
   assert.equal(vm.opened.value, null);
   assert.equal(vm.toasts.value.at(-1).text, "✕ refused");
 });
+
+// WHAT IS HEARD WHILE A STATE READ IS OUT IS NEWER THAN ITS ANSWER: after a reconnect or dropped events the state is
+// asked for again, and an answer made before a hide can come after the hide's own `frame` (#1424).
+test("a view hidden, dropped or shown while a state read is out stays so when the older answer comes", async () => {
+  const { kernel, vm, frame } = withHidden();
+  const place = (hidden) => ({ ...HIDDEN, cells: [...STATE.cells, { ...HIDDEN.cells[2], place: { hidden } }] });
+  const isHidden = () => vm.model.value.cells.get("view:run.py")?.place.hidden;
+  const older = async (hidden, news) => {
+    vm.reload();
+    news();
+    kernel.resolve("state", place(hidden));
+    await flush();
+  };
+  vm.took(place(false));
+  await older(false, () => frame(true));
+  assert.equal(isHidden(), true, "hidden meanwhile");
+  await older(true, () => frame(false));
+  assert.equal(isHidden(), false, "shown meanwhile");
+  await older(false, () => kernel.emit("c", { type: "drop", id: "view:run.py" }));
+  assert.equal(isHidden(), undefined, "deleted meanwhile");
+  // nothing heard since it was asked: the answer is taken as it says
+  await older(true, () => {});
+  assert.equal(isHidden(), true);
+});
+
+test("someone else's hide after the person's show holds, a frame of the hide before it does not, with a state read out", async () => {
+  for (const after of [false, true]) {
+    const { kernel, vm, frame, open } = withHidden();
+    vm.reload();
+    await open();
+    if (!after) frame(true);
+    kernel.resolve("show", { ok: true });
+    await flush();
+    if (after) frame(true);
+    kernel.resolve("state", HIDDEN);
+    await flush();
+    assert.equal(vm.model.value.cells.get("view:run.py").place.hidden, after);
+  }
+});

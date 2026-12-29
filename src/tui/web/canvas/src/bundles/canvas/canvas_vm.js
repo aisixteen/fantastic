@@ -85,8 +85,9 @@ export class CanvasVM extends ViewModel {
   #coming = null;
   #opening = new Set();
   #toastSeq = 0;
-  // the views this page's `show` is on its way for, and the state reads on their way, each with the views shown since
-  // it was asked: what is older than the `show` still says hidden (`#sent`)
+  // the views this page's `show` is on its way for, and the state reads on their way, each with what is newer than its
+  // answer: the views shown since it was asked (`shown`: what is older than the `show` still says hidden, `#sent`) and
+  // the canvas's events heard since (`news`, each with the view whose `show` was on its way then)
   #showing = new Map();
   #reads = new Set();
 
@@ -116,11 +117,12 @@ export class CanvasVM extends ViewModel {
 
   // ─── fed by replies and events ───
 
-  /** The canvas's `state` reply (raw): the model again, fit's pick and the docked kept. */
-  took(raw) {
+  /** The canvas's `state` reply (raw): the model again, fit's pick and the docked kept. `news`: the events newer than it. */
+  took(raw, news = []) {
     const s = stateOf(raw, this.canvas);
     batch(() => {
-      this.model.value = modelOf(s, this.model.value.picked, this.model.value.docked, this.model.value.opened);
+      const m = modelOf(s, this.model.value.picked, this.model.value.docked, this.model.value.opened);
+      this.model.value = news.reduce((was, p) => heard(was, p).model, m);
       this.title.value = s.display_name;
       this.#showComing();
     });
@@ -128,6 +130,8 @@ export class CanvasVM extends ViewModel {
 
   /** One of the canvas's events. */
   heard(p) {
+    const showing = p["type"] === "frame" && this.#showing.has(p["cell"]?.["id"]) ? p["cell"]["id"] : null;
+    for (const read of this.#reads) read.news.push({ p, showing });
     const r = heard(this.model.value, p["type"] === "frame" ? { ...p, cell: shownCell(p["cell"], this.#showing) } : p);
     batch(() => {
       if (r.model !== this.model.value) this.model.value = r.model;
@@ -151,15 +155,16 @@ export class CanvasVM extends ViewModel {
     return r;
   }
 
-  /** The canvas's state again (the socket came back). */
+  /** The canvas's state again (the socket came back). What is heard until it is answered is newer than the answer. */
   reload() {
-    const since = new Set(this.#showing.keys());
-    this.#reads.add(since);
+    const read = { shown: new Set(this.#showing.keys()), news: [] };
+    this.#reads.add(read);
     void this.kernel.call(this.canvas, { type: "state" }).then((r) => {
-      this.#reads.delete(since);
+      this.#reads.delete(read);
       if (this.disposed) return;
       try {
-        this.took(Array.isArray(r?.["cells"]) ? { ...r, cells: r["cells"].map((c) => shownCell(c, since)) } : r);
+        const news = read.news.map(({ p, showing }) => (read.shown.has(showing) ? { ...p, cell: shownCell(p["cell"], read.shown) } : p));
+        this.took(Array.isArray(r?.["cells"]) ? { ...r, cells: r["cells"].map((c) => shownCell(c, read.shown)) } : r, news);
       } catch (e) {
         this.toast(`✕ ${e.message}`);
       }
@@ -372,16 +377,16 @@ export class CanvasVM extends ViewModel {
     const { type, id } = payload;
     if (type === "hide") {
       this.#showing.delete(id);
-      for (const since of this.#reads) since.delete(id);
+      for (const read of this.#reads) read.shown.delete(id);
     }
     if (type !== "show") return this.ask(payload);
     const mine = {};
     this.#showing.set(id, mine);
-    for (const since of this.#reads) since.add(id);
+    for (const read of this.#reads) read.shown.add(id);
     try {
       const r = await this.ask(payload);
       // refused: nothing is shown, so every read says it as it is
-      if (r === null) for (const since of this.#reads) since.delete(id);
+      if (r === null) for (const read of this.#reads) read.shown.delete(id);
       return r;
     } finally {
       if (this.#showing.get(id) === mine) this.#showing.delete(id);
