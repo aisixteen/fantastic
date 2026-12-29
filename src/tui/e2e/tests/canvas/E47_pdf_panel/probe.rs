@@ -99,6 +99,9 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
     // or a FILE VIEW of docs/prd.pdf (what the view's `open` makes): its renderer frames
     // the bytes it read as `<object class="pv-pdf" data="blob:…">`
     let framed: Vec<Value> = ui.framed_pdfs().await?;
+    // a view is drawn before the disk holds its record
+    let drawn: Vec<&str> = framed.iter().filter_map(|f| f["cell"].as_str()).collect();
+    fantastic_e2e::fswatch::until(&rig.state(), || drawn.iter().all(|id| rig.host_record(id).is_some()), 30.0).await;
     let pinned: std::collections::BTreeSet<String> = bodies
         .iter()
         .filter_map(|c| c["id"].as_str())
