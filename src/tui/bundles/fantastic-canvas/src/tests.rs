@@ -1101,6 +1101,52 @@ async fn show_brings_a_hidden_cell_back_as_it_was() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Two changes of one cell at the same moment (`show` and `min`), here of many cells at once: the last thing the page is told of each is the cell as it
+/// now is, never the older of its two changes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn the_last_news_of_a_cell_is_the_cell_as_it_is() {
+    const CELLS: usize = 24;
+    let (h, dir) = world("web-news").await;
+    let ids: Vec<String> = (0..CELLS).map(|i| format!("n{i}")).collect();
+    for id in &ids {
+        make(&h, MAIN, id, "plain.tools", json!({})).await;
+        until("placed", || place(&h, MAIN, id)).await;
+    }
+    let mut rx = watcher(&h, MAIN).await;
+    for round in 1..=40 {
+        let mut hides: Vec<&String> = ids.iter().collect();
+        for id in &ids {
+            web(&h, MAIN, json!({"type": "hide", "id": id})).await;
+        }
+        while !hides.is_empty() {
+            let e = next(&mut rx, follow::FRAME).await;
+            hides.retain(|id| e["cell"]["place"]["hidden"] != true || e["cell"]["id"] != **id);
+        }
+        let mut asked = tokio::task::JoinSet::new();
+        for id in &ids {
+            for p in ["show", "min"].map(|v| json!({"type": v, "id": id})) {
+                let h = h.clone();
+                asked.spawn(async move { web(&h, MAIN, p).await });
+            }
+        }
+        // one frame for each change, a cell's two in either order
+        let mut last = std::collections::HashMap::new();
+        for _ in 0..2 * CELLS {
+            let e = next(&mut rx, follow::FRAME).await;
+            last.insert(e["cell"]["id"].to_string(), e["cell"]["place"].clone());
+        }
+        asked.join_all().await;
+        for (id, told) in last {
+            assert_eq!(
+                (told["hidden"].clone(), told["min"].clone()),
+                (json!(false), json!(round % 2 == 1)),
+                "round {round}, {id}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A frame control names a cell of THIS canvas: another canvas's cell, or none, is refused
 /// and neither document changes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

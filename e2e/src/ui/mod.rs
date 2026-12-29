@@ -1177,11 +1177,20 @@ impl<'p> Canvas<'p> {
             && self.view_mode().await?.as_deref() == Some(mode))
     }
 
-    /// Click the switch's `mode`, then wait for the canvas to draw it.
+    /// Click the switch's `mode`, then wait for the canvas to draw it. On a page just opened the
+    /// agents column comes after the canvas and pushes it, its switch too: the click is made once
+    /// the list is there, so it does not land where the switch was.
     ///
     /// # Errors
-    /// The button is not clickable, or the canvas did not draw `mode` in [`ACT_S`].
+    /// The agents list never came, the button is not clickable, or the canvas did not draw
+    /// `mode` in [`ACT_S`].
     pub async fn set_view_mode(&self, mode: &str) -> crate::Result<()> {
+        let list = self
+            .ui
+            .at(&[Q::of("agents", "slot"), Q::part("agents-list")]);
+        self.ui
+            .expect("the agents list beside the canvas", 30.0, || list.shown())
+            .await?;
         self.switch(mode).click().await?;
         self.ui
             .expect(&format!("canvas.set_view_mode({mode})"), ACT_S, || {
