@@ -354,6 +354,14 @@ cargo check -p fantastic-cli --no-default-features
 ./scripts/bench-coldstart.sh
 ```
 
+One test is run by hand before a release, not in CI: the kernel's load test in a release build.
+`cargo test --workspace` runs it too, but in a debug build, which does not check the CPU per message
+and the message rate.
+
+```bash
+cargo test --release -p fantastic-kernel --test kernel_load
+```
+
 See [`RELEASING.md`](RELEASING.md) for how to cut a release.
 
 ## License & brand
