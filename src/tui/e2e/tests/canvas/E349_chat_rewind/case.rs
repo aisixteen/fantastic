@@ -236,14 +236,18 @@ fn request_for(stub: &Mock, since: usize, question: &str) -> Vec<Value> {
     (since..stub.passes().len()).map(|i| messages(stub, i)).find(|m| m.last().is_some_and(|x| text_of(x).contains(question))).unwrap_or_default()
 }
 
-/// `question` sent and answered: the stub's passes then.
-async fn ask(ui: &Ui<'_>, stub: &Mock, question: &str) -> Result<usize> {
+/// `question` sent and answered, the reply drawn and stored (the page draws it as it comes, its row
+/// is written at its end): the stub's passes then.
+async fn ask(rig: &Rig, ui: &Ui<'_>, stub: &Mock, question: &str) -> Result<usize> {
     let chat = ui.chat_of(CHAT);
     let before = stub.passes().len();
-    chat.say(question).await?;
     let want = reply_to(question);
+    let replies = |rows: Vec<Value>| rows.iter().filter(|x| x["head"].as_str().is_some_and(|h| h.contains(&want))).count();
+    let had = replies(history(rig).await?);
+    chat.say(question).await?;
     chat.rows_until(30.0, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains(&want))))).await?;
     stub.until(|s| s.passes().len() > before, Duration::from_secs(30)).await;
+    ui.expect("the reply is stored", 30.0, || async { Ok(replies(history(rig).await?) > had) }).await?;
     Ok(stub.passes().len())
 }
 
@@ -289,8 +293,8 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     ui.expect("the chat drew", 30.0, || async { chat.drawn().await }).await?;
     // the passes the group's stub served before this case: the first request is the one after them
     let base = stub.passes().len();
-    ask(&ui, stub, ASKED[0]).await?;
-    ask(&ui, stub, ASKED[1]).await?;
+    ask(rig, &ui, stub, ASKED[0]).await?;
+    ask(rig, &ui, stub, ASKED[1]).await?;
     let first = messages(stub, base);
     let stored = history(rig).await?;
     let after_first = stored.iter().skip_while(|x| !x["head"].as_str().is_some_and(|h| h.contains(ASKED[0]))).skip(1).count();
@@ -318,7 +322,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     r.set("E349: c) every row is still stored, behind one fold that `context_fold` made at the end of the view", kept && made.len() == 1);
 
     // d) the next request: the first one's messages, the fold, the new message
-    let n = ask(&ui, stub, ASKED[2]).await?;
+    let n = ask(rig, &ui, stub, ASKED[2]).await?;
     let next = messages(stub, n - 1);
     let gone = vec![reply_to(ASKED[0]), ASKED[1].to_string(), reply_to(ASKED[1])];
     info.insert("next_request".into(), json!(next.iter().map(text_of).collect::<Vec<_>>()));
@@ -341,7 +345,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     back_to_first(&ui).await?;
     let short = shorter(&ui, before_second).await?;
     let made = rewinds(rig).await?;
-    let n = ask(&ui, stub, ASKED[3]).await?;
+    let n = ask(rig, &ui, stub, ASKED[3]).await?;
     let next = messages(stub, n - 1);
     let mut gone2 = gone.clone();
     gone2.extend([ASKED[2].to_string(), reply_to(ASKED[2])]);
@@ -357,7 +361,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     back_to_first(&ui).await?;
     let stopped = ui.until(30.0, || async { Ok(stops(&history(rig).await?).len() > before && rewinds(rig).await?.len() == 3) }).await?;
     let line = chat.part("aside-line")?.text().await?;
-    let n = ask(&ui, stub, ASKED[5]).await?;
+    let n = ask(rig, &ui, stub, ASKED[5]).await?;
     let next = messages(stub, n - 1);
     let mut gone3 = gone2.clone();
     gone3.extend([ASKED[3].to_string(), HELD.to_string(), HELD_PARTIAL.to_string()]);
@@ -406,7 +410,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     let answered = |verb: &str, says: &str| answers.iter().any(|x| x["head"].as_str().is_some_and(|h| h.contains(&format!("{CHAT} {verb}")) && h.contains(says)));
     let called = answered(HELD_VERBS[0], r#""stopped":true"#) && answered(HELD_VERBS[1], r#""folded":"#);
     let since = stub.passes().len();
-    ask(&ui, stub, ASKED[6]).await?;
+    ask(rig, &ui, stub, ASKED[6]).await?;
     let next = request_for(stub, since, ASKED[6]);
     let mut gone4 = gone3.clone();
     gone4.extend([ASKED[5].to_string(), reply_to(ASKED[5]), ASKS.to_string(), QUESTION.to_string()]);
@@ -435,7 +439,7 @@ async fn after_restart(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: 
 
     // m) the chat goes on from there
     let since = stub.passes().len();
-    ask(&ui, stub, ASKED[7]).await?;
+    ask(rig, &ui, stub, ASKED[7]).await?;
     let next = request_for(stub, since, ASKED[7]);
     info.insert("restarted_request".into(), json!(next.iter().map(text_of).collect::<Vec<_>>()));
     // the note stands between the answer and the new message; without it the request goes on as any other
@@ -461,7 +465,7 @@ async fn after_restart(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: 
     let more = back_at_first(&ui, was.aside).await?;
     let folds = rewinds(rig).await?;
     let since = stub.passes().len();
-    ask(&ui, stub, ASKED[8]).await?;
+    ask(rig, &ui, stub, ASKED[8]).await?;
     let next = request_for(stub, since, ASKED[8]);
     let mut gone = was.gone.clone();
     gone.extend([ASKED[6].to_string(), reply_to(ASKED[6]), ASKED[7].to_string(), reply_to(ASKED[7])]);

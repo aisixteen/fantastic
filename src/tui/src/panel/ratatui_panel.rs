@@ -145,8 +145,10 @@ impl RatatuiPanel {
         read.is_some_and(|r| r.verb == "rows")
     }
 
-    /// Queue the read of block `id` (once), when it has one.
-    fn want(&mut self, id: &str) {
+    /// Queue the read of block `id` (once), when it has one. `moved`: what it reads changed just
+    /// now, so one that is out already may have been answered before that and is no reason to
+    /// leave it.
+    fn want(&mut self, id: &str, moved: bool) {
         let Some(read) = self
             .parsed()
             .and_then(|v| v.block(id))
@@ -158,18 +160,19 @@ impl RatatuiPanel {
             payload: read.payload(None),
             dest: Dest::Block(id.to_string()),
         };
-        if self.inflight.as_ref() != Some(&req) && !self.queue.contains(&req) {
+        let out = !moved && self.inflight.as_ref() == Some(&req);
+        if !out && !self.queue.contains(&req) {
             self.queue.push_back(req);
         }
     }
 
-    fn want_all(&mut self) {
+    fn want_all(&mut self, moved: bool) {
         let ids: Vec<String> = self
             .parsed()
             .map(|v| v.blocks.iter().map(|b| b.id.clone()).collect())
             .unwrap_or_default();
         for id in ids {
-            self.want(&id);
+            self.want(&id, moved);
         }
     }
 
@@ -189,7 +192,7 @@ impl RatatuiPanel {
     }
 
     fn ask_all(&mut self, out: &mut Vec<Cmd>) {
-        self.want_all();
+        self.want_all(false);
         self.pump(out);
     }
 
@@ -382,6 +385,13 @@ impl Panel for RatatuiPanel {
             return false;
         };
         let ty = event.get("type").and_then(Value::as_str);
+        // A COPY OF A CALL to one of the view's reads (this pane's own, another view's) is no
+        // event, though a watcher gets it too: a read moves nothing. An event of the same type
+        // names the agent it comes from.
+        let reads = |b: &RatatuiBlock| b.read.as_ref().is_some_and(|r| ty == Some(r.verb.as_str()));
+        if event.get("source").is_none() && v.blocks.iter().any(reads) {
+            return false;
+        }
         let mut ids: Vec<String> = Vec::new();
         for key in ty.into_iter().chain(["*"]) {
             for id in v.on.get(key).into_iter().flatten() {
@@ -415,7 +425,7 @@ impl Panel for RatatuiPanel {
             }
         }
         for id in &ids {
-            self.want(id);
+            self.want(id, true);
         }
         self.pump(out);
         true
@@ -423,6 +433,11 @@ impl Panel for RatatuiPanel {
 
     fn on_select(&mut self, _cx: &Cx<'_>, out: &mut Vec<Cmd>) {
         self.ask_all(out);
+    }
+
+    fn on_work_ended(&mut self, out: &mut Vec<Cmd>) {
+        self.want_all(true);
+        self.pump(out);
     }
 
     fn on_reply(&mut self, reply: &Value, out: &mut Vec<Cmd>) -> bool {
@@ -452,7 +467,7 @@ impl Panel for RatatuiPanel {
                 }
             }
             Dest::Block(_) => {}
-            Dest::Reread => self.want_all(),
+            Dest::Reread => self.want_all(false),
             Dest::Discard => {}
         }
         self.pump(out);
@@ -570,6 +585,50 @@ mod tests {
         let mut out = Vec::new();
         p.set_view(fantastic_ratatui::parse(VIEW), &mut out);
         (p, out)
+    }
+
+    /// What this pane reads is mirrored to it, as every call to an agent it watches is: that is
+    /// no event, so it neither reads again nor drops the text an answer has so far (#1424).
+    #[test]
+    fn a_copy_of_a_read_is_no_event_and_the_agents_event_of_that_name_is() {
+        let (mut p, _) = panel();
+        let mut out = Vec::new();
+        while p.inflight.is_some() {
+            p.on_reply(&json!({}), &mut out);
+        }
+        out.clear();
+        for copy in [
+            json!({"type": "list"}),
+            json!({"type": "history", "limit": 5}),
+        ] {
+            assert!(!p.on_event(&copy, &mut out), "{copy}");
+        }
+        assert!(sent(&out).is_empty(), "{:?}", sent(&out));
+        p.on_event(&json!({"type": "list", "source": "sched"}), &mut out);
+        assert_eq!(sent(&out), vec![json!({"type": "list"})]);
+    }
+
+    /// An event that comes while the same read is out has the block read once more: that
+    /// read's answer may be from before it (#1424).
+    #[test]
+    fn an_event_during_a_read_of_the_same_block_reads_it_again() {
+        let (mut p, _) = panel();
+        let mut out = Vec::new();
+        while p.inflight.is_some() {
+            p.on_reply(&json!({}), &mut out);
+        }
+        out.clear();
+        let fired = json!({"type": "tick"});
+        p.on_event(&fired, &mut out);
+        assert_eq!(sent(&out), vec![json!({"type": "list"})]);
+        p.on_event(&fired, &mut out);
+        p.on_event(&fired, &mut out);
+        assert_eq!(sent(&out).len(), 1, "one call at a time");
+        p.on_reply(&json!({"jobs": []}), &mut out);
+        assert_eq!(sent(&out).len(), 2, "read again, once");
+        p.on_reply(&json!({"jobs": [{"target": "late"}]}), &mut out);
+        assert_eq!(sent(&out).len(), 2, "then nothing is asked");
+        assert!(drawn(&p).contains("late"));
     }
 
     fn drawn(p: &RatatuiPanel) -> String {

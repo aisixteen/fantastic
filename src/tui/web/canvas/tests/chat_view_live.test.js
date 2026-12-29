@@ -609,6 +609,62 @@ test("a reconnect while the view thinks its call runs reads the agent's state: a
   v.unmount();
 });
 
+test("a status answer that still names the ended call, its last rows being stored, leaves no Stop (#1424)", async () => {
+  const pg = page();
+  const st = store();
+  let current = null;
+  const v = pg.mount((p) => (p["type"] === "status" ? { current } : st.answer(p)));
+  await drain();
+  current = { send_id: "a", phase: "thinking", is_mine: false };
+  pg.emit({ type: "status", source: "lead", client_id: "outside", phase: "thinking", detail: { send_id: "a" } });
+  await drain();
+  assert.equal(pg.root.getElementById("stop").hidden, false, "it runs");
+  // the end is told, and the chat's own state names the call until its last rows are stored
+  pg.emit({ type: "status", source: "lead", client_id: "outside", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.equal(pg.root.getElementById("stop").hidden, true, "no Stop for a call that ended");
+  // the next call is drawn as running
+  current = { send_id: "b", phase: "thinking", is_mine: false };
+  pg.emit({ type: "status", source: "lead", client_id: "outside", phase: "thinking", detail: { send_id: "b" } });
+  await drain();
+  assert.equal(pg.root.getElementById("stop").hidden, false, "the next one runs");
+  v.unmount();
+});
+
+test("a status answer that comes after a later read's says nothing (#1424)", async () => {
+  const pg = page();
+  const st = store();
+  const held = [];
+  let hold = false;
+  const v = pg.mount((p) => {
+    if (p["type"] !== "status" || !hold) return st.answer(p);
+    const one = deferred();
+    held.push(one);
+    return one.promise;
+  });
+  await drain();
+  hold = true;
+  const says = (phase, id) => pg.emit({ type: "status", source: "lead", client_id: "outside", phase, detail: phase === "done" ? { send_id: id, reason: "ok" } : { send_id: id } });
+  // the end of one call asks what runs; the next call begins and ends before that is answered
+  says("done", "a");
+  while (pg.t.fire() > 0) await drain();
+  says("thinking", "b");
+  await drain();
+  says("done", "b");
+  while (pg.t.fire() > 0) await drain();
+  assert.equal(held.length, 3, "three reads are out");
+  held[1].resolve({ current: null });
+  held[2].resolve({ current: null });
+  await drain();
+  hold = false;
+  held[0].resolve({ current: { send_id: "a", phase: "thinking", is_mine: false } });
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.equal(pg.root.getElementById("stop").hidden, true, "the older answer showed no Stop");
+  v.unmount();
+});
+
 test("queued sends and the draft survive switching away and back (#1249)", async () => {
   const pg = page();
   const st = store();

@@ -6,12 +6,16 @@
 //! (its provider line declared in its own record) is sent a message through the page's route, and
 //! its pass puts a `complete` in flight at its provider.
 //! a) SIGTERM with a 10 s pass in flight: the stop waits for the pass, which finishes (it is not
-//!    cancelled: the stop ends before the 15 s quiesce limit), exits 0 inside the 120 s grace, the
-//!    lock released and naming the host no more.
+//!    cancelled: the kernel's own record says how the call ended), exits 0 inside the 120 s grace,
+//!    the lock released and naming the host no more.
 //! b) SIGTERM, then, once a call is refused (the stop has begun), SIGTERM again: the second
 //!    hurries the stop (#1153: the call in flight is no longer waited for, it is cancelled and
-//!    settled, and the rows are still flushed), which exits 0 soon, the lock released and naming
-//!    the host no more.
+//!    settled, and the rows are still flushed), which exits 0, the lock released and naming the
+//!    host no more.
+//!
+//! How a call ended, and when, is read from the kernel's record (`kernel_memory.db`), not from how
+//! long the stop took: after the calls ended the stop closes its stores, and their disk syncs take
+//! what the disk needs.
 
 use fantastic_e2e::browser::canvas::tail_of;
 use fantastic_e2e::browser::ordered_checks::Checks;
@@ -24,7 +28,7 @@ use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::process::Stdio;
 use tokio::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const PROBE: Probe = Probe { id: "bounded_stop", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -86,6 +90,21 @@ fn web_port(web: &std::path::Path) -> Option<u64> {
     v.get("port").and_then(Value::as_u64)
 }
 
+/// How the last model call (`complete` on the chat's provider) of the stopped host ended, and when
+/// (epoch seconds), as the kernel's record holds it; `None` when it holds no ending of it.
+fn last_call_ended(db: &std::path::Path) -> Option<(String, f64)> {
+    let db = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let of = |kind: &str| -> Option<Vec<Value>> {
+        let mut q = db.prepare("SELECT doc FROM rows WHERE json_extract(doc, '$.\"kind\"') = ?1 ORDER BY id").ok()?;
+        let docs = q.query_map([kind], |r| r.get::<_, String>(0)).ok()?.flatten().collect::<Vec<_>>();
+        Some(docs.iter().filter_map(|d| serde_json::from_str(d).ok()).collect())
+    };
+    let provider = format!("{CHAT}_provider");
+    let call = of("call")?.into_iter().rev().find(|r| r["verb"] == "complete" && r["agent"] == provider.as_str())?;
+    let end = of("settle")?.into_iter().find(|r| r["parent"] == call["id"])?;
+    Some((end["outcome"]["status"].as_str()?.to_string(), end["ts"].as_f64()?))
+}
+
 /// A cheap call (the leg reflects itself).
 fn ping() -> Value {
     json!({"target": "mcp", "payload": {"type": "reflect"}})
@@ -110,6 +129,7 @@ async fn until_refused(rig: &Rig, guard: Duration) -> Result<(bool, String)> {
 async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let lock = rig.proj.join(".fantastic").join("lock.yaml");
     let web = rig.proj.join(".fantastic").join("agents").join("web").join("agent.yaml");
+    let record = rig.proj.join(".fantastic").join("kernel_memory.db");
     // first boot: the store from the blueprint; its web host binds a port the OS picks and records it
     let mut first = rig.launch(&["canvas".to_string()]).await?;
     let port = u64::from(rig.port);
@@ -138,10 +158,11 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     let dt = t0.elapsed().as_secs_f64();
     info.insert("a".into(), json!({"rc": rc, "dt": (dt * 100.0).round() / 100.0}));
     r.set("a2 a clean stop exits 0", rc == 0);
-    // the pass is held 10 s from its start; the stop ends when it finished, before the
-    // quiesce limit (15 s) would have cancelled it
+    // the pass is held 10 s from its start: it ends before the quiesce limit (15 s) cancels it
     r.set("a3 it waited for the pass", dt >= 6.0);
-    r.set("a3b the pass was not cancelled (the stop ended before the quiesce limit)", dt < 14.5);
+    let ended = last_call_ended(&record);
+    info.insert("a the call ended".into(), json!(ended));
+    r.set("a3b the pass was not cancelled (the kernel's record: completed)", ended.is_some_and(|(how, _)| how == "completed"));
     r.set("a4 under the grace", dt < 120.0);
     r.set("a5 the lock is released", !lock.exists());
     r.set("a6 the lock names the host no more", lock_holder(&lock) != Some(pid));
@@ -163,14 +184,17 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     let taken = until_refused(rig, Duration::from_secs(10)).await?;
     info.insert("b taken".into(), json!(tail_of(&taken.1, 300)));
     r.set("b0b the first signal is taken (a call is refused)", taken.0);
-    let t1 = Instant::now();
+    let (t1, second) = (Instant::now(), SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64());
     host.term();
     let rc2 = host.wait(30.0).await.ok_or("the host did not exit in 30 s")?;
     let dt2 = t1.elapsed().as_secs_f64();
     info.insert("b".into(), json!({"rc": rc2, "dt2": (dt2 * 100.0).round() / 100.0}));
     // hurried, not cut: the stop runs to its end (the rows flushed), so it exits 0
     r.set("b1 a second signal hurries the stop, which exits 0", rc2 == 0);
-    r.set("b2 soon (the call in flight is not waited for)", dt2 < 10.0);
+    // without the second signal it would be cancelled at the quiesce limit, 15 s after the first
+    let ended = last_call_ended(&record).map(|(how, at)| (how, ((at - second) * 100.0).round() / 100.0));
+    info.insert("b the call ended, after the second signal".into(), json!(ended));
+    r.set("b2 the call in flight is not waited for (the kernel's record: cancelled, soon)", ended.is_some_and(|(how, after)| how == "cancelled" && after < 10.0));
     r.set("b3 the lock is released", !lock.exists());
     r.set("b4 the lock names the host no more", lock_holder(&lock) != Some(pid));
     Ok(())

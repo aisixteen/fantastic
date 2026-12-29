@@ -16,6 +16,8 @@ type Wanted = fn(&StoreCall) -> bool;
 struct Held {
     wanted: Wanted,
     refuse: bool,
+    /// The store does the call first and holds only its answer.
+    done: bool,
     reached: tokio::sync::Notify,
     open: tokio::sync::Notify,
 }
@@ -25,10 +27,11 @@ struct Held {
 struct Holds(Mutex<Vec<Arc<Held>>>);
 
 impl Holds {
-    fn add(&self, wanted: Wanted, refuse: bool) -> Arc<Held> {
+    fn add(&self, wanted: Wanted, refuse: bool, done: bool) -> Arc<Held> {
         let held = Arc::new(Held {
             wanted,
             refuse,
+            done,
             reached: tokio::sync::Notify::new(),
             open: tokio::sync::Notify::new(),
         });
@@ -38,12 +41,17 @@ impl Holds {
 
     /// The next call `wanted` picks is held.
     fn next(&self, wanted: Wanted) -> Arc<Held> {
-        self.add(wanted, false)
+        self.add(wanted, false, false)
+    }
+
+    /// The next call `wanted` picks is done, and its answer is held.
+    fn answer_of(&self, wanted: Wanted) -> Arc<Held> {
+        self.add(wanted, false, true)
     }
 
     /// The next call `wanted` picks is refused.
     fn refuse(&self, wanted: Wanted) {
-        self.add(wanted, true).open.notify_one();
+        self.add(wanted, true, false).open.notify_one();
     }
 }
 
@@ -85,6 +93,12 @@ impl Handler for HeldStore {
             at.map(|i| holds.remove(i))
         };
         if let Some(h) = held {
+            if h.done {
+                let answer = Handler::handle(&self.0, agent_id, call, kernel).await;
+                h.reached.notify_one();
+                h.open.notified().await;
+                return answer;
+            }
             h.reached.notify_one();
             h.open.notified().await;
             if h.refuse {
@@ -923,4 +937,66 @@ async fn a_provider_made_again_reads_no_setting_of_the_one_before() {
     prune.open.notify_one();
     assert_eq!(read.await.unwrap(), None);
     made.await.unwrap();
+}
+
+fn the_second_message(call: &StoreCall) -> bool {
+    matches!(call, StoreCall::Append(a) if a.rows.iter().any(|r| r.rest.get("content").and_then(Value::as_str).is_some_and(|c| c.contains("second message"))))
+}
+
+/// #1424: a message stored just before a pass reads the history is in that pass's request, though
+/// the store's answer to the write is not here yet. It is read, once: no pass follows for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_a_pass_read_before_its_write_was_answered_wakes_no_pass() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_landing").await;
+    let s = script(&a, vec![pass(DONE), pass(DONE)], Duration::ZERO);
+    let _held = s.hold_next();
+    let read = holds.next(a_read);
+    say(&kernel, &a, "first message").await;
+    read.reached().await;
+    let written = holds.answer_of(the_second_message);
+    let second = tokio::spawn({
+        let (k, a) = (Arc::clone(&kernel), a.clone());
+        async move { say(&k, &a, "second message").await }
+    });
+    written.reached().await;
+    read.open.notify_one();
+    assert!(until_passes(&s, 1).await, "the pass never asked");
+    assert!(s.request(0).contains("second message"), "{}", s.request(0));
+    written.open.notify_one();
+    second.await.unwrap();
+    _held.notify_one();
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(
+        s.passes_served(),
+        1,
+        "a pass ran for a message already read"
+    );
+}
+
+/// #1424: while a chat boots it cannot say what it holds unread; once its boot read the store it
+/// can.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_booting_chat_does_not_say_yet_what_is_unread() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_unread").await;
+    let _s = script(&a, vec![pass(DONE)], Duration::ZERO);
+    let (job, me) = (
+        json!({"type": "send", "text": "the job", "client_id": "job"}),
+        AgentId::from("kernel_state"),
+    );
+    op(&kernel, &a, json!({"type": "pause"})).await;
+    fantastic_kernel::test_support::as_agent(me.clone(), op(&kernel, &a, job.clone())).await;
+    let unread = || crate::chat::unread(&a, &me, &job, &kernel);
+    assert_eq!(unread(), Some(true));
+    let read = holds.next(a_read);
+    let boot = tokio::spawn({
+        let (k, a) = (Arc::clone(&kernel), a.clone());
+        async move { op(&k, &a, json!({"type": "boot"})).await }
+    });
+    read.reached().await;
+    assert_eq!(unread(), None, "the boot has not read the store yet");
+    read.open.notify_one();
+    boot.await.unwrap();
+    assert_eq!(unread(), Some(true), "still held after the boot");
 }

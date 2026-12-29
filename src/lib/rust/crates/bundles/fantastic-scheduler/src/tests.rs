@@ -41,6 +41,8 @@ struct Hits(
     Arc<Mutex<HashMap<String, usize>>>,
     /// The messages still unread: `(probe, sender, payload)`.
     Arc<Mutex<Vec<(String, String, Value)>>>,
+    /// The probes still booting: they cannot say yet what is unread.
+    Arc<Mutex<Vec<String>>>,
 );
 
 impl Hits {
@@ -95,9 +97,12 @@ impl Handler for ProbeBundle {
         from: &AgentId,
         payload: &Value,
         _kernel: &Kernel,
-    ) -> bool {
+    ) -> Option<bool> {
+        if self.hits.3.lock().unwrap().contains(&agent_id.to_string()) {
+            return None;
+        }
         let one = (agent_id.to_string(), from.to_string(), payload.clone());
-        self.hits.2.lock().unwrap().contains(&one)
+        Some(self.hits.2.lock().unwrap().contains(&one))
     }
     async fn handle(
         &self,
@@ -2754,6 +2759,45 @@ async fn a_schedule_due_while_its_message_is_unread_is_skipped() {
     assert!(
         wait_for(|| hits.count("tgt") >= 2, 3.0).await,
         "no fire after the message was read"
+    );
+    stop_tick(&kernel, &sch).await;
+}
+
+/// #1424: after a restart the target may still be booting when a schedule is due, and cannot say
+/// whether it holds the last message. Nothing is sent and the slot is not lost: the schedule stays
+/// due and fires as soon as the target can say no.
+#[tokio::test]
+async fn a_schedule_due_while_its_target_boots_waits_and_keeps_its_slot() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, hits) = mk_probed(&tmp, &["tgt", "other"], None, true).await;
+    hits.3.lock().unwrap().push("tgt".to_string());
+    let r = schedule(&kernel, &sch, "tgt", 1, json!({})).await;
+    let sid = r["schedule_id"].as_str().expect("an id").to_string();
+    let r = schedule(&kernel, &sch, "other", 1, json!({})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    boot(&kernel, &sch).await;
+    assert!(
+        wait_for(|| hits.count("other") >= 2, 5.0).await,
+        "the other schedule was held"
+    );
+    assert_eq!(hits.count("tgt"), 0, "sent before the target could say");
+    let listed = ask(&kernel, &sch, json!({"type": "list"})).await;
+    let mine = listed["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == sid.as_str())
+        .expect("the schedule")
+        .clone();
+    assert_eq!(mine["run_count"], 0, "{mine}");
+    assert!(
+        mine["next_run"].as_f64().unwrap() <= now(),
+        "its slot went by: {mine}"
+    );
+    hits.3.lock().unwrap().clear();
+    assert!(
+        wait_for(|| hits.count("tgt") >= 1, 0.8).await,
+        "no fire once the target could say"
     );
     stop_tick(&kernel, &sch).await;
 }

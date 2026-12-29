@@ -107,6 +107,10 @@ pub(crate) async fn arrive_with<R, F, Fut>(
     // THE ROW ID IS MINTED AT THE APPEND: stamped now (its `ts` and UTC offset), its
     // images and its sender on it
     let id = kernel.mint_id();
+    let mut owed = owed;
+    if wake_mode == Wake::Yes {
+        owed.lands(id);
+    }
     let mut row = crate::images::stamped(
         crate::agent_loop::incoming_row(
             &m.text,
@@ -153,19 +157,36 @@ pub(crate) async fn arrive_with<R, F, Fut>(
             if wake_mode == Wake::Force {
                 crate::force::cut(&k, &me, arrival, Box::new(move || Box::pin(landed()))).await;
             } else {
-                let state = state_for(&k, &me);
-                state
-                    .life
-                    .lock()
-                    .expect("life poisoned")
-                    .unread
-                    .push(arrival);
-                state.changed();
+                land(&k, &me, arrival);
                 landed().await;
             }
         },
     )
     .await;
+}
+
+/// THE ROW OF `arrival` IS STORED: it goes on the unread list, unless the pass in flight read it
+/// already. A pass reads the store itself, so it may hold a row before the store's answer to the
+/// write is here; that message is in its request and wakes no pass after it.
+fn land(kernel: &Kernel, self_id: &AgentId, arrival: Arrival) {
+    let state = state_for(kernel, self_id);
+    {
+        let mut life = state.life.lock().expect("life poisoned");
+        let read_by = life.landing.remove(&arrival.row_id).flatten();
+        if read_by == Some(life.epoch) {
+            if let Some(c) = state
+                .current_meta
+                .lock()
+                .expect("current poisoned")
+                .as_mut()
+            {
+                c.tail.push(arrival);
+            }
+        } else {
+            life.unread.push(arrival);
+        }
+    }
+    state.changed();
 }
 
 /// The pass in flight, ended without a stop (a pause, a clear): its request's
@@ -282,27 +303,49 @@ pub(crate) fn take_entry(kernel: &Kernel, self_id: &AgentId, epoch: u64) -> Opti
 
 /// ONE OWED ARRIVAL (`owe(+1)`), given back (`owe(-1)`) exactly once: by [`Owed::release`] when
 /// the arrival's callback ends, or by the drop of an arrival cancelled before that.
-pub(crate) struct Owed(Option<(Arc<Kernel>, AgentId)>);
+pub(crate) struct Owed(Option<(Arc<Kernel>, AgentId)>, Option<i64>);
 
 impl Owed {
     pub(crate) fn new(kernel: &Arc<Kernel>, self_id: &AgentId) -> Self {
         owe(kernel, self_id, 1);
-        Self(Some((Arc::clone(kernel), self_id.clone())))
+        Self(Some((Arc::clone(kernel), self_id.clone())), None)
     }
 
-    /// The callback ends: the decrement is done here, the drop does nothing.
-    pub(crate) fn release(mut self) {
-        if let Some((kernel, id)) = self.0.take() {
-            owe(&kernel, &id, -1);
+    /// The arrival's row `id` is on its way to the store ([`crate::state::Life::landing`]).
+    fn lands(&mut self, id: i64) {
+        if let Some((kernel, me)) = &self.0 {
+            let state = state_for(kernel, me);
+            let mut life = state.life.lock().expect("life poisoned");
+            life.landing.insert(id, None);
+            self.1 = Some(id);
         }
+    }
+
+    /// The callback ends: the arrival is given back here, the drop does nothing.
+    pub(crate) fn release(mut self) {
+        self.give_back();
+    }
+
+    fn give_back(&mut self) {
+        let Some((kernel, me)) = self.0.take() else {
+            return;
+        };
+        if let Some(id) = self.1.take() {
+            let state = state_for(&kernel, &me);
+            state
+                .life
+                .lock()
+                .expect("life poisoned")
+                .landing
+                .remove(&id);
+        }
+        owe(&kernel, &me, -1);
     }
 }
 
 impl Drop for Owed {
     fn drop(&mut self) {
-        if let Some((kernel, id)) = self.0.take() {
-            owe(&kernel, &id, -1);
-        }
+        self.give_back();
     }
 }
 
@@ -523,13 +566,17 @@ pub(crate) fn set_paused(kernel: &Kernel, self_id: &AgentId, paused: bool) {
 }
 
 /// The unread messages among `read` (the rows a pass's history read held) are read
-/// by that pass: they leave the unread list.
+/// by that pass: they leave the unread list, and those still landing do not come on it ([`land`]).
 pub(crate) fn read_by_pass(kernel: &Kernel, self_id: &AgentId, read: &[i64]) {
     let state = state_for(kernel, self_id);
     let gone = {
         let mut life = state.life.lock().expect("life poisoned");
         let before = life.unread.len();
         let read: std::collections::HashSet<i64> = read.iter().copied().collect();
+        let epoch = life.epoch;
+        for (_, by) in life.landing.iter_mut().filter(|(id, _)| read.contains(id)) {
+            *by = Some(epoch);
+        }
         let (took, left) = std::mem::take(&mut life.unread)
             .into_iter()
             .partition(|a| read.contains(&a.row_id));
@@ -567,10 +614,19 @@ pub(crate) fn unread_count(kernel: &Kernel, self_id: &AgentId) -> usize {
 
 /// Is the message `text` of the agent `from` stored and unread? On the unread list, or taken by
 /// a pass whose first request has not gone out. A stored message of another agent opens with
-/// its sender's line; the text is what follows it.
-pub(crate) fn unread_from(kernel: &Kernel, self_id: &AgentId, from: &AgentId, text: &str) -> bool {
+/// its sender's line; the text is what follows it. `None` before the first boot of this process
+/// put the stored messages back on the list ([`restore_unread`]).
+pub(crate) fn unread_from(
+    kernel: &Kernel,
+    self_id: &AgentId,
+    from: &AgentId,
+    text: &str,
+) -> Option<bool> {
     let state = state_for(kernel, self_id);
     let life = state.life.lock().expect("life poisoned");
+    if life.booting || crate::state::incarnation(kernel, self_id) == 0 {
+        return None;
+    }
     let same = |a: &Arrival| {
         a.origin == from.as_str()
             && a.text
@@ -578,10 +634,11 @@ pub(crate) fn unread_from(kernel: &Kernel, self_id: &AgentId, from: &AgentId, te
                 .is_some_and(|(_, said)| said == text)
     };
     let taken = state.current_meta.lock().expect("current poisoned");
-    life.unread.iter().any(same)
+    let held = life.unread.iter().any(same)
         || taken
             .as_ref()
-            .is_some_and(|c| c.request == 0 && c.tail.iter().any(same))
+            .is_some_and(|c| c.request == 0 && c.tail.iter().any(same));
+    Some(held)
 }
 
 /// The rows on the unread list.

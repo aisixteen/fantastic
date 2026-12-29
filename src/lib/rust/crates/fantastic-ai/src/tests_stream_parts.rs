@@ -1165,6 +1165,37 @@ async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
     assert!(!last.contains("[reply to"), "{last}");
 }
 
+/// A model that writes two pieces at once and then pauses: both are shown, the second one
+/// without waiting for a third (#1424).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_leaves_no_text_unseen() {
+    use crate::events::{PartPublisher, PassParts};
+    let tmp = TempDir::new().unwrap();
+    let kernel = slow_kernel(&tmp).await;
+    let ai = make_ai(&kernel, &id_for(&tmp, "sp_pause")).await;
+    let mut rx = watcher(&kernel, ai.as_str(), "w_pause").await;
+    let parts = Arc::new(tokio::sync::Mutex::new(PassParts {
+        splitter: PartSplitter::new(ai.as_str()),
+        publisher: PartPublisher::new(Arc::clone(&kernel), ai.clone(), "cli".into(), None),
+    }));
+    as_agent(ai.as_str(), async {
+        PassParts::show(&parts, "the first words ").await;
+        PassParts::show(&parts, "and the rest of the line").await;
+    })
+    .await;
+    let mut shown = String::new();
+    for _ in 0..40 {
+        for ev in drain_parts(&mut rx) {
+            shown.push_str(ev["text"].as_str().unwrap_or_default());
+        }
+        if shown.ends_with("the line") {
+            break;
+        }
+        tokio::time::sleep(PartPublisher::BATCH).await;
+    }
+    assert_eq!(shown, "the first words and the rest of the line");
+}
+
 /// Deltas go to the addressee's inbox only: the state stream
 /// carries a part's lifecycle — start / end / abort — never a delta.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

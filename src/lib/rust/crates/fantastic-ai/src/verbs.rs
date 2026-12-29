@@ -1328,12 +1328,15 @@ pub async fn inquiry_accept(
 /// read refuses the boot. After a kernel restart, the calls the previous process cut that
 /// concern this agent come to it as one notice ([`crate::route::cut_notice`]).
 pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
+    // first: from here until its store is read the agent cannot say what it holds unread
+    crate::life::set_booting(kernel, agent_id, true);
     crate::state::bump_incarnation(kernel, agent_id);
     // A new incarnation starts with no pass: a request of the previous one that settles
     // now acts on nothing.
     let _ = crate::life::abandon(kernel, agent_id);
     crate::life::forget_unread(kernel, agent_id);
     if let Err(e) = crate::memory::store_of(agent_id, kernel) {
+        crate::life::set_booting(kernel, agent_id, false);
         let mut r = refusal(MISSING_ARG, e.0);
         with(&mut r, "arg", json!("memory_store_id"));
         return r;
@@ -1357,7 +1360,6 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // stored and starts no pass; the last step sets the pause the store says, goes on
     // with the restart's cut work and wakes the agent. A boot sent as a call settles
     // then; the kernel's own boot run returns now.
-    crate::life::set_booting(kernel, agent_id, true);
     let settle = crate::steps::deferred(kernel);
     let (k, me) = (Arc::clone(kernel), agent_id.clone());
     crate::pause::announce_at_boot(agent_id, kernel, settle, move |settle, paused| async move {

@@ -520,6 +520,26 @@ pub fn spawn_row_tail(host: Arc<Host>, tx: mpsc::Sender<Ev>, after: i64) {
     });
 }
 
+/// The end of every fork that was an agent's work ([`LinkEv::ForkEnded`]): a chat hands on its
+/// answer in one, after its `done` status, and is at rest only when that ended.
+///
+/// [`LinkEv::ForkEnded`]: crate::ev::LinkEv::ForkEnded
+pub fn spawn_fork_ends(host: &Host, tx: mpsc::Sender<Ev>) {
+    let mut ends = host.kernel.tasks.fork_ends();
+    tokio::spawn(async move {
+        while let Some((agent, verb)) = ends.recv().await {
+            if crate::presence::INFRA_VERBS.contains(&verb.as_str()) {
+                continue;
+            }
+            let agent = agent.as_str().to_string();
+            let ev = Ev::Link(crate::ev::LinkEv::ForkEnded { agent });
+            if tx.send(ev).await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
 /// THIS shell's own reads write rows too (a call row, then its settle, then the root's row
 /// that the settle was delivered): they never move anything a view shows, and following
 /// them would loop. The calls of its latest reads, by id.

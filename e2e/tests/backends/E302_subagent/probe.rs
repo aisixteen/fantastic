@@ -66,6 +66,21 @@ async fn heard(mock: &Mock, from: usize, text: &str, secs: u64) -> bool {
     false
 }
 
+/// The `subagent` call's reply, the one that holds `text`, in a request from `from` on. It reaches
+/// the lead in a request of its own, after the pass that made the call, and only then is the child
+/// there. Empty after 30 s.
+async fn child_made(mock: &Mock, from: usize, text: &str) -> String {
+    let t0 = Instant::now();
+    loop {
+        let said = mock.passes().into_iter().skip(from).map(|r| newest_message(&r.body_or_empty())).find(|m| m.contains(text));
+        match said {
+            Some(m) => return m,
+            None if t0.elapsed() > Duration::from_secs(30) => return String::new(),
+            None => tokio::time::sleep(Duration::from_millis(100)).await,
+        }
+    }
+}
+
 async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     let refs = json!({"mock": {"host": mock.host(), "env": {"api_key": KEY_VAR}}});
     let r = hk.send(&hk.root_id, json!({"type": "update_agent", "id": "creds", "refs": refs})).await?;
@@ -93,6 +108,8 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     mock.clear().reply_all([send_text(LEAD, &make), DONE.to_string()]);
     let out = run_pass(hk, LEAD, json!({"type": "send", "client_id": "cli", "text": "start a helper"}), 60.0).await?;
     c.need(!out.failed(), format!("copy: the lead's pass: {}", out.note(200)));
+    let reply = child_made(mock, 0, &json!({"id": KID}).to_string()).await;
+    c.need(!reply.is_empty(), "copy: the lead is told its child is there");
     let kid = record(hk, KID, "kid").await?;
     for (field, want) in [
         ("provider_id", json!(PROV)),
@@ -120,16 +137,7 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     mock.clear().reply_all([send_text(LEAD, &json!({"type": "subagent", "id": FORKED, "fork": true})), DONE.to_string()]);
     let out = run_pass(hk, LEAD, json!({"type": "send", "client_id": "cli", "text": "fork yourself"}), 60.0).await?;
     c.need(!out.failed(), format!("fork: the lead's pass: {}", out.note(200)));
-    // the call's reply reaches the lead in a request of its own, after the pass that made the call
-    let t0 = Instant::now();
-    let reply = loop {
-        let said = mock.passes().into_iter().skip(from).map(|r| newest_message(&r.body_or_empty())).find(|m| m.contains("\"copied\""));
-        match said {
-            Some(m) => break m,
-            None if t0.elapsed() > Duration::from_secs(30) => break String::new(),
-            None => tokio::time::sleep(Duration::from_millis(100)).await,
-        }
-    };
+    let reply = child_made(mock, from, "\"copied\"").await;
     let copied = reply
         .split("\"copied\":")
         .nth(1)

@@ -242,7 +242,11 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String
     // quoted) with every character literal — unescaped, it is that line
     // (the escaper leaves `-` bare)
     let line = shlex_join(&[fake.to_string_lossy().into_owned()]);
-    let pats: Vec<String> = rig.host_record(&backend).map(|h| h["allowed"].as_array().cloned().unwrap_or_default()).unwrap_or_default().iter().map(|v| v.as_str().unwrap_or("").to_string()).collect();
+    let allowed = || -> Vec<String> { rig.host_record(&backend).and_then(|h| h["allowed"].as_array().cloned()).unwrap_or_default().iter().map(|v| v.as_str().unwrap_or("").to_string()).collect() };
+    // the terminal runs before the disk holds its record
+    fantastic_e2e::fswatch::until(&rig.state(), || !allowed().is_empty(), 30.0).await;
+    let pats = allowed();
+    info.insert(format!("{ID}: {tag} coding_allowed"), json!(pats));
     let literal = pats.len() == 1 && is_literal(&pats[0]);
     r.set(&format!("{ID}: {tag}: coding_exact"), literal && unescape(&pats[0]) == line);
     // d) a file tree cell from the double-click: the backend is a folder in it
@@ -303,6 +307,8 @@ async fn drive(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String
     let tag = run.name();
     let mut made = first(rig, fake, r, info, reveal_log, cfg, run).await?;
     let peer = made.peer.clone();
+    // the page says the peer is made before the disk holds its record
+    fantastic_e2e::fswatch::until(&rig.state(), || rig.host_record(&peer).is_some(), 30.0).await;
     // the peer is a canvas of its own: its own record, its own state
     let g1 = rig.canvas_state(ROOT).await?["canvas"].clone();
     let g2 = rig.canvas_state(&peer).await?["canvas"].clone();

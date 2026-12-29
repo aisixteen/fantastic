@@ -87,14 +87,61 @@ pub async fn cargo(args: &[&str]) -> crate::Result<()> {
     Ok(())
 }
 
-/// A copy of `src` at `dst`, never over a signed binary (macOS kills it): `dst` is removed first.
+/// The program `src` at `dst`, which another build cannot swap. Never written over a signed
+/// binary (macOS kills it): `dst` is removed first.
+///
+/// ONE COPY FOR ALL TESTS OF A `runs` FOLDER: the program is some 300 MB, and a copy for each test
+/// was 8 GB written as a run starts. The first test makes the copy, every test gets a hard link to
+/// it. Outside a `runs` folder, or where a link is refused, `dst` is a copy of its own.
 ///
 /// # Errors
 /// The copy failed.
 pub fn private_copy(src: &Path, dst: &Path) -> crate::Result<()> {
     let _ = std::fs::remove_file(dst);
+    #[cfg(unix)]
+    if let Some(runs) = dst.ancestors().find(|a| a.ends_with("runs")) {
+        if shared_copy(src, runs).is_ok_and(|one| std::fs::hard_link(one, dst).is_ok()) {
+            return Ok(());
+        }
+    }
     std::fs::copy(src, dst)?;
     Ok(())
+}
+
+/// The one copy of `src` in `runs`, made when it is not there; a build's own by its path, size and
+/// time. The copies of older builds no test links any more are removed then.
+#[cfg(unix)]
+fn shared_copy(src: &Path, runs: &Path) -> std::io::Result<PathBuf> {
+    use sha2::Digest;
+    use std::os::unix::fs::MetadataExt;
+    const MARK: &str = ".program-";
+    let m = std::fs::metadata(src)?;
+    let of = format!(
+        "{}|{}|{}|{}",
+        src.display(),
+        m.len(),
+        m.mtime(),
+        m.mtime_nsec()
+    );
+    let one = runs.join(format!("{MARK}{:x}", sha2::Sha256::digest(of)));
+    if one.is_file() {
+        return Ok(one);
+    }
+    for e in std::fs::read_dir(runs)?.flatten() {
+        let old = e.file_name().to_string_lossy().starts_with(MARK);
+        if old && e.metadata().is_ok_and(|m| m.nlink() == 1) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    // whole under its name at once: another test never links half a copy
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let part = runs.join(format!(".part-{}-{n}", std::process::id()));
+    let made = std::fs::copy(src, &part).and_then(|_| std::fs::rename(&part, &one));
+    if made.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    made.map(|()| one)
 }
 
 /// `FANTASTIC_BIN` (a prebuilt shell), resolved, when set.
@@ -203,6 +250,34 @@ mod tests {
         std::fs::write(d.join("b"), "2").unwrap();
         private_copy(&d.join("a"), &d.join("b")).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("b")).unwrap(), "1");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// The tests of one `runs` folder share one copy of a build; a build made again under the same
+    /// name leaves what a test holds as it was, and gets a copy of its own.
+    #[cfg(unix)]
+    #[test]
+    fn the_tests_of_a_run_share_one_copy_and_a_new_build_changes_none() {
+        use std::os::unix::fs::MetadataExt;
+        let d = oslayer::mkdtemp("e2e-unit-shared-").unwrap();
+        let runs = d.join("runs");
+        for t in ["one", "two", "three"] {
+            std::fs::create_dir_all(runs.join(t)).unwrap();
+        }
+        let (src, at) = (d.join("built"), |t: &str| runs.join(t).join("fantastic"));
+        std::fs::write(&src, "first").unwrap();
+        private_copy(&src, &at("one")).unwrap();
+        private_copy(&src, &at("two")).unwrap();
+        let ino = |p: &Path| std::fs::metadata(p).unwrap().ino();
+        assert_eq!(ino(&at("one")), ino(&at("two")));
+        assert_ne!(ino(&at("one")), ino(&src));
+        std::fs::write(&src, "a second build").unwrap();
+        private_copy(&src, &at("three")).unwrap();
+        let read = |t: &str| std::fs::read_to_string(at(t)).unwrap();
+        assert_eq!(
+            (read("one"), read("three")),
+            ("first".into(), "a second build".into())
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 }

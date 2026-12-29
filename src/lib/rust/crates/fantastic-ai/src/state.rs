@@ -216,6 +216,9 @@ pub(crate) struct Life {
     /// Messages stored and not yet read, in arrival order: the next pass reads them
     /// all.
     pub(crate) unread: Vec<Arrival>,
+    /// The messages being stored, by row, each with the pass that read it from the store before
+    /// the store's answer to the write came here: that one goes on no unread list.
+    pub(crate) landing: HashMap<i64, Option<u64>>,
     /// The calls the agent's answers sent whose replies have not come yet.
     pub(crate) open: usize,
     /// Paused (#219): arrivals are stored and unread, and no pass starts.

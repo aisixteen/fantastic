@@ -2249,9 +2249,7 @@ impl LiveView {
             json!({"type": "token", "text": t, "source": self.self_id.as_str()}),
         )
         .await;
-        let mut p = self.parts.lock().await;
-        let evs = p.splitter.feed(t);
-        p.publisher.push(evs, false).await;
+        PassParts::show(&self.parts, t).await;
     }
 }
 
