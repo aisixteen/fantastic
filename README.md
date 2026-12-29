@@ -95,7 +95,7 @@ others), and what Fantastic does instead. "Not built" means exactly that.
 | **Runtimes**: mostly Python and TypeScript; some .NET, Go, Java | One protocol in Rust; a single static binary; the browser page is a thin client with no kernel of its own; a contract corpus pins identical behaviour across the transports |
 | **Models**: provider SDKs; other providers through adapters | vLLM, Ollama, the OpenAI Responses API and Anthropic — the same call grammar on all; a KV-cache slot table for shared vLLM servers |
 | **UI**: chat UI kits, generative UI, IDE extensions, studios | A terminal UI and a browser canvas where a model builds live panels, terminals and services and wires them by grants |
-| **Extensibility**: plugins, skill files, tools written in code | Meta yaml bundles (loaded at boot) and `py_agent.tools` agents, whose record holds the program (command, args, verbs, renderer, folder) — self-describing like every other |
+| **Extensibility**: plugins, skill files, tools written in code | Meta yaml bundles (loaded at boot) and `py_agent.tools` agents, whose record holds the program (command, args, verbs, renderer, folder) and names the exec agent and the file agent it goes through — self-describing like every other |
 
 ## Security posture
 
@@ -333,8 +333,13 @@ content (`html`, `gl`).
 
 - **Python agents**: `create_agent {handler_module: py_agent.tools}` with the
   settings on its own record: `command` (+ `args`), `verbs` (verb to doc), the
-  `renderer` (the ES module the canvas mounts in the cell) and the program's
-  `folder`. A renderer edit redraws every cell in place. An AI makes agents with
+  `renderer` (the ES module the canvas mounts in the cell), the program's
+  `folder`, and the two agents it goes through: `exec_bridge_id` (an
+  `exec_bridge.tools` agent that runs the program; its `allowed`, `cwd`,
+  environment and `can` are the program's) and `file_bridge_id` (a
+  `file_bridge.tools` agent that serves the folder). Make both in the same
+  create, in its `agents`; the exec agent's `can` holds the program agent's id
+  with `call: [result]`. A renderer edit redraws every cell in place. An AI makes agents with
   `create_agent` from the bundles `reflect` lists.
 - **Keys** live in a credential store (`credential_store.tools`), under a ref
   `<provider>/<host>` that is bound to that host. Where it keeps them is the

@@ -171,7 +171,8 @@ motif beside a manim animation.)*
 
 ```text
 HOST:      exec_bridge (computes frames/point-clouds) + file_bridge agent (serves js/assets)
-FRONTEND:  a py_agent panel (its renderer draws the WebGL content) ── fed by the host job
+FRONTEND:  a py_agent panel (its renderer draws the WebGL content) ── fed by the host job;
+           made with its own exec agent and file agent, which it names
 ```
 
 **Wiring:** the panel's renderer draws the shader/point-cloud; the host job streams data to

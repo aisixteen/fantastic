@@ -111,7 +111,7 @@ pub struct Delete {
 #[serde(deny_unknown_fields)]
 pub struct Presets {}
 
-/// Place a starter: a NEW python agent (a `py_agent.tools` agent with its program folder) made from that starter. Returns {id, root, folder, kind}.
+/// Place a starter: a NEW python agent (a `py_agent.tools` agent with its program folder, and under it the exec agent that runs the program and the file agent that serves the folder) made from that starter. Returns {id, root, folder, kind}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Spawn {

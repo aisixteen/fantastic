@@ -173,9 +173,11 @@ impl CanvasBundle {
 
     /// `spawn`: a starter placed (owner's workflow b): ONE `py_agent.tools` agent made under
     /// `canvas_root`, its record naming the `starter` and the NEW folder its program goes
-    /// in (`programs/py_<hex>/` of the state folder), with `PATH` for the program. At its
-    /// first boot the agent writes the starter's files there and takes its program
-    /// settings on its own record.
+    /// in (`programs/py_<hex>/` of the state folder), and the two agents it goes through made
+    /// with it as its children: the exec agent `<id>_exec`, which runs the program there with
+    /// `PATH`, and the file agent `<id>_files`, which serves `programs/`. At its first boot
+    /// the agent writes the starter's files there and takes its program settings on its own
+    /// record.
     async fn spawn(
         host: &Host,
         by: &By,
@@ -198,11 +200,23 @@ impl CanvasBundle {
         let name = format!("py_{}", &hex8()[..6]);
         let id = format!("{name}_1");
         let folder = state.join("programs").join(&id).display().to_string();
+        let (exec, files) = (format!("{id}_exec"), format!("{id}_files"));
         let mut spec = stamp;
         for (k, v) in [
             ("starter", json!(kind)),
-            ("folder", json!(folder)),
-            ("inherit_env", json!(["PATH"])),
+            ("folder", json!(id)),
+            ("exec_bridge_id", json!(exec)),
+            ("file_bridge_id", json!(files)),
+            (
+                "agents",
+                json!([
+                    {"id": exec, "handler_module": "exec_bridge.tools", "allowed": [".*"],
+                     "cwd": format!("@state/programs/{id}"), "inherit_env": ["PATH"],
+                     "can": {id.as_str(): {"call": ["result"]}}},
+                    {"id": files, "handler_module": "file_bridge.tools",
+                     "root": "@state/programs", "allow": [id]},
+                ]),
+            ),
         ] {
             spec.insert(k.into(), v);
         }

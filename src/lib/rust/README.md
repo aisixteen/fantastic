@@ -117,8 +117,8 @@ default = ["full"]
 ```
 
 **`full`** links the subprocess-spawning bundles (`exec_bridge` — commands and PTY
-jobs — and `py_agent`, which runs a folder bundle's program over the exec_bridge
-connector channel). `--no-default-features` builds without them:
+jobs — and `py_agent`, whose program runs as a job of the exec agent its record
+names). `--no-default-features` builds without them:
 
 ```bash
 cargo check -p fantastic-cli --no-default-features
@@ -155,7 +155,7 @@ Bundles linked with `full` only (subprocess):
 | crate                          | role |
 |--------------------------------|------|
 | `fantastic-exec-bridge`        | the process edge — a general-purpose command runner, bound by a regex allowlist (the callers' `can` lines decide who calls it); a terminal is a PTY job (flow control, UTF-8 incremental decode, image-paste); any caller the gate admits drives a job |
-| `fantastic-py-agent`           | `py_agent.tools` — an agent whose own record (command, args, verbs, renderer, folder) names a program; it runs that program and reaches it only through the declared verbs |
+| `fantastic-py-agent`           | `py_agent.tools` — an agent whose own record (command, args, verbs, renderer, folder) names a program, the exec agent that runs it (`exec_bridge_id`) and the file agent that serves its folder (`file_bridge_id`); callers reach the program only through the declared verbs |
 
 Internal / test crates:
 
