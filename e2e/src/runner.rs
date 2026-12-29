@@ -13,6 +13,9 @@
 //!   (`state\tname\tnote`) — the forms the rig's watchers read.
 //! * A RUN WITH A MODEL says what it used (#1284): before the final table, one table of the
 //!   `· usage` lines its paid tests printed ([`crate::ai::usage`]).
+//! * A RUN WITH A BUDGET ENDS ITSELF (#1284, `--budget`): past the tokens it gives a test or
+//!   the run, or when a chat reads too little from the cache ([`crate::ai::halt`]), every lane
+//!   is stopped and the test it stopped for scores `FAIL — HALTED: <the rule and its numbers>`.
 //! * THE NO-PROGRESS STOP: a test whose log gets no new output for 120 s (or its
 //!   `no_progress_seconds`) is stopped, its group killed 20 s later, and scored
 //!   `FAIL — NO PROGRESS: <its last line>`. There is no wall-clock cap: a test that
@@ -23,7 +26,7 @@
 //!   to. When a lane ends (it exited, or was stopped or killed), every such child of
 //!   the launcher is killed with everything below it; an interrupt kills them all.
 
-use crate::ai::usage;
+use crate::ai::{halt, usage};
 use crate::probe::Probe;
 use crate::suite::{self, Selection, TestCase};
 use crate::verdict::MARKER;
@@ -77,11 +80,13 @@ pub struct Args {
     pub dry_run: bool,
     /// `--rerun-changed`: only the last run's failed tests and the new or changed ones.
     pub rerun_changed: bool,
+    /// `--budget TEST/RUN`: the run ends itself past these tokens or on a low cache share.
+    pub budget: Option<halt::Budget>,
 }
 
 /// The flags.
 pub const USAGE: &str = "usage: fantastic-e2e [--lanes N] [--group G]… [--id ID]… [--runtime R]… \
-[--exclude-runtime R]… [--free] [--no-model] [--shard i/n] [--list] [--order long|short] [--dry-run] [--rerun-changed]\n\
+[--exclude-runtime R]… [--free] [--no-model] [--shard i/n] [--list] [--order long|short] [--dry-run] [--rerun-changed] [--budget TEST/RUN]\n\
        fantastic-e2e probe <test dir>   (one probe, in this process: RUNTIME=… as the launcher sets it)";
 
 /// Parse the launcher's flags.
@@ -116,6 +121,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args> {
             "--list" => a.list = true,
             "--dry-run" => a.dry_run = true,
             "--rerun-changed" => a.rerun_changed = true,
+            "--budget" => a.budget = Some(val()?.parse()?),
             "--order" => match val()?.as_str() {
                 "long" => a.short_first = false,
                 "short" => a.short_first = true,
@@ -803,33 +809,13 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         chrome,
     ));
     let began = Instant::now();
-    let work = run_all(pool, alone, run.clone());
-    let interrupted = tokio::select! {
-        () = work => false,
-        _ = tokio::signal::ctrl_c() => true,
-        () = oslayer::stop_requested() => true,
-    };
-    if interrupted {
-        // THE LANES DIE WITH THE RUN: no probe (and no kernel it spawned) outlives it.
-        let pids: Vec<u32> = run
-            .running
-            .lock()
-            .expect("running")
-            .iter()
-            .copied()
-            .collect();
-        for p in &pids {
-            oslayer::stop_group(*p);
-        }
-        // NO EVENT: a kernel a probe spawned in a group of its own is not the runner's
-        // child, so its exit sends no notice here; 12 s is the probes' own cleanup grace
-        tokio::time::sleep(Duration::from_secs(12)).await;
-        for p in &pids {
-            oslayer::kill_group(*p);
-        }
-        // what the lanes started, in groups and sessions of their own
-        oslayer::kill_strays(&HashSet::new());
-        println!("\n═══ interrupted: {} lanes stopped", pids.len());
+    let paid: Vec<String> = all
+        .iter()
+        .filter(|t| !t.free())
+        .map(TestCase::name)
+        .collect();
+    let end = play(&run, pool, alone, &paid, a.budget, CLEANUP).await;
+    if matches!(end, End::Interrupted) {
         return Ok(130);
     }
     let results = run.results.lock().expect("results").clone();
@@ -856,27 +842,119 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
                 .collect()
         })
         .unwrap_or_default();
-    let paid = all.iter().filter(|t| !t.free()).map(TestCase::name);
-    if let Some(t) = usage::table(&usage_of(paid, &results, &logdir)) {
+    if let Some(t) = usage::table(&usage_of(&paid, &logdir)) {
         println!("\n{t}");
+        if matches!(end, End::Halted(..)) {
+            println!("  (a stopped test's numbers are its last count, up to a minute old)");
+        }
     }
     report(&results, &carried, &logdir, began.elapsed().as_secs_f64())
 }
 
-/// What each of the `paid` tests this run played used, by name, read off its log: a test that
-/// printed no `· usage` line has none. A free test's numbers are its script's, not a model's.
-fn usage_of(
-    paid: impl Iterator<Item = String>,
-    results: &BTreeMap<String, Done>,
+/// How a run ended.
+enum End {
+    /// Every test it picked was played.
+    Played,
+    Interrupted,
+    /// It ended itself for this test, for this reason.
+    Halted(String, String),
+}
+
+/// What the probes get to clean up after themselves when the run stops them.
+const CLEANUP: Duration = Duration::from_secs(12);
+
+/// Play the picked tests until all have ended, the run is interrupted or it ends itself
+/// ([`over_budget`]): then every lane is stopped, killed after `cleanup`, and the test it ended
+/// for is a fail that names the rule.
+async fn play(
+    run: &Arc<Run>,
+    pool: Vec<TestCase>,
+    alone: Vec<TestCase>,
+    paid: &[String],
+    budget: Option<halt::Budget>,
+    cleanup: Duration,
+) -> End {
+    let began = Instant::now();
+    let end = tokio::select! {
+        () = run_all(pool, alone, run.clone()) => return End::Played,
+        _ = tokio::signal::ctrl_c() => End::Interrupted,
+        () = oslayer::stop_requested() => End::Interrupted,
+        (name, why) = over_budget(budget, paid, &run.logdir) => End::Halted(name, why),
+    };
+    // THE LANES DIE WITH THE RUN: no probe (and no kernel it spawned) outlives it.
+    let pids: Vec<u32> = run
+        .running
+        .lock()
+        .expect("running")
+        .iter()
+        .copied()
+        .collect();
+    for p in &pids {
+        oslayer::stop_group(*p);
+    }
+    // NO EVENT: a kernel a probe spawned in a group of its own is not the runner's
+    // child, so its exit sends no notice here; the wait is the probes' own cleanup grace
+    tokio::time::sleep(cleanup).await;
+    for p in &pids {
+        oslayer::kill_group(*p);
+    }
+    // what the lanes started, in groups and sessions of their own
+    oslayer::kill_strays(&HashSet::new());
+    let stopped = pids.len();
+    if let End::Halted(name, why) = &end {
+        println!("\n═══ HALTED for {name}: {why}; {stopped} lanes stopped");
+        let halted = Done {
+            state: "fail",
+            note: format!("HALTED: {why}"),
+            took: began.elapsed().as_secs_f64(),
+            muted: false,
+        };
+        let mut results = run.results.lock().expect("results");
+        results.insert(name.clone(), halted);
+    } else {
+        println!("\n═══ interrupted: {stopped} lanes stopped");
+    }
+    end
+}
+
+/// The logs the `paid` tests of this run hold so far, `(name, text)`: a test not started has none.
+/// A free test's numbers are its script's, not a model's.
+fn logs_of(paid: &[String], logdir: &Path) -> Vec<(String, String)> {
+    let text = |name: &String| {
+        let log = std::fs::read(logdir.join(suite::log_name(name))).ok()?;
+        Some((name.clone(), String::from_utf8_lossy(&log).into_owned()))
+    };
+    paid.iter().filter_map(text).collect()
+}
+
+/// Resolves when the run must end itself: the test it ends for and why ([`halt::over`]). Never,
+/// with no `budget`.
+async fn over_budget(
+    budget: Option<halt::Budget>,
+    paid: &[String],
     logdir: &Path,
-) -> Vec<(String, usage::Usage)> {
-    let mut out: Vec<(String, usage::Usage)> = paid
-        .filter(|name| results.contains_key(name))
-        .filter_map(|name| {
-            let log = std::fs::read(logdir.join(suite::log_name(&name))).ok()?;
-            let used = usage::of_log(&String::from_utf8_lossy(&log))?;
-            Some((name, used))
-        })
+) -> (String, String) {
+    let Some(budget) = budget else {
+        return std::future::pending().await;
+    };
+    loop {
+        // NO EVENT: the counts are lines the tests write into their logs
+        tokio::time::sleep(HALT_EVERY).await;
+        if let Some(stop) = halt::over(&logs_of(paid, logdir), budget) {
+            return stop;
+        }
+    }
+}
+
+/// How often a run with a budget reads its logs.
+const HALT_EVERY: Duration = Duration::from_secs(3);
+
+/// What each of the `paid` tests this run started used, by name, read off its log: a test that
+/// printed no `· usage` line has none.
+fn usage_of(paid: &[String], logdir: &Path) -> Vec<(String, usage::Usage)> {
+    let mut out: Vec<(String, usage::Usage)> = logs_of(paid, logdir)
+        .into_iter()
+        .filter_map(|(name, log)| Some((name, usage::of_log(&log)?)))
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
@@ -1368,7 +1446,6 @@ mod tests {
     fn a_runs_usage_is_read_off_the_logs_of_the_paid_tests_it_played() {
         let d = oslayer::mkdtemp("e2e-unit-usage-").unwrap();
         let reply = |requests: i64| serde_json::json!({"requests": requests, "input_tokens": 10, "output_tokens": 1});
-        let mut results = BTreeMap::new();
         for (name, body) in [
             ("agentic.b:rust", usage::line("prov", &reply(2))),
             ("agentic.a:rust", usage::line("prov", &reply(3))),
@@ -1376,24 +1453,16 @@ mod tests {
             ("harness.free:rust", usage::line("prov", &reply(50))),
         ] {
             std::fs::write(d.join(suite::log_name(name)), format!("# {name}\n{body}\n")).unwrap();
-            results.insert(
-                name.to_string(),
-                Done {
-                    state: "pass",
-                    note: String::new(),
-                    took: 1.0,
-                    muted: false,
-                },
-            );
         }
-        // the free test is not among the paid ones, `not_played` is paid and was not picked
+        // the free test is not among the paid ones, `not_played` is paid and has no log
         let paid = [
             "agentic.b:rust",
             "agentic.a:rust",
             "agentic.silent:rust",
             "agentic.not_played:rust",
-        ];
-        let got = usage_of(paid.iter().map(|n| (*n).to_string()), &results, &d);
+        ]
+        .map(String::from);
+        let got = usage_of(&paid, &d);
         let short: Vec<(&str, i64)> = got.iter().map(|(n, u)| (n.as_str(), u.requests)).collect();
         assert_eq!(short, [("agentic.a:rust", 3), ("agentic.b:rust", 2)]);
         std::fs::remove_dir_all(&d).unwrap();
@@ -1772,12 +1841,16 @@ mod tests {
     /// A probe for the schedule scenarios: the run starts it as `<exe> probe <test dir>`. It
     /// writes `start <the dir's name>` in the run dir's `journal`, waits for its gate (the
     /// file `go`, or `go.<name>`, in the run dir), writes `end <name>` and says its verdict:
-    /// FAIL for a name that starts `fail`, none for one that starts `silent`, else PASS.
+    /// FAIL for a name that starts `fail`, none for one that starts `silent`, else PASS. One that
+    /// starts `greedy` says before it waits that it used 1001 tokens.
     #[cfg(unix)]
     const GATED_PROBE: &str = r#"#!/bin/sh
 n=$(basename "$2")
 d="$E2E_RUN_DIR"
 echo "start $n" >> "$d/journal"
+case "$n" in
+  greedy*) printf '  \302\267 usage p: {"requests": 9, "input_tokens": 900, "output_tokens": 101}\n' ;;
+esac
 until [ -e "$d/go" ] || [ -e "$d/go.$n" ]; do sleep 0.05; done
 echo "end $n" >> "$d/journal"
 case "$n" in
@@ -1955,6 +2028,54 @@ esac
             "{results:?}"
         );
         assert_eq!(report(&results, &BTreeMap::new(), &d, 1.0).unwrap(), 0);
+        std::fs::remove_dir_all(&d).unwrap();
+        println!("SCHEDULE-SCENARIO: OK");
+    }
+
+    /// `--budget` (#1284): a test over its tokens ends the run: the lanes that play are stopped, the
+    /// test that waits for one never starts, and the one over it is a fail that names the rule.
+    #[cfg(unix)]
+    #[test]
+    fn a_test_over_its_budget_ends_the_run() {
+        in_a_process_of_its_own("budget_scenario");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "run by a_test_over_its_budget_ends_the_run, in a process of its own"]
+    async fn budget_scenario() {
+        if !alone_in_this_process() {
+            return;
+        }
+        let (d, run) = gated_run(2);
+        let tests: Vec<TestCase> = ["greedy", "other", "waiting"]
+            .iter()
+            .map(|n| gated(n, false))
+            .collect();
+        let paid: Vec<String> = tests.iter().map(TestCase::name).collect();
+        let budget = halt::Budget {
+            test: 1000,
+            run: 5000,
+        };
+        let second = Duration::from_secs(1);
+        let end = play(&run, tests, Vec::new(), &paid, Some(budget), second);
+        let end = tokio::time::timeout(Duration::from_secs(60), end)
+            .await
+            .expect("the run ends itself");
+        assert!(matches!(&end, End::Halted(n, _) if *n == paid[0]));
+        let mut started = said(&d, "start");
+        started.sort();
+        assert_eq!(started, ["greedy", "other"]);
+        assert!(said(&d, "end").is_empty(), "no lane played on");
+        for p in run.running.lock().unwrap().iter() {
+            let there = crate::app::proc_stat(*p);
+            assert!(there.is_none(), "lane {p} outlived the run: {there:?}");
+        }
+        let results = run.results.lock().unwrap().clone();
+        assert_eq!(results.len(), 1, "{results:?}");
+        let greedy = &results[&paid[0]];
+        assert_eq!(greedy.state, "fail");
+        assert!(greedy.note.starts_with("HALTED: 1001 tokens"), "{greedy:?}");
         std::fs::remove_dir_all(&d).unwrap();
         println!("SCHEDULE-SCENARIO: OK");
     }

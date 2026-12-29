@@ -47,6 +47,8 @@ pub struct Transcript {
     base_id: i64,
     past_pass: bool,
     last_poll: Option<Instant>,
+    /// The `· request` line of each landed pass ([`super::halt`]).
+    requests: super::halt::Requests,
     /// Appended by whatever notices a runaway; non-empty aborts the run. Shared with
     /// the connection's own tripwires (a failed pass, a context too small).
     pub trips: Arc<Mutex<Vec<String>>>,
@@ -65,6 +67,7 @@ impl Transcript {
             base_id: 0,
             past_pass: false,
             last_poll: None,
+            requests: super::halt::Requests::new(aid),
             trips: Arc::default(),
         }
     }
@@ -82,7 +85,12 @@ impl Transcript {
         // BOUNDED: a poll that fails or stalls is no new pass — the loop keeps counting
         // rather than inherit the driver's 300 s default.
         match tokio::time::timeout(POLL_BOUND, memstore::rows_of(k, &self.aid, false)).await {
-            Ok(Ok(rows)) => self.take(&rows),
+            Ok(Ok(rows)) => {
+                self.take(&rows);
+                for line in self.requests.take(&rows) {
+                    println!("{line}");
+                }
+            }
             Ok(Err(e)) => println!("  ** transcript poll failed (no new pass): {e} **"),
             Err(_) => println!(
                 "  ** transcript poll took over {}s (no new pass) **",

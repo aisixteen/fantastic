@@ -169,6 +169,7 @@ on the store, so an agent a MODEL creates reads its key the same way.
 | `--id plan` | one test (repeatable). A test that runs its scenarios as one group (one launch, `group::run`) is the unit of a launch: `--id <scenario>` runs the group that lists the scenario under `cases:` in its `test.yaml`, all of its scenarios |
 | `--free` / `--no-model` | include / run only the self-tests, which cost no passes |
 | `--list` | show what would run, run nothing |
+| `--budget TEST/RUN` | a run with a model ends itself (#1284): past these tokens (input and output together, `k` and `M` allowed, as `3M/20M`) of one test or of the run, or when a chat, after its first two requests, reads nothing from the cache twice in a row or under half of its input. A request right after a fold, a recall, a clear or a compaction does not count. The report names the test, the rule and the numbers. Without the flag nothing stops |
 
 **Lanes are somebody else's latency.** The GPU behind the endpoint holds a fixed
 number of sequences and production traffic shares it. `--lanes` is a promise
