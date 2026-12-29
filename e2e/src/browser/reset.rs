@@ -14,7 +14,7 @@
 //!   no restart; a panel with its two agents, the kernel's), named for [`delete_made`].
 
 use super::rig::{split_place, Rig, RigPage};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
 /// `canvas`'s `state`, a refusal an error.
@@ -170,20 +170,37 @@ pub async fn create(
         .and_then(Value::as_str)
         .ok_or("a made cell names its id")?
         .to_string();
-    let mut p = json!({"type": "create", "record": fields});
-    if let Some(m) = meta {
-        p["meta"] = m;
-    }
-    let made = rig.page_call(canvas, canvas, p).await?;
+    let made = ask(rig, canvas, fields, meta).await?;
     if let Some(e) = made.get("error") {
         return Err(format!("{canvas} create {id}: {e}").into());
     }
     Ok((canvas.to_string(), canvas.to_string(), id))
 }
 
-/// Make panel `id` live on `canvas`, as its page: the kernel's `create_agent`, for the panel's
-/// exec agent and file agent are made with it (the canvas's own `create` makes one agent). The
-/// record [`Rig::panel_record`] writes (its program folder too), `rect` (`[x, y, w, h]`) its
+/// The page's create of one cell, its answer: the canvas's own `create`, or, for a record with
+/// the agents made with it (`agents`: a panel's exec agent and file agent), the kernel's
+/// `create_agent`, for the canvas's makes one agent.
+async fn ask(
+    rig: &Rig,
+    canvas: &str,
+    mut fields: Map<String, Value>,
+    meta: Option<Value>,
+) -> crate::Result<Value> {
+    let (target, mut p) = if fields.contains_key("agents") {
+        fields.insert("type".into(), json!("create_agent"));
+        fields.insert("parent_id".into(), json!(canvas));
+        ("kernel", Value::Object(fields))
+    } else {
+        (canvas, json!({"type": "create", "record": fields}))
+    };
+    if let Some(m) = meta {
+        p["meta"] = m;
+    }
+    rig.page_call(canvas, target, p).await
+}
+
+/// Make panel `id` live on `canvas`, as its page ([`ask`]), with its exec agent and its file
+/// agent: the record [`Rig::panel_record`] writes (its program folder too), `rect` (`[x, y, w, h]`) its
 /// meta. The create's answer (a refusal is data). A made panel is named in `made` as
 /// (canvas, holder, id), for the group's reset to delete.
 ///
@@ -204,11 +221,9 @@ pub async fn create_panel(
 ) -> crate::Result<Value> {
     let rec = rig.panel_record(id, name, renderer_js, verbs_yaml, program_py, web)?;
     let [x, y, w, h] = rect;
-    let mut ask = rec.as_object().cloned().unwrap_or_default();
-    ask.insert("type".into(), json!("create_agent"));
-    ask.insert("parent_id".into(), json!(canvas));
-    ask.insert("meta".into(), json!({"x": x, "y": y, "w": w, "h": h}));
-    let reply = rig.page_call(canvas, "kernel", Value::Object(ask)).await?;
+    let fields = rec.as_object().cloned().unwrap_or_default();
+    let meta = json!({"x": x, "y": y, "w": w, "h": h});
+    let reply = ask(rig, canvas, fields, Some(meta)).await?;
     if reply.get("error").is_none() {
         made.push((canvas.to_string(), canvas.to_string(), id.to_string()));
     }

@@ -1069,13 +1069,8 @@ impl Rig {
             .ok_or("a seeded agent names its id")?
             .to_string();
         let folder = self.folder_of(canvas)?;
-        // the agents made with it (a panel's two bridges) are its children on disk
-        let with_it = fields.shift_remove("agents");
         self.stop().await;
         self.seed_host_agent(&folder, &Value::Object(fields))?;
-        for child in with_it.iter().filter_map(Value::as_array).flatten() {
-            self.seed_host_agent(&format!("{folder}/agents/{id}"), child)?;
-        }
         self.start().await?;
         if let Some(m) = meta {
             let watch = crate::fswatch::Watch::tree(&self.state());
@@ -1388,7 +1383,8 @@ impl Rig {
     }
 
     /// Write a HOST agent record under `parent_path` (e.g. [`FOLDER`], the main canvas's
-    /// folder) — loaded at the next boot.
+    /// folder), and the agents made with it (its `agents`: a panel's two bridges) as its
+    /// children — loaded at the next boot.
     ///
     /// # Errors
     /// A file cannot be written.
@@ -1396,7 +1392,15 @@ impl Rig {
         let id = rec["id"].as_str().ok_or("a seeded agent has an id")?;
         let d = self.state().join(parent_path).join("agents").join(id);
         std::fs::create_dir_all(&d)?;
-        std::fs::write(d.join("agent.yaml"), serde_yaml::to_string(rec)?)?;
+        let mut rec = rec.clone();
+        let with_it = rec
+            .as_object_mut()
+            .and_then(|r| r.shift_remove("agents"))
+            .unwrap_or_default();
+        std::fs::write(d.join("agent.yaml"), serde_yaml::to_string(&rec)?)?;
+        for child in with_it.as_array().into_iter().flatten() {
+            self.seed_host_agent(&format!("{parent_path}/agents/{id}"), child)?;
+        }
         Ok(())
     }
 
