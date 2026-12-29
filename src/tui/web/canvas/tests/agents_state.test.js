@@ -269,6 +269,31 @@ test("a tree_changed reads the tree again; one heard during the read is read onc
   assert.equal(kernel.sent("agents", "tree").length, 3, "the first read, the event's read, one read for those heard meanwhile");
 });
 
+// #223: the rows follow the kernel's tree as it changes, and a branch the person folded stays folded
+test("a tree_changed draws the agents made, renamed, moved and deleted, and what was folded stays folded (#223)", async () => {
+  const chat = (id, children = [], name = id) => ({ id, display_name: name, children });
+  let tree = { id: "root", children: [chat("lead", [chat("w1")]), chat("w2"), chat("old")] };
+  const { vm } = make({
+    tree: () => ({ id: "root", tree }),
+    chats: { tree: ["lead", "w1", "w2", "old", "fresh"] },
+    inquiries: { inquiries: [] },
+    reflect: { phases: {} },
+  });
+  await flush();
+  const rows = () => vm.rows.value.map((r) => `${r.id}:${r.name}:${r.depth}:${r.below}`);
+  assert.deepEqual(rows(), ["lead:lead:0:0", "w1:w1:1:0", "w2:w2:0:0", "old:old:0:0"]);
+  vm.fold("lead");
+  assert.deepEqual(rows(), ["lead:lead:0:1", "w2:w2:0:0", "old:old:0:0"]);
+  // lead is renamed, w2 moves under it, old is deleted, fresh is made
+  tree = { id: "root", children: [chat("lead", [chat("w1"), chat("w2")], "the lead"), chat("fresh")] };
+  vm.heard({ type: "tree_changed" });
+  await flush();
+  assert.deepEqual(rows(), ["lead:the lead:0:2", "fresh:fresh:0:0"], "still folded, over the two agents it holds now");
+  vm.fold("lead");
+  assert.deepEqual(rows(), ["lead:the lead:0:0", "w1:w1:1:0", "w2:w2:1:0", "fresh:fresh:0:0"]);
+  vm.dispose();
+});
+
 test("the clock's minute draws the ages again; dispose ends the watch, the bus and the clock", async () => {
   const { kernel, bus: b, clock, vm } = make();
   await flush();

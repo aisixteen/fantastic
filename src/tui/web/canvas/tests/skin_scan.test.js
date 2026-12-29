@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { SKIN_SCHEMA } from "../src/bundles/skin/schema.js";
+import { SKIN_SCHEMA, cssName } from "../src/bundles/skin/schema.js";
 import { STOCK_SKINS } from "./skin_stock.js";
 import { compileSkin } from "../src/bundles/skin/tokens.js";
 
@@ -149,6 +149,48 @@ test("every tok() and tint() path is in SKIN_SCHEMA and every tinted path is opa
     if (!c.ok) continue;
     for (const p of opaque) assert.equal((c.skin.values.get(p)).alpha, 1, `${s.name}: ${p}`);
   }
+});
+
+// THE BUNDLES' OWN VIEWS (#698): a bundle's renderer is not under `src`; it draws in its frame's shadow
+// root, and takes the page's skin, whichever it is, through the `--fc-…` properties. One of a name the
+// schema lacks draws nothing in every skin; a colour written into it stays when the skin changes.
+const CRATES = [new URL("../../../../lib/rust/crates/bundles/", import.meta.url), new URL("../../../bundles/", import.meta.url)];
+/** The renderer the Python agent's starter makes for a person: their file from then on. */
+const STARTER = new URL("../../../../lib/rust/crates/bundles/fantastic-py-agent/res/starters/python_agent/renderer.js", import.meta.url);
+/** The fewest renderers the scan reads (16 on 2026-12-29). */
+const MIN_RENDERERS = 14;
+
+/** Every `src/…renderer.js` of the bundles, named by its crate. */
+function bundleRenderers() {
+  return CRATES.flatMap((root) => {
+    const dir = fileURLToPath(root);
+    return readdirSync(dir).flatMap((crate) => {
+      const src = join(dir, crate, "src");
+      if (!statSync(src, { throwIfNoEntry: false })?.isDirectory()) return [];
+      return readdirSync(src).filter((n) => n.endsWith("renderer.js")).map((n) => ({ rel: `${crate}/${n}`, text: readFileSync(join(src, n), "utf8") }));
+    });
+  });
+}
+
+/** Every `--fc-…` name in `files` no token of the schema has, and every colour literal; a mask's `#000` is
+ *  its shape, not a colour drawn. */
+function unskinned(files) {
+  const names = new Set(SKIN_SCHEMA.map((t) => cssName(t.path)));
+  const drawn = files.map(({ rel, text }) => ({ rel, text: text.replace(/(?:-webkit-)?mask:[^;}\n]*/g, "") }));
+  return [...hits(files, /--fc-[a-z0-9-]*/g, (m) => (names.has(m[0]) ? null : m[0])), ...colourLiterals(drawn)];
+}
+
+test("every bundle's renderer draws in the page's skin: its --fc- names are tokens, and it writes no colour (#698)", () => {
+  const files = bundleRenderers();
+  assert.ok(files.length >= MIN_RENDERERS, `${files.length} renderers read, fewer than ${MIN_RENDERERS}`);
+  assert.deepEqual(unskinned(files), []);
+  // the negative control: a planted renderer is named, with its line and what it found
+  const bad = { rel: "planted/renderer.js", text: "// planted\nconst S = `\n.a{color:var(--fc-color-text-dimm)}\n.b{color:#dddddd;mask:linear-gradient(#000 0 0)}\n`;\n" };
+  assert.deepEqual(unskinned([bad]), ["planted/renderer.js:3 --fc-color-text-dimm", "planted/renderer.js:4 #dddddd"]);
+});
+
+test("the Python agent's starter view draws in the page's skin too (#698)", () => {
+  assert.deepEqual(unskinned([{ rel: "python_agent/renderer.js", text: readFileSync(STARTER, "utf8") }]), []);
 });
 
 test("the scans read the canvas sources", () => {
