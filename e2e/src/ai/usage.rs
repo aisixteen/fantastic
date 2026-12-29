@@ -91,6 +91,13 @@ impl Usage {
             || next.output < self.output
     }
 
+    /// All tokens: input, cached or not, and output.
+    #[must_use]
+    pub fn tokens(&self) -> i64 {
+        let cached = self.cache_write.unwrap_or(0) + self.cache_read.unwrap_or(0);
+        self.input + cached + self.output
+    }
+
     /// The share of all input tokens the cache served; `None`: no input, or no reply named it.
     #[must_use]
     pub fn hit_rate(&self) -> Option<f64> {

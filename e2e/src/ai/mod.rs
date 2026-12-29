@@ -23,6 +23,7 @@ pub mod ctx_score;
 pub mod drive;
 pub mod forms;
 pub mod grammar;
+pub mod halt;
 pub mod header;
 pub mod mem_probe;
 pub mod memstore;
