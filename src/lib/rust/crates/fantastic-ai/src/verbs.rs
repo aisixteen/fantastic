@@ -1093,23 +1093,6 @@ pub async fn send(
     let re = args
         .re
         .filter(|_| fantastic_kernel::current_origin().is_some_and(|s| s != *agent_id));
-    let answers = match re.map(|re| (re, crate::asked::take(kernel, agent_id, re))) {
-        None | Some((_, crate::asked::Taken::No)) => None,
-        Some((_, crate::asked::Taken::First(a))) => Some(a),
-        Some((re, crate::asked::Taken::Second)) => {
-            let mut r = refusal(
-                NOT_FOUND,
-                crate::REFUSALS.render(
-                    "asked.answered",
-                    &[("who", agent_id.as_str()), ("re", &re.to_string())],
-                ),
-            );
-            with(&mut r, "arg", json!("re"));
-            with(&mut r, "client_id", json!(client_id));
-            settle_with(kernel, d, Ok::<_, BundleError>(r));
-            return Ok(Value::Null);
-        }
-    };
     let a = Accepting {
         kernel: Arc::clone(kernel),
         me: agent_id.clone(),
@@ -1119,18 +1102,15 @@ pub async fn send(
         origin: origin_id,
         notice,
         force: args.force == Some(true),
-        answers,
+        answers: None,
     };
-    let state = state_for(kernel, agent_id);
     let images = args.images.clone();
-    // WHAT THE PROVIDER CAN DO is read from it when the chat starts and when its provider
-    // or model changed, and the images of this send are brought inside the model's limits
-    // (#622)
-    crate::images::refresh(agent_id, kernel, state, a, move |a| async move {
-        let (k, me) = (Arc::clone(&a.kernel), a.me.clone());
-        crate::images::attach(&me, &k, images, a, |a, attached| a.attached(attached)).await;
-    })
-    .await;
+    match re {
+        None => a.accept(images).await,
+        Some(re) => {
+            crate::asked::known(agent_id, kernel, move || a.answer(re, images)).await;
+        }
+    }
     Ok(Value::Null)
 }
 
@@ -1150,6 +1130,41 @@ struct Accepting {
 }
 
 impl Accepting {
+    /// It names a question of this chat: the first answer takes the question, a second one is
+    /// refused.
+    async fn answer(mut self, re: i64, images: Option<Vec<crate::declared::Image>>) {
+        match crate::asked::take(&self.kernel, &self.me, re) {
+            crate::asked::Taken::No => {}
+            crate::asked::Taken::First(a) => self.answers = Some(a),
+            crate::asked::Taken::Second => {
+                let mut r = refusal(
+                    NOT_FOUND,
+                    crate::REFUSALS.render(
+                        "asked.answered",
+                        &[("who", self.me.as_str()), ("re", &re.to_string())],
+                    ),
+                );
+                with(&mut r, "arg", json!("re"));
+                with(&mut r, "client_id", json!(self.client_id));
+                return settle_with(&self.kernel, self.d, Ok::<_, BundleError>(r));
+            }
+        }
+        self.accept(images).await;
+    }
+
+    /// WHAT THE PROVIDER CAN DO is read from it when the chat starts and when its provider
+    /// or model changed, and the images of this send are brought inside the model's limits
+    /// (#622).
+    async fn accept(self, images: Option<Vec<crate::declared::Image>>) {
+        let (kernel, me) = (Arc::clone(&self.kernel), self.me.clone());
+        let state = state_for(&kernel, &me);
+        crate::images::refresh(&me, &kernel, state, self, move |a| async move {
+            let (k, me) = (Arc::clone(&a.kernel), a.me.clone());
+            crate::images::attach(&me, &k, images, a, |a, attached| a.attached(attached)).await;
+        })
+        .await;
+    }
+
     /// The images are attached (or refused): the message is stored, then acked.
     async fn attached(self, attached: crate::images::AttachResult) {
         let attached = match attached {
@@ -1337,6 +1352,7 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     crate::life::forget_unread(kernel, agent_id);
     if let Err(e) = crate::memory::store_of(agent_id, kernel) {
         crate::life::set_booting(kernel, agent_id, false);
+        crate::asked::now_known(agent_id, kernel).await;
         let mut r = refusal(MISSING_ARG, e.0);
         with(&mut r, "arg", json!("memory_store_id"));
         return r;
@@ -1365,24 +1381,24 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     crate::pause::announce_at_boot(agent_id, kernel, settle, move |settle, paused| async move {
         let paused = match paused {
             Ok(p) => p,
-            Err(e) => return boot_refused(&k, &me, settle, e),
+            Err(e) => return boot_refused(&k, &me, settle, e).await,
         };
         let (k2, me2) = (Arc::clone(&k), me.clone());
         crate::life::restore_unread(&k, &me, settle, move |settle, back| async move {
             let left = match back {
                 Ok(n) => n,
-                Err(e) => return boot_refused(&k2, &me2, settle, e),
+                Err(e) => return boot_refused(&k2, &me2, settle, e).await,
             };
             let (k3, me3) = (Arc::clone(&k2), me2.clone());
             crate::line_summary::restore(&me2, &k2, settle, move |settle, line| async move {
                 if let Err(e) = line {
-                    return boot_refused(&k3, &me3, settle, e);
+                    return boot_refused(&k3, &me3, settle, e).await;
                 }
                 // the questions it asked the person and holds open (#1260)
                 let (k4, me4) = (Arc::clone(&k3), me3.clone());
                 crate::asked::restore(&me3, &k3, settle, move |settle, asked| async move {
                     if let Err(e) = asked {
-                        return boot_refused(&k4, &me4, settle, e);
+                        return boot_refused(&k4, &me4, settle, e).await;
                     }
                     // WORK THE RESTART CUT (#726) goes on: what the previous process left
                     // in flight is a dead letter now, and this agent is told, once.
@@ -1416,13 +1432,14 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
 
 /// A boot whose store refused a read: the boot's refusal (said when the kernel ran the
 /// boot itself, which answers no call), and the agent no longer booting.
-fn boot_refused(
-    kernel: &Kernel,
+async fn boot_refused(
+    kernel: &Arc<Kernel>,
     agent_id: &AgentId,
     settle: crate::steps::Settle,
     e: crate::memory::MemoryStoreError,
 ) {
     crate::life::set_booting(kernel, agent_id, false);
+    crate::asked::now_known(agent_id, kernel).await;
     if settle.pid().is_none() {
         fantastic_kernel::elog!("  [ai] {agent_id}: boot: {}", e.0);
     }
@@ -1511,7 +1528,10 @@ where
     });
     let reply = match call {
         // this chat's own questions to the person, read from its history ([`crate::asked`])
-        Call::Inquiries(_) => crate::asked::inquiries(kernel, agent_id),
+        Call::Inquiries(_) => {
+            crate::asked::inquiries(agent_id, kernel).await;
+            Value::Null
+        }
         Call::Reflect(_) => crate::line_summary::with_line(agent_id, kernel, reflect()),
         Call::Boot(_) => boot(agent_id, kernel).await,
         Call::Send(a) => send(agent_id, &a, kernel, cfg).await?,

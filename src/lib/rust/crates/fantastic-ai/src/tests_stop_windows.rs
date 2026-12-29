@@ -134,6 +134,11 @@ fn a_read(call: &StoreCall) -> bool {
     matches!(call, StoreCall::Read(_))
 }
 
+/// Whether `call` is a page of the boot's read of the chat's questions.
+fn a_question_page(call: &StoreCall) -> bool {
+    matches!(call, StoreCall::Read(r) if r.limit == Some(256))
+}
+
 async fn world(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId, Arc<Holds>) {
     let holds = Arc::new(Holds::default());
     let store = HeldStore(RamStoreBundle::default(), Arc::clone(&holds));
@@ -999,4 +1004,80 @@ async fn a_booting_chat_does_not_say_yet_what_is_unread() {
     read.open.notify_one();
     boot.await.unwrap();
     assert_eq!(unread(), Some(true), "still held after the boot");
+}
+
+/// A chat with one question open in its stored history, and its boot begun: the store has read
+/// the history for it and holds the answer. Returns the question's `re`, the held read and the boot's run.
+async fn booting_with_a_question(
+    kernel: &Arc<Kernel>,
+    a: &AgentId,
+    holds: &Holds,
+) -> (i64, Arc<Held>, tokio::task::JoinHandle<Value>) {
+    let ask = json!({"type": "inquiry", "text": "which?", "reply_client_id": "c1"});
+    let q = fantastic_kernel::test_support::as_agent(a.clone(), op(kernel, a, ask)).await;
+    let re = q["re"].as_i64().expect("the question's re");
+    let tag = crate::route::header::reply_head(
+        crate::grammar::Grammar::shipped(),
+        &re.to_string(),
+        (a.as_str(), "inquiry"),
+        None,
+        None,
+        None,
+    );
+    let row = json!({"role": "user", "parent": null, "content": format!("{tag}\n{q}"),
+                     "attributes": {"source": a.as_str(), "ts": 100.0}});
+    put_row(kernel, a, row).await;
+    // a new process: what the chat held in memory is gone
+    crate::state::drop_state(kernel, a);
+    let read = holds.answer_of(a_question_page);
+    let boot = tokio::spawn({
+        let (k, a) = (Arc::clone(kernel), a.clone());
+        async move { op(&k, &a, json!({"type": "boot"})).await }
+    });
+    read.reached().await;
+    (re, read, boot)
+}
+
+/// Asked for its questions while it boots, a chat answers once it read them from its history,
+/// not that it has none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_booting_chat_names_its_open_questions_once_it_read_them() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_asked").await;
+    let (re, read, boot) = booting_with_a_question(&kernel, &a, &holds).await;
+    let asked = tokio::spawn({
+        let (k, a) = (Arc::clone(&kernel), a.clone());
+        async move { op(&k, &a, json!({"type": "inquiries"})).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    read.open.notify_one();
+    let r = asked.await.unwrap();
+    assert_eq!(r["inquiries"][0]["re"], json!(re), "{r}");
+    boot.await.unwrap();
+}
+
+/// An answer that comes while the chat boots closes its question, and a second one is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_to_a_booting_chat_closes_its_question() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_answer").await;
+    let _s = script(&a, vec![pass(DONE)], Duration::ZERO);
+    let (re, read, boot) = booting_with_a_question(&kernel, &a, &holds).await;
+    let answer = |text: &str| {
+        let (k, a) = (Arc::clone(&kernel), a.clone());
+        let send = json!({"type": "send", "text": text, "client_id": "tab", "re": re});
+        tokio::spawn(fantastic_kernel::test_support::as_agent(
+            AgentId::from("kernel_state"),
+            async move { op(&k, &a, send).await },
+        ))
+    };
+    let first = answer("blue");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    read.open.notify_one();
+    let r = first.await.unwrap();
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    boot.await.unwrap();
+    assert_eq!(crate::asked::held(&kernel, &a), Vec::<Value>::new());
+    let r = answer("red").await.unwrap();
+    assert_eq!(r["reason"], json!("not_found"), "{r}");
 }

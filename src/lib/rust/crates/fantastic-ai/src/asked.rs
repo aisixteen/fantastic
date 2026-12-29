@@ -15,7 +15,8 @@
 //!   row after it. The chat reads its history so at boot ([`restore`]) and keeps the result
 //!   as its state ([`crate::state::BackendState::asked`]), stepped by its own asks and the
 //!   answers it receives; its `inquiries` answers from it. Nothing is stored for it but
-//!   the rows themselves, and no other agent holds it.
+//!   the rows themselves, and no other agent holds it. What asks for the questions or
+//!   answers one before that reading is done goes on when it is ([`known`]).
 //! - THE EVENTS. [`OPENED`] and [`CLOSED`] `{re, asker, holder, source, open}` on the
 //!   chat's own inbox: its views read `inquiries` again, the agent list marks the chat.
 //! - FOLDS. A fold never takes a row that holds an open question ([`held_rows`]), nor
@@ -217,10 +218,55 @@ pub fn held(kernel: &Kernel, agent_id: &AgentId) -> Vec<Value> {
     })
 }
 
-/// `inquiries`: the chat's own open questions.
-#[must_use]
-pub fn inquiries(kernel: &Kernel, agent_id: &AgentId) -> Value {
-    json!({"inquiries": held(kernel, agent_id)})
+/// `inquiries`: the chat's own open questions, once it knows them ([`known`]).
+pub(crate) async fn inquiries(agent_id: &AgentId, kernel: &Arc<Kernel>) {
+    let settle = crate::steps::deferred(kernel);
+    let (k, me) = (Arc::clone(kernel), agent_id.clone());
+    known(agent_id, kernel, move || async move {
+        settle.reply(json!({"inquiries": held(&k, &me)}));
+    })
+    .await;
+}
+
+/// Whether the chat read its questions from its history, and what goes on once it did.
+#[derive(Default)]
+pub(crate) struct Known {
+    read: bool,
+    then: Vec<Box<dyn FnOnce() -> Boxed + Send>>,
+}
+
+/// THE CHAT KNOWS ITS QUESTIONS: `next` runs now, or, before its boot read them from its
+/// history, as a step of that boot once it did. Before that the chat cannot say which are open,
+/// nor whether a message answers one.
+pub(crate) async fn known<F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, next: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let state = state_for(kernel, agent_id);
+    {
+        let mut asked = state.asked_read.lock().expect("asked_read poisoned");
+        if !asked.read {
+            asked
+                .then
+                .push(Box::new(move || -> Boxed { Box::pin(next()) }));
+            return;
+        }
+    }
+    next().await;
+}
+
+/// The boot read the questions, or ended refused with none read: what waited for them goes on.
+pub(crate) async fn now_known(agent_id: &AgentId, kernel: &Arc<Kernel>) {
+    let then = {
+        let state = state_for(kernel, agent_id);
+        let mut asked = state.asked_read.lock().expect("asked_read poisoned");
+        asked.read = true;
+        std::mem::take(&mut asked.then)
+    };
+    for next in then {
+        next().await;
+    }
 }
 
 /// Publish a question opened or closed on the chat's own inbox.
@@ -365,11 +411,9 @@ where
     F: FnOnce(R, MemResult<()>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    state_for(kernel, agent_id)
-        .asked
-        .lock()
-        .expect("asked poisoned")
-        .clear();
+    let state = state_for(kernel, agent_id);
+    state.asked_read.lock().expect("asked_read poisoned").read = false;
+    state.asked.lock().expect("asked poisoned").clear();
     let done: Done<R> = Box::new(move |rec, r| -> Boxed { Box::pin(next(rec, r)) });
     page(
         agent_id.clone(),
@@ -458,6 +502,7 @@ fn page<R: Send + 'static>(
                     for (i, re) in open.iter().enumerate() {
                         publish(&k, &me, OPENED, *re, i + 1).await;
                     }
+                    now_known(&me, &k).await;
                     done(rec, Ok(())).await
                 }
             }
