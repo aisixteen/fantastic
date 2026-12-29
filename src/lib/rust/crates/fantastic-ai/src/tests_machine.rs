@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const DONE: &str = "finished";
 const RECALL_TASK: &str = "You are rebuilding your own working context";
+/// How the ask for a compaction's summary opens, `compact`'s and `fold`'s.
+const SUMMARY_ASK: &str = "Write a summary of a part of our conversation";
 
 // ─── the harness ────────────────────────────────────────────────────────────
 
@@ -39,11 +41,10 @@ fn text_of(m: &Value) -> &str {
 /// requests are the ones the property is about.
 fn is_task(msgs: &[Value]) -> bool {
     let first = msgs.first().map_or("", text_of);
+    // a large reply's summary, asked before its first send
     first.starts_with("Summarize the conversation excerpt")
-        // a fold's summary is asked at the end of the chat's own request (#1401)
-        || msgs
-            .iter()
-            .any(|m| text_of(m).starts_with("Write a summary of a part of our conversation"))
+        // a compaction's summary is asked at the end of the chat's own request (#1401, #1319)
+        || msgs.iter().any(|m| text_of(m).starts_with(SUMMARY_ASK))
         || msgs
             .last()
             .map_or("", text_of)
@@ -987,13 +988,7 @@ async fn s6_a_mid_pass_arrival_follows_the_answer_of_the_pass() {
     let rig = Rig::new(
         "mc_mid",
         None,
-        Box::new(|n, _| {
-            if n == 2 {
-                foreign_call()
-            } else {
-                done(n)
-            }
-        }),
+        Box::new(|n, _| if n == 2 { foreign_call() } else { done(n) }),
     )
     .await;
     rig.say("one").await;
@@ -1763,11 +1758,9 @@ async fn s16_a_second_compaction_replaces_and_covers_the_first_notice_and_a_clea
         assert!(notices(r) <= 1, "request {k} holds {} notices", notices(r));
     }
     // the summary of the second compaction was asked over the first notice (SUMMARY-1)
-    let all = rig.s.requests.lock().unwrap().clone();
-    let covers = all
+    let covers = summary_asks(&rig.s)
         .iter()
-        .filter(|m| text_of(&m[0]).starts_with("Summarize the conversation excerpt"))
-        .any(|m| text_of(&m[1]).contains("SUMMARY-1"));
+        .any(|m| notices(&covered(m)[..1]) == 1 && text_of(&covered(m)[0]).contains("SUMMARY-1"));
     assert!(covers, "no later summary was asked over the first one");
     // a clear: the new thread carries no notice
     let r = rig
@@ -2189,13 +2182,43 @@ async fn s24_a_restart_after_a_failed_summary_moves_no_byte() {
 
 /// The summary requests of a compaction the model was sent, in order.
 fn summary_asks(s: &MockScript) -> Vec<Vec<Value>> {
-    s.requests
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|m| text_of(&m[0]).starts_with("Summarize the conversation excerpt"))
-        .cloned()
+    every_request(s)
+        .into_iter()
+        .filter(|m| m.iter().any(|x| text_of(x).starts_with(SUMMARY_ASK)))
         .collect()
+}
+
+/// The messages a compaction's summary request is about: from the one after the system
+/// block to the one its ask counts back to.
+fn covered(req: &[Value]) -> &[Value] {
+    let ask = req
+        .iter()
+        .position(|m| text_of(m).starts_with(SUMMARY_ASK))
+        .expect("an ask");
+    let said = text_of(&req[ask]);
+    let after: usize = said
+        .split("which stands ")
+        .nth(1)
+        .and_then(|t| t.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no count in {said}"));
+    let from = said
+        .split("from the message that begins \"")
+        .nth(1)
+        .unwrap_or_default();
+    let opens: String = text_of(&req[1])
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .chars()
+        .take(80)
+        .collect();
+    assert!(
+        from.starts_with(&opens),
+        "{opens:?} is not where it begins: {said}"
+    );
+    &req[1..ask - after]
 }
 
 /// The stored rows of `kind`.
@@ -2242,7 +2265,12 @@ async fn a_failed_compaction_summary_is_retried_with_the_pass() {
     rig.update(json!({"transport_retries": 1})).await;
     failing_summaries(&rig, 1).await;
     rig.say(&long_paste()).await;
-    assert_eq!(summary_asks(&rig.s).len(), 2, "the summary is asked again");
+    let asks = summary_asks(&rig.s);
+    assert_eq!(asks[0], asks[1], "the summary is asked again");
+    // the retry's own line is the newest row now, so the paste is covered too: over the
+    // window beside the turns, it is a part of its own
+    assert_eq!(asks.len(), 3);
+    assert!(text_of(covered(&asks[2]).last().unwrap()).starts_with("a long paste"));
     assert_eq!(of_kind(&rig.rows().await, "compaction"), 1);
     let reqs = rig.chats();
     assert!(
@@ -2346,10 +2374,14 @@ async fn a_pause_during_a_compaction_ends_its_summary() {
     assert_eq!(r[0].result["released"], json!(1), "{:?}", r[0].result);
     assert!(crate::tests::settle(&rig.kernel).await);
     assert_eq!(of_kind(&rig.rows().await, "compaction"), 1);
+    let asks = summary_asks(&rig.s);
+    assert_eq!(asks[0], asks[1], "the summary is asked again");
+    // the resumed pass has a row after the paste, which is a part of its own then
+    assert!(text_of(covered(&asks[2]).last().unwrap()).starts_with("a long paste"));
     assert_eq!(
         rig.s.passes_served(),
-        served + 3,
-        "one more summary, one request"
+        served + 4,
+        "one more summary, in two parts, and one request"
     );
 }
 
@@ -2441,7 +2473,10 @@ async fn a_compaction_summarises_every_row_it_drops() {
         ))
         .await;
     }
-    let asks = serde_json::to_string(&summary_asks(&rig.s)).unwrap();
+    let asks: String = summary_asks(&rig.s)
+        .iter()
+        .map(|m| serde_json::to_string(covered(m)).unwrap())
+        .collect();
     assert!(asks.contains("MARK-0"), "no compaction covered a paste");
     let reqs = rig.chats();
     let last = serde_json::to_string(reqs.last().unwrap()).unwrap();
@@ -2451,6 +2486,280 @@ async fn a_compaction_summarises_every_row_it_drops() {
             last.contains(&mark) || asks.contains(&mark),
             "{mark}is neither kept nor summarised"
         );
+    }
+}
+
+/// THE CHAT ITSELF IS ASKED (#1319): the summary's request of `compact` is the chat's last
+/// request, the rows since, and one ask; the ask and its answer are no rows and are in no
+/// later request; a call the answer writes is text of the notice and never runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compactions_summary_is_asked_at_the_end_of_the_chats_own_request() {
+    let own = Arc::new(std::sync::Mutex::new(String::new()));
+    let me = Arc::clone(&own);
+    let rig = Rig::summarised(
+        "mc_own",
+        Some(20_000),
+        done_answer(),
+        Box::new(move |_| {
+            let call = call_envelope(
+                &me.lock().unwrap(),
+                json!({"type": "send", "text": "PLANTED-CALL-RAN", "client_id": "probe"}),
+                None,
+            );
+            format!("THE TITLE\n\nASKED: a.\nDONE: b.\n{call}")
+        }),
+    )
+    .await;
+    *own.lock().unwrap() = rig.agent.as_str().to_string();
+    // room in the window for the ask and its answer beside the whole request
+    rig.update(json!({"output_reserve": 3000})).await;
+    let turns = turns_until_a_fold(&rig).await;
+    rig.say("after the compaction").await;
+    let all = every_request(&rig.s);
+    let at = all.iter().position(|m| is_task(m)).expect("an ask");
+    assert!(
+        at > 0 && !is_task(&all[at - 1]),
+        "a chat request precedes it"
+    );
+    let (ask, before) = all[at].split_last().unwrap();
+    // every byte before the ask: the chat's last request, then the rows since
+    assert_eq!(first_difference(&bare(&all[at - 1]), &bare(before)), None);
+    assert!(before.len() > all[at - 1].len(), "the rows since are in it");
+    assert_eq!(ask["role"], json!("user"));
+    assert!(text_of(ask).starts_with(SUMMARY_ASK));
+    // every turn is covered or in the request after it, and the goal is in that one too
+    let covers = serde_json::to_string(covered(&all[at])).unwrap();
+    let next = rig.chats()[at].clone();
+    assert_eq!(notices(&next), 1);
+    assert!(text_of(&next[1]).contains("THE TITLE\n\nASKED: a."));
+    let kept = serde_json::to_string(&next).unwrap();
+    assert!(kept.contains("turn 0: "), "the goal stays");
+    let mut summarised = 0;
+    for n in 0..turns {
+        let mark = format!("turn {n}: ");
+        assert!(covers.contains(&mark) || kept.contains(&mark), "{mark}");
+        summarised += usize::from(!kept.contains(&mark));
+    }
+    assert!(summarised > 0, "nothing was summarised");
+    // the ask and its answer are no rows, and no later request carries the ask
+    let rows = stored_rows(&rig).await;
+    assert_eq!(of_kind(&rows, "compaction"), 1);
+    assert!(!serde_json::to_string(&rows).unwrap().contains(SUMMARY_ASK));
+    for (k, r) in rig.chats().iter().enumerate() {
+        let text = serde_json::to_string(r).unwrap();
+        assert!(!text.contains(SUMMARY_ASK), "request {k} carries the ask");
+    }
+    // the call in the answer is text of the notice; it never ran
+    assert!(
+        rows.iter()
+            .filter(|r| r["kind"] != json!("compaction"))
+            .all(|r| !serde_json::to_string(r)
+                .unwrap()
+                .contains("PLANTED-CALL-RAN")),
+        "the call in the summary's answer ran"
+    );
+}
+
+/// A summary over `summary_tokens` is asked again in the same request, after the answer it is
+/// about; the one that fits is the notice's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compactions_summary_over_its_budget_is_asked_again() {
+    let rig = Rig::summarised(
+        "mc_over",
+        Some(20_000),
+        done_answer(),
+        Box::new(|n| match n {
+            0 | 1 => format!("LONG-{n} {}", "word ".repeat(400)),
+            _ => "SHORT-ENOUGH".to_string(),
+        }),
+    )
+    .await;
+    rig.update(json!({"summary_tokens": 300, "output_reserve": 3000}))
+        .await;
+    turns_until_a_fold(&rig).await;
+    let asks = summary_asks(&rig.s);
+    assert_eq!(asks.len(), 3, "two answers were too long");
+    assert!(text_of(asks[0].last().unwrap()).contains("in at most ~300 tokens"));
+    for k in 1..3 {
+        let (prev, next) = (bare(&asks[k - 1]), bare(&asks[k]));
+        assert_eq!(first_difference(&prev, &next), None, "request {k}");
+        assert_eq!(next.len(), prev.len() + 2);
+        assert!(text_of(&next[prev.len()]).starts_with(&format!("LONG-{} ", k - 1)));
+        assert!(text_of(next.last().unwrap()).contains("the budget is 300."));
+    }
+    let last = rig.chats().pop().unwrap();
+    assert!(
+        text_of(&last[1]).contains("SHORT-ENOUGH"),
+        "{}",
+        text_of(&last[1])
+    );
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 1);
+}
+
+/// `summary_retries` ends the asking: the pass fails and says so, and no view is stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compactions_summary_that_never_fits_fails_the_pass() {
+    let rig = Rig::summarised(
+        "mc_never",
+        Some(10_000),
+        done_answer(),
+        Box::new(|_| "far too long ".repeat(4000)),
+    )
+    .await;
+    rig.update(json!({"summary_retries": 1})).await;
+    some_turns(&rig).await;
+    let before = rig.chats().len();
+    rig.say(&long_paste()).await;
+    assert_eq!(summary_asks(&rig.s).len(), 2, "one ask, one retry");
+    assert_eq!(rig.chats().len(), before, "nothing was asked");
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 0);
+    let errors = crate::tests::error_rows(&rig.kernel, &rig.agent).await;
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("compact: the summary of rows")
+                && e.contains("over its 1024-token budget after 1 re-summarises")),
+        "{errors:?}"
+    );
+}
+
+/// An empty summary fails the pass, and no view is stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_empty_compaction_summary_fails_the_pass_and_stores_no_view() {
+    let rig = Rig::summarised(
+        "mc_empty",
+        Some(10_000),
+        done_answer(),
+        Box::new(|_| "<think>nothing to say</think>  ".to_string()),
+    )
+    .await;
+    some_turns(&rig).await;
+    let before = rig.chats().len();
+    rig.say(&long_paste()).await;
+    assert_eq!(summary_asks(&rig.s).len(), 1);
+    assert_eq!(rig.chats().len(), before, "nothing was asked");
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 0);
+    let errors = crate::tests::error_rows(&rig.kernel, &rig.agent).await;
+    let why = crate::REFUSALS.text("strategies.no_summary").trim();
+    assert!(errors.iter().any(|e| e.contains(why)), "{errors:?}");
+}
+
+/// A CHAT FULLER THAN ITS WINDOW (#1319): the rows a compaction drops do not fit one request
+/// beside the ask, so they are summarised in parts, oldest first: every request fits the
+/// window, each one after the first opens with the summary before it, and no row is left out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rows_that_do_not_fit_one_request_are_summarised_in_parts() {
+    let rig = Rig::new("mc_parts", Some(100_000), done_answer()).await;
+    let mark = |n: usize| format!("MARK-{n} ");
+    for n in 0..40 {
+        rig.say(&format!(
+            "{}{}",
+            mark(n),
+            "padding words go here ".repeat(150)
+        ))
+        .await;
+    }
+    assert!(summary_asks(&rig.s).is_empty(), "it was not full yet");
+    let window = 14_000;
+    rig.update(json!({"context_window": window})).await;
+    let served = rig.s.passes_served();
+    rig.say("the window is smaller now").await;
+    let calib = rig.verb(json!({"type": "context_status"})).await["last_projection"]["calibration"]
+        .as_f64()
+        .unwrap_or(1.0);
+    let asks = summary_asks(&rig.s);
+    assert!(asks.len() >= 3, "{} asks", asks.len());
+    for (k, r) in every_request(&rig.s).iter().enumerate().skip(served) {
+        let tokens = crate::context::estimate_tokens(&bare(r)) as f64 * calib;
+        assert!(tokens <= window as f64, "request {k} is {tokens} tokens");
+    }
+    // each part is asked over the summary of the parts before it, and the goal stays
+    for (k, m) in asks.iter().enumerate().skip(1) {
+        assert_eq!(notices(m), 1, "ask {k}");
+        assert!(text_of(&m[1]).contains(&format!("SUMMARY-{k}")), "ask {k}");
+        assert!(text_of(&m[2]).starts_with(&mark(0)), "ask {k}");
+    }
+    let last = rig.chats().pop().unwrap();
+    assert_eq!(notices(&last), 1);
+    assert!(text_of(&last[1]).contains(&format!("SUMMARY-{}", asks.len())));
+    let kept = serde_json::to_string(&last).unwrap();
+    assert!(kept.contains(&mark(0)) && kept.contains("the window is smaller now"));
+    let parts: Vec<String> = asks
+        .iter()
+        .map(|m| serde_json::to_string(covered(m)).unwrap())
+        .collect();
+    for n in 0..40 {
+        assert!(
+            kept.contains(&mark(n)) || parts.iter().any(|p| p.contains(&mark(n))),
+            "{}is neither kept nor summarised",
+            mark(n)
+        );
+    }
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 1, "one view");
+}
+
+/// ONE MESSAGE OVER THE WHOLE WINDOW cannot be summarised by any request: it is asked over
+/// whole, the provider's refusal is the pass's error, and nothing is dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_no_request_can_hold_is_never_dropped_without_a_summary() {
+    let rig = Rig::new("mc_one_big", Some(40_000), done_answer()).await;
+    rig.say("the goal").await;
+    rig.say("a small one").await;
+    // refused by its own size: it stays a row of the chat
+    rig.say(&format!("HUGE {}", "padding words go here ".repeat(10_000)))
+        .await;
+    *rig.s.passes.lock().unwrap() = [vec![ScriptEvent::HttpFail(400)]].into();
+    *rig.s.responder.lock().unwrap() = Some(Box::new(|msgs: &[Value]| {
+        if !is_task(msgs) {
+            return Some(done(9));
+        }
+        let huge = covered(msgs).iter().any(|m| text_of(m).starts_with("HUGE"));
+        (!huge).then(|| "SUMMARY-OK".to_string())
+    }));
+    let before = rig.chats().len();
+    rig.say("go on").await;
+    let asks = summary_asks(&rig.s);
+    let last = covered(asks.last().expect("an ask"));
+    assert!(text_of(last.last().unwrap()).starts_with("HUGE"), "whole");
+    assert_eq!(rig.chats().len(), before, "a request went out without it");
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 0);
+    let errors = crate::tests::error_rows(&rig.kernel, &rig.agent).await;
+    assert!(errors.iter().any(|e| e.contains("400")), "{errors:?}");
+}
+
+/// The summary's request carries no more images than the model takes: at a new image past
+/// the limit it is the chat's last request again, and on a model that takes fewer than the
+/// covered rows hold the older ones are placeholders.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compactions_summary_request_keeps_to_the_image_limit() {
+    let whole = |m: &[Value]| m.iter().filter(|x| x.get("images").is_some()).count();
+    for (tag, then) in [("mc_img_new", 2), ("mc_img_fewer", 1)] {
+        let (rig, _) = limit_chat(tag, 2, None).await;
+        for n in 0..2 {
+            say_image(&rig, &format!("pic {n}")).await;
+        }
+        for n in 0..8 {
+            rig.say(&format!("turn {n}")).await;
+        }
+        assert!(summary_asks(&rig.s).is_empty());
+        if then == 2 {
+            say_image(&rig, "pic new").await;
+        } else {
+            rig.update(json!({"provider_capabilities": one_image_model()}))
+                .await;
+            rig.say("another model").await;
+        }
+        let all = every_request(&rig.s);
+        let at = all.iter().position(|m| is_task(m)).expect("an ask");
+        assert!(whole(&all[at]) <= then, "{tag}: {} images", whole(&all[at]));
+        if then == 2 {
+            let before = &all[at][..all[at].len() - 1];
+            assert_eq!(first_difference(&bare(&all[at - 1]), &bare(before)), None);
+        } else {
+            let text = serde_json::to_string(covered(&all[at])).unwrap();
+            assert!(text.contains("<image id="), "{tag}: no placeholder");
+        }
+        assert_eq!(of_kind(&rig.rows().await, "compaction"), 1, "{tag}");
     }
 }
 
@@ -2490,15 +2799,17 @@ async fn a_new_summary_lands_when_every_row_after_the_earlier_one_fits() {
         "mc_resum",
         Some(40_000),
         done_answer(),
-        // the first compaction's summary is long (asked twice: it leaves room for one row)
+        // the first compaction's summary is long, inside its budget (asked twice: it leaves
+        // room for one row)
         Box::new(move |n| match n {
-            0 | 1 => format!("LONG-SUMMARY {}", paste(14_000)),
+            0 | 1 => format!("LONG-SUMMARY {}", paste(10_000)),
             _ => format!("SUMMARY-{}", n + 1),
         }),
     )
     .await;
+    rig.update(json!({"summary_tokens": 11_000})).await;
     rig.say("the goal").await;
-    for tokens in [14_000, 14_000, 5_000] {
+    for tokens in [12_000, 12_000, 6_000] {
         rig.say(&paste(tokens)).await;
     }
     assert_eq!(summary_asks(&rig.s).len(), 2);
@@ -2554,21 +2865,10 @@ fn every_request(s: &MockScript) -> Vec<Vec<Value>> {
     s.requests.lock().unwrap().clone()
 }
 
-/// The fold's summary requests.
-fn fold_asks(s: &MockScript) -> Vec<Vec<Value>> {
-    every_request(s)
-        .into_iter()
-        .filter(|m| {
-            m.iter()
-                .any(|x| text_of(x).starts_with("Write a summary of a part of our conversation"))
-        })
-        .collect()
-}
-
 /// Turns until the chat folds; how many it took.
 async fn turns_until_a_fold(rig: &Rig) -> usize {
     let mut n = 0;
-    while fold_asks(&rig.s).is_empty() {
+    while summary_asks(&rig.s).is_empty() {
         assert!(n < 300, "no fold in 300 turns");
         rig.say(&turn(n)).await;
         n += 1;
@@ -2623,7 +2923,7 @@ async fn s20_a_folds_summary_is_asked_at_the_end_of_the_chats_own_request() {
     assert_eq!(first_difference(&bare(&all[at - 1]), &bare(before)), None);
     assert!(before.len() > all[at - 1].len(), "the rows since are in it");
     assert_eq!(ask["role"], json!("user"));
-    assert!(text_of(ask).starts_with("Write a summary of a part of our conversation"));
+    assert!(text_of(ask).starts_with(SUMMARY_ASK));
     // every turn so far is in it whole
     let text = serde_json::to_string(before).unwrap();
     let whole = "padding words go here ".repeat(60);
@@ -2639,16 +2939,12 @@ async fn s20_a_folds_summary_is_asked_at_the_end_of_the_chats_own_request() {
     let rows = stored_rows(&rig).await;
     assert!(of_kind(&rows, "fold") >= 1, "the fold row is stored");
     assert!(
-        !serde_json::to_string(&rows)
-            .unwrap()
-            .contains("Write a summary of a part of our conversation"),
+        !serde_json::to_string(&rows).unwrap().contains(SUMMARY_ASK),
         "the ask is a row"
     );
     for (k, r) in rig.chats().iter().enumerate() {
         assert!(
-            !serde_json::to_string(r)
-                .unwrap()
-                .contains("Write a summary of a part of our conversation"),
+            !serde_json::to_string(r).unwrap().contains(SUMMARY_ASK),
             "chat request {k} carries the ask"
         );
     }
@@ -2761,7 +3057,7 @@ async fn folds_at_its_threshold(tag: &str, percent: Option<i64>) -> (f64, f64) {
         "the fold waited until {over}, past {mark}"
     );
     let (asks, folds) = (
-        fold_asks(&rig.s).len(),
+        summary_asks(&rig.s).len(),
         of_kind(&stored_rows(&rig).await, "fold"),
     );
     assert_eq!(folds, 1, "one fold");
@@ -2769,7 +3065,7 @@ async fn folds_at_its_threshold(tag: &str, percent: Option<i64>) -> (f64, f64) {
     for n in 0..3 {
         rig.say(&format!("short {n}")).await;
     }
-    assert_eq!(fold_asks(&rig.s).len(), asks, "it folded again");
+    assert_eq!(summary_asks(&rig.s).len(), asks, "it folded again");
     assert_eq!(of_kind(&stored_rows(&rig).await, "fold"), folds);
     (under, over)
 }

@@ -61,6 +61,21 @@ pub(crate) fn can(meta: &Map<String, Value>, need: &str) -> bool {
         == Some(true)
 }
 
+/// The most images one request of the chat may carry; `None`: its model takes none, or
+/// names no bound.
+pub(crate) fn most(meta: &Map<String, Value>) -> Option<i64> {
+    can(meta, NEEDS).then(|| limits(meta).max_images).flatten()
+}
+
+/// How many images `messages` in flight carry.
+pub(crate) fn count(messages: &[Value]) -> i64 {
+    messages
+        .iter()
+        .filter_map(|m| m.get("images").and_then(Value::as_array))
+        .map(|a| a.len() as i64)
+        .sum()
+}
+
 /// The limits of the chat's model ([`Limits`]).
 pub(crate) fn limits(meta: &Map<String, Value>) -> Limits {
     let empty = Map::new();

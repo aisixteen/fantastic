@@ -624,8 +624,8 @@ impl Prep {
             }
         }
         // A LARGE REPLY IS FOLDED BEFORE ITS FIRST SEND (owner, 2026-12-03; #868): a large reply
-        // not summarised yet is summarised now by the task pass every summary uses
-        // (`strategies::summarize`), kept as its `keep` row, and only then is the request
+        // not summarised yet is summarised now by a task pass of its own
+        // (`strategies::summarize_reply`), kept as its `keep` row, and only then is the request
         // built: its fold never changes after it is sent.
         // ONE ATTEMPT (#960): the summary has room to think (no output cap; its ask bounds
         // it); an answer that says nothing (empty, dots, a failed request) is a failed attempt:
@@ -665,8 +665,7 @@ impl Prep {
                 .map(|(pid, block)| {
                     let block = crate::model_format::map::told(pass.decl, block);
                     let body = crate::history_view::body_of(&block);
-                    let msgs = [json!({"role": "user", "content": format!("{ask}{body}")})];
-                    crate::strategies::summarize(pass, &msgs, None).map(|(text, _cut)| {
+                    crate::strategies::summarize_reply(pass, &format!("{ask}{body}")).map(|text| {
                         (
                             *pid,
                             crate::think::without_thinking(

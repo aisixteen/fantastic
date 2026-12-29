@@ -1697,7 +1697,11 @@ async fn compact_returns_projection_with_summary() {
     let provider: Arc<dyn Provider> = Arc::new(SummaryProvider("SUMMARY"));
     let pass = crate::model_format::pass::Pass::for_test(Arc::clone(&provider));
     let proj = crate::model_format::pass::settled(&pass, None, |p| {
-        crate::strategies::compact(&b, &[], 4, 1_000_000, p)
+        use crate::strategies::fold::{Asking, Unwritten};
+        match crate::strategies::compact(&b, &[], 4, 1_000_000, p, &Asking::defaults()) {
+            Err(Unwritten::Pending) => Err(crate::model_format::pass::Pending),
+            other => Ok(other),
+        }
     })
     .await
     .unwrap();

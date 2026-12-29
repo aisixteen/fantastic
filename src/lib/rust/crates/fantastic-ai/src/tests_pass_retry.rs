@@ -57,19 +57,16 @@ impl Provider for Canned {
 #[tokio::test]
 async fn task_pass_not_parsed() {
     let call = call_envelope("probe", json!({"type": "say", "text": "hi"}), None);
-    let rows = vec![
-        json!({"role": "user", "id": 1, "content": "go"}),
-        json!({"role": "assistant", "id": 2, "content": format!("on it\n{call}")}),
-    ];
+    let asked = format!("go\non it\n{call}");
     let held = native_send("probe", json!({"type": "say"}));
     let answer = format!("<think>I will write {call}</think>TITLE\n\n{held}");
 
     // what the helper sends with no type of its own (the internal form)
     let plain = Canned::new(&answer);
-    let (plain_text, _) = {
+    let plain_text = {
         let pass = Pass::for_test(plain.clone());
         crate::model_format::pass::settled(&pass, None, |p| {
-            crate::strategies::summarize(p, &rows, None)
+            crate::strategies::summarize_reply(p, &asked)
         })
         .await
     };
@@ -85,8 +82,8 @@ async fn task_pass_not_parsed() {
         Some("qwen3-8b"),
     );
     let before = state.render_cache.stats();
-    let (text, cut) = crate::model_format::pass::settled(&pass, None, |p| {
-        crate::strategies::summarize(p, &rows, None)
+    let text = crate::model_format::pass::settled(&pass, None, |p| {
+        crate::strategies::summarize_reply(p, &asked)
     })
     .await;
 
@@ -111,7 +108,6 @@ async fn task_pass_not_parsed() {
     // the answer is plain text: the call form in it reaches the caller as written
     assert_eq!(text, format!("TITLE\n\n{held}"));
     assert_eq!(text, plain_text, "the type does not change the answer");
-    assert!(!cut);
     assert_eq!(
         state.render_cache.stats(),
         before,

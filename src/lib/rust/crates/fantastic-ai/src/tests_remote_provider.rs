@@ -422,7 +422,6 @@ async fn a_summary_helper_carries_the_providers_knobs() {
         Some("m".into()),
         None,
     );
-    let rows = vec![json!({"role": "user", "id": 1, "content": "go"})];
     let (tx, rx) = tokio::sync::oneshot::channel::<String>();
     let (kk, me) = (Arc::clone(&k), chat.clone());
     fantastic_kernel::test_support::as_agent(chat.clone(), async move {
@@ -431,7 +430,7 @@ async fn a_summary_helper_carries_the_providers_knobs() {
             me,
             pass,
             Some(tx),
-            move |p, _| crate::strategies::summarize(p, &rows, None).map(|(text, _)| text),
+            move |p, _| crate::strategies::summarize_reply(p, "go"),
             |mut tx, _pass, text| async move {
                 if let Some(tx) = tx.take() {
                     let _ = tx.send(text);

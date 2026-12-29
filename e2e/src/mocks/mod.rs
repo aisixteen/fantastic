@@ -70,10 +70,10 @@ pub enum Provider {
     Anthropic,
 }
 
-/// The summariser's system text opening (ai-core `strategies::summarize`).
+/// The system text opening of a large reply's own summary (ai-core `strategies::summarize_reply`).
 pub const SUMMARY_TASK_HEAD: &str = "Summarize the conversation excerpt below concisely";
-/// The fold ask (ai-core `strategies::fold`), asked at the end of the chat's own request: a
-/// fold is a scenario's own scripted answer, never a pre-send summary task.
+/// A compaction's ask (ai-core `strategies::fold::ask_summary`, `compact`'s and `fold`'s), at the
+/// end of the chat's own request: a scenario's own scripted answer, never a pre-send summary task.
 pub const FOLD_ASK_HEAD: &str = "Write a summary of a part of our conversation";
 /// What the mock answers a summary task with.
 pub const TASK_SUMMARY: &str = "SUMMARY-BY-TASK";
@@ -856,7 +856,7 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     }
     let reqbody = body.filter(Value::is_object).unwrap_or_else(|| json!({}));
     // A SUMMARY TASK (ai-core #868: a large reply is summarised before its first send) is
-    // answered here: it takes no scripted reply and is no pass of the scenario. A fold's ask
+    // answered here: it takes no scripted reply and is no pass of the scenario. A compaction's ask
     // stays the scenario's own pass.
     let text_of_req = reqbody.to_string();
     let task = text_of_req.contains(SUMMARY_TASK_HEAD) && !text_of_req.contains(FOLD_ASK_HEAD);
