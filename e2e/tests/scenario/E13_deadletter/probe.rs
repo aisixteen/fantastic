@@ -224,9 +224,11 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     let have = until(Duration::from_secs(30), || async { Ok(!ack_row(hk).await?.is_empty()) }).await?;
     let took = t_ping.elapsed().as_secs_f64();
     let told = if have { ack_row(hk).await? } else { String::new() };
+    // the kernel's own word that it came inside the 3 s deadline: past it the row is a dead letter.
+    // `took` is the lead's whole pass and this test's reads too, so it judges nothing
     c.need(
-        told.contains("\"accepted\":true") && !told.contains("dead letter") && took < 3.0,
-        format!("the lead holds the ack of its message to the busy worker, inside the deadline ({took:.2}s): {:?}", told.chars().take(300).collect::<String>()),
+        told.contains("\"accepted\":true") && !told.contains("dead letter"),
+        format!("the lead holds the ack of its message to the busy worker, no dead letter (row seen after {took:.2}s): {:?}", told.chars().take(300).collect::<String>()),
     );
     settle(hk, c, 60, "the passes settle (no AI task left in `ps`)").await?;
     c.need(lead_m.pass_count() == 1, format!("the ack woke no pass of the lead: {} requests", lead_m.pass_count()));
