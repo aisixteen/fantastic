@@ -259,6 +259,12 @@ impl Runner {
 
             Cmd::Ps => self.got(Got::Ps(self.host.tasks())).await,
 
+            // the chats' own state (#1260), a field access like the tasks
+            Cmd::Asked => {
+                let open = fantastic_agents::follow::asked(&self.host.kernel);
+                self.got(Got::Asked(open)).await
+            }
+
             Cmd::Rows { agent, full, after } => {
                 // `full` re-reads everything and rebuilds the order; otherwise
                 // only what came after the shell's newest row, merged in.
@@ -657,11 +663,18 @@ pub fn subscribe_state(host: &Arc<Host>, tx: mpsc::Sender<Ev>) {
     // so it is ignored here.
     let sub: fantastic_kernel::StateSubscriber =
         Arc::new(move |v: &Value, _body: Option<&fantastic_kernel::Blob>| {
-            // a list the left pane draws said what it lists changed (`kern/kernels`): its event, as
-            // an agent's, so the pane reads it again
+            // a list the left pane draws said what it lists changed (`kern/kernels`), or a chat
+            // that a question to the person opened or closed (#1260): its event, as an agent's,
+            // so the shell reads it again
             if v.get("kind").and_then(Value::as_str) == Some("emit")
-                && v.pointer("/payload/type").and_then(Value::as_str)
-                    == Some(fantastic_kernels::follow::TREE_CHANGED)
+                && matches!(
+                    v.pointer("/payload/type").and_then(Value::as_str),
+                    Some(
+                        fantastic_kernels::follow::TREE_CHANGED
+                            | fantastic_ai::asked::OPENED
+                            | fantastic_ai::asked::CLOSED
+                    )
+                )
             {
                 if let (Some(agent), Some(payload)) =
                     (v.get("agent_id").and_then(Value::as_str), v.get("payload"))
@@ -980,6 +993,57 @@ pub(crate) mod channel_tests {
             heads.iter().any(|h| h.from == CHANNEL && h.re == Some(re)),
             "the answer's line names the channel and the question"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1260: a chat nobody opened asks, and the shell is told; what it reads then holds the
+    /// question, and after the answer (another client's too) it holds none.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_shell_is_told_when_a_chats_question_opens_and_closes() {
+        use crate::ev::LinkEv;
+        let (host, dir) = world("asks").await;
+        let (tx, mut rx) = mpsc::channel(64);
+        subscribe_state(&host, tx);
+        let mut told = async |kind: &str| {
+            let next = async {
+                loop {
+                    match rx.recv().await.expect("the shell's channel stays open") {
+                        Ev::Link(LinkEv::AgentEvent { agent, payload })
+                            if payload["type"] == kind =>
+                        {
+                            return (agent, payload["re"].as_i64());
+                        }
+                        _ => {}
+                    }
+                }
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(10), next)
+                .await
+                .unwrap_or_else(|_| panic!("no {kind} (hang guard)"))
+        };
+        let open = async || match answers(&host, vec![Cmd::Asked]).await.as_slice() {
+            [Ev::Got(Got::Asked(q))] => q.clone(),
+            other => panic!("{other:?}"),
+        };
+        let re = ask(&host).await;
+        assert_eq!(
+            told(fantastic_ai::asked::OPENED).await,
+            (CHAT.to_string(), Some(re))
+        );
+        let q = open().await;
+        assert_eq!(q.len(), 1);
+        assert_eq!((&q[0]["re"], &q[0]["asker"]), (&json!(re), &json!(CHAT)));
+        assert_eq!(q[0]["text"], "which colour?");
+        act(
+            &host,
+            json!({"type": SAY, "text": "blue", "client_id": "a-page", "to": [CHAT], "re": re}),
+        )
+        .await;
+        assert_eq!(
+            told(fantastic_ai::asked::CLOSED).await,
+            (CHAT.to_string(), Some(re))
+        );
+        assert!(open().await.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

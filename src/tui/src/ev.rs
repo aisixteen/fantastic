@@ -97,6 +97,8 @@ pub enum Got {
         records: Vec<Record>,
     },
     Ps(Vec<fantastic_host::model::Task>),
+    /// The questions the chats ask the person and hold open now (#1260), the oldest first.
+    Asked(Vec<Value>),
     /// A read where chat `chat`'s own calls run a job or a monitor (#1290): on `on`, job
     /// `job`'s own row (`status {job_id}`) or, with no job, its `monitors` (a refusal is the
     /// reply, or `null`); `seq`: the reads it was one of.
@@ -164,6 +166,8 @@ pub enum Cmd {
     Tree,
     Agents,
     Ps,
+    /// Read the questions the chats ask the person and hold open (#1260).
+    Asked,
     /// `full: true` re-reads the conversation from row zero; otherwise only the
     /// rows AFTER `after` (where the last read of the agent ended: its own rows by
     /// position, the execution rows by id) are read — an agent's history only grows,
@@ -248,7 +252,9 @@ impl Cmd {
             Cmd::Rows { .. } => What::Rows,
             Cmd::Reflect { .. } | Cmd::Renderer { .. } => What::Reflect,
             Cmd::Send { .. } | Cmd::Typed { .. } => What::Send,
-            Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Runs { .. } | Cmd::Quit => What::Ps,
+            Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Runs { .. } | Cmd::Asked | Cmd::Quit => {
+                What::Ps
+            }
             Cmd::Stream { .. } => What::Send,
             Cmd::OpenTerminal { .. } => What::Act,
         }

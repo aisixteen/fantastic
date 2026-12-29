@@ -41,6 +41,7 @@ pub fn rows(app: &App) -> (Vec<TreeRow>, usize) {
         ratatui: &app.ratatui,
         term: app.named.term.as_deref(),
         runs: &app.runs,
+        asks: &app.asks,
     });
     let mut folded = 0;
     if app.side != SideView::Tree && !out.is_empty() {
@@ -54,6 +55,7 @@ pub fn rows(app: &App) -> (Vec<TreeRow>, usize) {
             ratatui: &app.ratatui,
             term: app.named.term.as_deref(),
             runs: &app.runs,
+            asks: &app.asks,
         });
         let modules = app.modules();
         let (rows, n) = side::flatten(all, |r| {

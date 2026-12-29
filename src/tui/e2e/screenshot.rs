@@ -10,7 +10,7 @@
 //!   wait <ms>              sleep
 //!   type <text…>           send literal text (rest of line)
 //!   key  <name>            send a key: space|enter|esc|tab|backspace|
-//!                          ctrl-c|ctrl-f|ctrl-q|up|down|left|right|end|pageup|
+//!                          ctrl-c|ctrl-f|ctrl-n|ctrl-q|up|down|left|right|end|pageup|
 //!                          <single char>
 //!   shot <label>           capture one frame → <out>/NN_<label>.txt
 //!   stream <ms> <count>    capture <count> frames every <ms> → NN_streamMM.txt
@@ -40,6 +40,7 @@ fn key_bytes(name: &str) -> Vec<u8> {
         "backspace" => vec![0x7f],
         "ctrl-c" => vec![0x03],
         "ctrl-f" => vec![0x06],
+        "ctrl-n" => vec![0x0e],
         "ctrl-q" => vec![0x11],
         "ctrl-s" => vec![0x13], // the in-frame editor's save (28)
         "up" => vec![0x1b, b'[', b'A'],

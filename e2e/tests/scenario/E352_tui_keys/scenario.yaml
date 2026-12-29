@@ -299,3 +299,85 @@ runs:
     after_exit:
       exit_code: 0
       lock_released: true
+
+  # ── a chat asks the person (#1260): the model sends its own chat an `inquiry`, twice in a
+  #    row (one block, one shown at a time) and once more after a plain message. The first come
+  #    while the person types: the line stays. Ctrl-N goes to the first; `2` picks its second
+  #    answer; `n` goes to the next, answered in its own field; the third stays open ──
+  - name: asked
+    seed:
+      - path: .fantastic/agents/asker/agent.yaml
+        record:
+          id: asker
+          handler_module: ai_chat.tools
+          provider_id: model_server
+          model: '{mock_model}'
+          context_window: 262144
+          memory_store_id: memory
+          file_bridge_id: prompt_file
+          system_prompt_file: prompt.md
+          can:
+            memory: {call: [append, read, copy, search]}
+            model_server: {call: [complete, watch, capabilities]}
+            prompt_file: {call: [read, watch]}
+    replies:
+      - '{"name":"send","arguments":{"routing":{"target_id":"asker"},"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}'
+      - '{"name":"send","arguments":{"routing":{"target_id":"asker"},"type":"inquiry","text":"Whose name?","kind":"text"}}'
+      - Two are open.
+      - '{"name":"send","arguments":{"routing":{"target_id":"asker"},"type":"inquiry","text":"How many?","kind":"text"}}'
+      - Three are open.
+      - Painted.
+      - Signed.
+    script: |
+      until 30000 ● asker
+      click 80 36
+      type @ask
+      until 20000 │ asker
+      key enter
+      until 20000 Conversation
+      type Paint it
+      key enter
+      type half a li
+      until 60000 Two are open.
+      until 20000 1 of 2 questions here
+      shot came
+      type ne
+      key enter
+      until 60000 Three are open.
+      until 20000 1 of 3 questions here
+      shot plain
+      key ctrl-n
+      until 20000 ▸  1 of 2 · Which colour?
+      shot at_first
+      type 2
+      until 60000 Painted.
+      until 20000 2 more here, 2 in all
+      shot picked
+      type n
+      until 20000 ▸  Whose name?
+      key enter
+      type Ada, not Nina
+      until 20000 › Ada, not Nina▏
+      key enter
+      until 60000 Signed.
+      until 20000 1 more here, 1 in all
+      shot signed
+      key esc
+      until 20000 1 of 1 questions here · Ctrl-N answer
+      key ctrl-c
+      wait 150
+      key ctrl-c
+      exit 8000
+    frames:
+      came: {contains: ["● asker  ? 2", "?  1 of 2 · Which colour?", "1 red", "2 blue", "› type an answer", "1 of 2 questions here · Ctrl-N answer", "› half a li"], lacks: ["▸"]}
+      plain: {contains: ["● asker  ? 3", "half a line", "?  How many?", "1 of 3 questions here"]}
+      at_first: {contains: ["▸  1 of 2 · Which colour?", "1-9 pick"]}
+      picked: {contains: ["● asker  ? 2", "✓  Which colour? → blue", "?  Whose name?"], lacks: ["1 red"]}
+      signed: {contains: ["● asker  ? 1", "✓  Whose name? → Ada, not Nina"]}
+    model_read:
+      - ["[from tui", "half a line"]
+      - ["[from tui", "· re ", "blue"]
+      - ["[from tui", "· re ", "Ada, not Nina"]
+    after_exit:
+      exit_code: 0
+      lock_released: true

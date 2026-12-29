@@ -179,6 +179,7 @@ mod tests {
             collapsed: false,
             presence: Presence::Idle,
             runs: String::new(),
+            asks: 0,
         }
     }
 

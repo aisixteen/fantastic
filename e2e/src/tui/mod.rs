@@ -22,6 +22,8 @@
 //! and a run's `replies:` are its answers, one per pass, in order. A reply is a text, or
 //! `{text, rest_after: <frame label>}`: its first line is sent, and the rest only once the
 //! script has shot that frame, so the frame shows an answer that is still being written.
+//! `model_read:` is what that server must have been asked: a list of texts each, all in the
+//! newest message of one of the run's passes.
 //! When a frame's check fails, the failure tells when the frame was shot and when each such
 //! rest was let go (#1424).
 //!
@@ -512,6 +514,20 @@ fn let_go(mut gates: tokio::task::JoinSet<Option<LetGo>>) -> Vec<LetGo> {
     all
 }
 
+/// The entries of `want` (a run's `model_read`: each a list of texts) that no request of
+/// `asked` holds whole in its newest message.
+fn unread(asked: &[Value], want: &Value) -> Vec<String> {
+    let newest: Vec<String> = asked.iter().map(crate::mocks::newest_message).collect();
+    let held = |texts: &[String]| newest.iter().any(|m| texts.iter().all(|t| m.contains(t)));
+    want.as_array()
+        .into_iter()
+        .flatten()
+        .map(list)
+        .filter(|texts| !held(texts))
+        .map(|texts| format!("the model was sent no message with {texts:?}: {newest:?}"))
+        .collect()
+}
+
 /// When frame `label` was shot and when each held rest of the run's `replies` was let go, in
 /// seconds from the run's start: an answer that lacks a line on its frame had ended by then,
 /// or had not (#1424).
@@ -908,6 +924,10 @@ async fn scenario_in(
             }
             bad.extend(got);
         }
+        if let Some(m) = &mock {
+            let asked: Vec<Value> = m.passes().iter().map(|r| r.body_or_empty()).collect();
+            bad.extend(unread(&asked, &run["model_read"]));
+        }
         bad.extend(after(run, &cwd, &rr.out, &mut state));
         println!(
             "  {} {rname}{}",
@@ -935,6 +955,17 @@ async fn scenario_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_model_must_have_read_is_looked_for_in_one_newest_message() {
+        let pass = |t: &str| json!({"messages": [{"content": "old blue"}, {"content": t}]});
+        let asked = [pass("[from tui · re 7]\nred"), pass("hello")];
+        assert!(unread(&asked, &json!([["· re ", "red"], ["hello"]])).is_empty());
+        assert!(unread(&asked, &Value::Null).is_empty());
+        for missing in [json!([["blue"]]), json!([["red", "hello"]])] {
+            assert_eq!(unread(&asked, &missing).len(), 1, "{missing}");
+        }
+    }
 
     #[test]
     fn remove_deletes_a_record_folder_under_the_work_dir_and_refuses_anything_else() {

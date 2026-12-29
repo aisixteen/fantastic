@@ -52,6 +52,9 @@ pub struct Areas {
     /// The in-app terminal, BELOW the page (its box, its screen), while one is
     /// open and it is not itself the selection.
     pub term: Option<(Rect, Rect)>,
+    /// The line above the input: where the person is in the selected chat's questions
+    /// (#1260); none while it asks nothing.
+    pub asks: Option<Rect>,
     pub composer_box: Rect,
     pub composer: Rect,
     pub status: Rect,
@@ -103,9 +106,14 @@ pub fn areas(app: &App, area: Rect) -> Areas {
         .split(rows[1]);
     let n = parts.len();
     let left: Vec<(Part, Rect)> = parts.into_iter().zip(body.iter().copied()).collect();
+    let asks = u16::from(app.asks_line().is_some());
     let right = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(3), Constraint::Length(COMPOSER_H + 2)])
+        .constraints([
+            Constraint::Min(3),
+            Constraint::Length(asks),
+            Constraint::Length(COMPOSER_H + 2),
+        ])
         .split(body[n]);
     let mut page_box = right[0];
     let mut term = None;
@@ -138,8 +146,9 @@ pub fn areas(app: &App, area: Rect) -> Areas {
         page,
         runs,
         term,
-        composer_box: right[1],
-        composer: inner(right[1]),
+        asks: (asks > 0).then_some(right[1]),
+        composer_box: right[2],
+        composer: inner(right[2]),
         status: rows[2],
     }
 }
@@ -199,6 +208,7 @@ pub(crate) fn frame_box<'a>(f: &mut Frame, area: Rect, focused: bool, title: Opt
 /// produced; the other Views draw such a panel as it is.
 pub fn layout(app: &mut App, area: Rect, authoritative: bool) {
     app.composer_follows();
+    app.show_asks();
     if app.help {
         return;
     }
@@ -262,11 +272,17 @@ pub fn draw(f: &mut Frame, app: &App) {
     frame_box(
         f,
         a.page_box,
-        app.focus == Focus::Panel || (app.focus == Focus::Term && page_is_term),
+        matches!(app.focus, Focus::Panel | Focus::Asks)
+            || (app.focus == Focus::Term && page_is_term),
         runs_title(&count),
     );
     if let (Some(list), Some(chat)) = (a.runs, app.selected()) {
         runs_list(f, list, &app.runs.lines(chat, epoch_now()));
+    }
+    if let (Some(at), Some(line)) = (a.asks, app.asks_line()) {
+        let line = chrome::clip_str(&format!("  {line}"), at.width as usize);
+        let line = Span::styled(line, Style::default().fg(theme::BLOCKED));
+        f.render_widget(Paragraph::new(Line::from(line)), at);
     }
     frame_box(f, a.composer_box, app.focus == Focus::Composer, None);
 
@@ -547,10 +563,9 @@ fn help(f: &mut Frame, area: Rect, remote: bool) {
         Line::from(""),
     ];
     let mut scope = "";
-    let quit = if remote { keys::DETACH } else { keys::QUIT };
-    for b in quit.iter().chain(keys::TABLE) {
-        if b.scope != scope {
-            scope = b.scope;
+    for (s, keys, does) in keys::bindings(remote) {
+        if s != scope {
+            scope = s;
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 format!("  {scope}"),
@@ -560,11 +575,8 @@ fn help(f: &mut Frame, area: Rect, remote: bool) {
             )));
         }
         lines.push(Line::from(vec![
-            Span::styled(
-                format!("    {:<18}", b.keys),
-                Style::default().fg(theme::FG),
-            ),
-            Span::styled(b.does.to_string(), Style::default().fg(theme::DIM)),
+            Span::styled(format!("    {keys:<18}"), Style::default().fg(theme::FG)),
+            Span::styled(does, Style::default().fg(theme::DIM)),
         ]));
     }
     f.render_widget(Paragraph::new(lines), area);
