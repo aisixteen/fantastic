@@ -33,10 +33,10 @@ not exist). The tree cell is hidden in the wide run (its list, drawn before the 
 same rows; the wide run reads the column's) and shown in the narrow run, where it is the only list.
 
 It runs once in each Chrome run its registry tag (`layout`) lists (#926); each check name starts
-with its run (`wide: 4b …`). The WebKitGTK run is driven by its own probe (E88): an info note says
-so. The wide run drives the list in the agents column (all the checks below); the narrow run
-(under the 768px breakpoint) draws no sidebar, and the list there is the canvas's tree
-cell, a column of the column view:
+with its run (`wide: 4b …`). There is no `webkit` run: WebKitGTK's driver has no wheel, drag or
+keys (`chrome_only` in the registry; an info note says so). The wide run drives the list in the
+agents column (all the checks below); the narrow run (under the 768px breakpoint) draws no sidebar,
+and the list there is the canvas's tree cell, a column of the column view:
 
 - narrow 1a: the page draws col, and no agents column (no list in its slot, no show/hide control);
 - narrow 1b: the column view draws the tree cell's agents list, the two chats rows of it;

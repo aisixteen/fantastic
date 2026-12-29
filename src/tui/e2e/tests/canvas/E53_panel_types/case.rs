@@ -17,7 +17,7 @@ use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::group::Case;
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::ui_registry::{self, Run};
 use fantastic_e2e::Result;
 use serde_json::{json, Value};
 
@@ -146,20 +146,19 @@ fn verdict(before: &Value, seen: &[Value], errors: &[String], fit: bool) -> bool
     before.as_array().is_some_and(|a| !a.is_empty()) && seen.iter().all(|s| s["ids"] == *before && (fit || fantastic_e2e::value::truthy(&s["term"])) && fantastic_e2e::value::truthy(&s["html"])) && errors.is_empty()
 }
 
-/// Each run its registry tag lists (#926): a Chrome run opens the page at the run's viewport and
-/// drives it; a run WebKitGTK drives is not a page of this probe, its note says so. Col is forced
-/// under 768 px whatever is chosen, so the fit pass's narrow page is the spatial pass's narrow page.
+/// Each run its registry entry lists (#926) opens the page at the run's viewport and drives it;
+/// a note says why there is no webkit run. Col is forced under 768 px whatever is chosen, so the
+/// fit pass's narrow page is the spatial pass's narrow page.
 /// Each check and note is set on the group's world, named by case `c`; the number of checks made.
 async fn runs(w: &mut World, c: &Case, fit: bool, test: &str) -> Result<usize> {
     let seconds = WAIT_SECS;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     let mut made = 0;
+    if let Some(why) = ui_registry::no_webkit(&all, test) {
+        w.note(c, "webkit run", json!(why));
+    }
     for run in ui_registry::runs_of(&cfg, &all, test)? {
         let tag = run.name();
-        if cfg.driver(run) != Driver::Chrome {
-            w.note(c, &format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
-            continue;
-        }
         if fit && run == Run::Narrow {
             w.note(c, &format!("{tag} run"), json!("not here: col is forced under 768 px whatever is chosen (view_mode.js effectiveMode): the spatial pass's narrow run draws this page"));
             continue;

@@ -4,7 +4,8 @@
 //!
 //! * [`Tag::Layout`]: it depends on the page's size or geometry; [`Tag::Independent`]: it does
 //!   not. The registry's `tags:` map lists the [`Run`]s of each tag, and its `runs:` map gives
-//!   each run its viewport and driver ([`Config`]): no variable or flag picks a run.
+//!   each run its viewport and driver ([`Config`]): no variable or flag picks a run. A layout
+//!   test with no WebKitGTK run says why in its entry (`chrome_only:`), and is not in that run.
 //! * [`check`] is the guard: a test or scenario missing from the registry, an entry naming
 //!   nothing, a tag or guard out of form, an empty reason, or a run with no test.
 //! * [`step`] names a journey step by its registry entry, so a failure names the old test the
@@ -204,6 +205,20 @@ pub struct Entry {
     pub reason: String,
     /// `#N`, or `none: <why>`.
     pub guards: String,
+    /// Why a layout test has no run WebKitGTK drives; `None`: it has every run of its tag.
+    pub chrome_only: Option<String>,
+}
+
+impl Entry {
+    /// The runs it is in: its tag's, without the one WebKitGTK drives when it is `chrome_only`.
+    #[must_use]
+    pub fn runs(&self, cfg: &Config) -> Vec<Run> {
+        cfg.runs(self.tag)
+            .iter()
+            .copied()
+            .filter(|r| self.chrome_only.is_none() || cfg.driver(*r) == Driver::Chrome)
+            .collect()
+    }
 }
 
 /// The registry file under `repo`.
@@ -270,12 +285,24 @@ pub fn entries(tests: &Map<String, Value>) -> (Vec<Entry>, Vec<String>) {
             ));
             ok = false;
         }
+        let chrome_only = v.get("chrome_only").map(|_| s("chrome_only"));
+        if chrome_only.as_deref() == Some("") {
+            bad.push(format!("{name}: chrome_only gives no reason"));
+            ok = false;
+        }
+        if chrome_only.is_some() && parsed == Some(Tag::Independent) {
+            bad.push(format!(
+                "{name}: chrome_only is for a layout test, an independent one has no webkit run"
+            ));
+            ok = false;
+        }
         if let (true, Some(tag)) = (ok, parsed) {
             out.push(Entry {
                 name: name.clone(),
                 tag,
                 reason,
                 guards,
+                chrome_only,
             });
         }
     }
@@ -305,7 +332,7 @@ pub fn check(cfg: &Config, tests: &Map<String, Value>, ui: &BTreeSet<String>) ->
 #[must_use]
 pub fn in_run(all: &[Entry], cfg: &Config, run: Run) -> Vec<String> {
     all.iter()
-        .filter(|e| cfg.runs(e.tag).contains(&run))
+        .filter(|e| e.runs(cfg).contains(&run))
         .map(|e| e.name.clone())
         .collect()
 }
@@ -364,7 +391,7 @@ pub fn step(all: &[Entry], entry: &str, what: &str) -> crate::Result<String> {
     Ok(format!("{entry}: {what}"))
 }
 
-/// The runs the test or scenario `name` is in: the runs its tag lists in the registry's config.
+/// The runs the test or scenario `name` is in ([`Entry::runs`]).
 ///
 /// # Errors
 /// `name` is not in the registry.
@@ -373,7 +400,15 @@ pub fn runs_of(cfg: &Config, all: &[Entry], name: &str) -> crate::Result<Vec<Run
         .iter()
         .find(|e| e.name == name)
         .ok_or_else(|| format!("{name:?} is not in {FILE}"))?;
-    Ok(cfg.runs(e.tag).to_vec())
+    Ok(e.runs(cfg))
+}
+
+/// What the probe of `name` notes of the webkit run it has not (`not here: <why>`), in the words
+/// of its registry entry; `None` when it has one, or is not a layout test.
+#[must_use]
+pub fn no_webkit(all: &[Entry], name: &str) -> Option<String> {
+    let e = all.iter().find(|e| e.name == name)?;
+    e.chrome_only.as_ref().map(|why| format!("not here: {why}"))
 }
 
 /// The registry under `repo`, read and checked whole.

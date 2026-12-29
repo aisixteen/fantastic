@@ -6,8 +6,9 @@ test time, so the digest cannot be known without running code.
 
 The fixture gives the AI `reflect` on the root, a `create` line on itself (`py_agent.tools`
 of any id: the agent the model makes has none yet; the line forces its `inherit_env` to `PATH`
-and `HOME`, so the program never gets the run's key), a file agent `bundles` serving `.fantastic/bundles/` (where it writes its program), and the
-human (`user`). No exec agent, no `*` on the root. The task names none of the route.
+and `HOME`, so the program never gets the run's key), a file agent `bundles` serving
+`.fantastic/bundles/` (where it writes its program), and the human (`user`). No exec agent, no
+`*` on the root. The task names none of the route.
 
 The program goes live through `create_agent` with `handler_module` `py_agent.tools`:
 `command` (one word), `args`, `verbs` (`{doc, schema}`), `folder` on the record.

@@ -13,5 +13,5 @@ Two ticking terminals (`c_a`, `c_b`) with the canvas in col view.
 terminals (`_narrow` ids in narrow, the others deleted after their run), the check names carrying the
 run. `wide` (1400 x 900) draws col because it is chosen; `narrow` (390 x 844) because the width forces
 it: there the row of columns scrolls past the page's edge, so the drag starts on the part of `c_b`'s
-head that is on the page, and no sidebar is drawn to wait for. The `webkit` run is not driven here (E88
-drives WebKitGTK).
+head that is on the page, and no sidebar is drawn to wait for. There is no `webkit` run:
+WebKitGTK's driver has no wheel, drag or keys (`chrome_only` in the registry).
