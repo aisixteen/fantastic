@@ -432,8 +432,8 @@ async fn a_record_with_unusable_program_settings_is_refused() {
     let cases = [
         ("command", "command: required"),
         ("folder", "folder: required"),
-        ("exec_bridge_id", "exec_bridge_id: required"),
-        ("file_bridge_id", "file_bridge_id: required"),
+        ("exec_bridge_id", "exec_bridge_id: required — "),
+        ("file_bridge_id", "file_bridge_id: required — "),
         ("verbs", "verbs: required"),
     ];
     for (drop, fragment) in cases {
@@ -446,6 +446,20 @@ async fn a_record_with_unusable_program_settings_is_refused() {
             "{drop}: {r}"
         );
     }
+    // neither bridge named: one refusal says both, and what they are
+    let mut f = rec(good.clone());
+    f.remove("exec_bridge_id");
+    f.remove("file_bridge_id");
+    let r = create_raw(&kernel, "rs_b1", Value::Object(f)).await;
+    let e = r["error"].as_str().unwrap_or_default();
+    assert!(
+        e.contains("exec_bridge_id, file_bridge_id: required — ")
+            && e.contains("exec_bridge.tools")
+            && e.contains("file_bridge.tools")
+            && e.contains("call [result]"),
+        "{r}"
+    );
+    assert!(!kernel.exists("rs_b1"));
     let mut f = good.clone();
     f["verbs"] = json!({});
     let r = create(&kernel, "rs_b1", f).await;
@@ -867,7 +881,7 @@ async fn a_starter_with_a_command_is_refused_at_the_create() {
     delete(&kernel, "py_s4").await;
 }
 
-/// A MISSING `folder` is named, not the program that is there.
+/// A MISSING `folder` is named, not the program that is there: its file agent has none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_missing_folder_is_named_not_the_command() {
     let tmp = TempDir::new().unwrap();
@@ -875,8 +889,12 @@ async fn a_missing_folder_is_named_not_the_command() {
     let gone = tmp.path().join("no_such_dir");
     create(&kernel, "py_gone", fields(&gone, verbs())).await;
     let r = call(&kernel, "py_gone", json!({"type": "echo", "text": "x"})).await;
-    assert_eq!(r["reason"], "transport_error", "{r}");
+    assert_eq!(r["reason"], "not_found", "{r}");
     let e = r["error"].as_str().unwrap_or_default();
+    assert!(
+        e.starts_with("py_gone: py_gone_files refused list: "),
+        "{r}"
+    );
     assert!(e.contains("no_such_dir") && !e.contains("python3"), "{r}");
 }
 
@@ -1470,7 +1488,7 @@ async fn a_command_the_exec_agent_does_not_allow_is_not_started() {
             {"id": "rs_al_exec", "handler_module": fantastic_exec_bridge::HANDLER_MODULE,
              "cwd": "rs_al", "allowed": ["^ls .*"], "shell": false, "inherit_env": ["PATH"],
              "can": {"$parent": {"call": ["result"]}}},
-            {"id": "rs_al_files", "handler_module": fantastic_file::HANDLER_MODULE, "root": "."},
+            {"id": "rs_al_files", "handler_module": fantastic_file::HANDLER_MODULE, "root": ".", "allow": ["."]},
         ]),
     );
     let r = create_raw(&kernel, "rs_al", Value::Object(f)).await;
@@ -1624,10 +1642,8 @@ async fn a_job_done_sent_to_the_exec_agent_does_not_end_the_program() {
     let folder = folder_of(&tmp, "rs_fj", ECHO);
     create(&kernel, "rs_fj", fields(&folder, verbs())).await;
     let pid = echo_pid(&kernel, "rs_fj").await;
-    let job = *run_of(&kernel, &AgentId::from("rs_fj"))
-        .unwrap()
-        .job
-        .borrow();
+    let st = call(&kernel, "rs_fj_exec", json!({"type": "status"})).await;
+    let job = st["jobs"][0]["job_id"].clone();
     let forged = call(
         &kernel,
         "rs_fj_exec",
@@ -1675,4 +1691,207 @@ async fn the_last_walk_of_a_host_stop_answers_the_call_in_flight() {
     assert_eq!(out["reason"], "transport_closed", "{out}");
     assert_eq!(out["error"], "rs_hw: the kernel stopped", "{out}");
     delete(&kernel, "rs_hw").await;
+}
+
+/// Program agent `id` beside its two bridges (`<id>_x`, `<id>_f`), none below another: it
+/// goes through them by the lines `can` alone. Booted once the exec agent may answer it.
+async fn beside(kernel: &Arc<Kernel>, tmp: &TempDir, id: &str, can: Value) {
+    let folder = folder_of(tmp, id, ECHO);
+    let (exec, files) = (format!("{id}_x"), format!("{id}_f"));
+    for made in [
+        json!({"type": "create_agent", "parent_id": "kernel_state", "id": exec, "cwd": id,
+               "handler_module": fantastic_exec_bridge::HANDLER_MODULE,
+               "allowed": [".*"], "inherit_env": ["PATH"]}),
+        json!({"type": "create_agent", "parent_id": "kernel_state", "id": files, "root": ".",
+               "handler_module": fantastic_file::HANDLER_MODULE, "allow": ["."]}),
+    ] {
+        let r = call(kernel, "kernel_state", made).await;
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let mut f = rec(fields(&folder, verbs()));
+    f.remove("inherit_env");
+    f.insert("folder".into(), json!(id));
+    f.insert("exec_bridge_id".into(), json!(exec));
+    f.insert("file_bridge_id".into(), json!(files));
+    f.insert("can".into(), can);
+    let r = create_raw(kernel, id, Value::Object(f)).await;
+    assert_eq!(r["id"], id, "{r}");
+    let line = json!({"type": "update_agent", "id": exec, "can": {id: {"call": ["result"]}}});
+    let r = call(kernel, "kernel_state", line).await;
+    assert!(r.get("error").is_none(), "{r}");
+    wait_for(|| run_of(kernel, &AgentId::from(id)).is_some_and(|r| r.stopped())).await;
+    call(kernel, id, json!({"type": "boot"})).await;
+}
+
+/// Every line a program agent needs on two bridges that are not below it.
+fn all_lines(id: &str) -> Value {
+    json!({
+        format!("{id}_x"): {"call": ["watch", "start", "stop", "status", "tail", "call"]},
+        format!("{id}_f"): {"call": ["list"]},
+    })
+}
+
+/// A `slow` call in flight on `id`, once the program holds it.
+async fn slow_call(kernel: &Arc<Kernel>, id: &'static str) -> tokio::task::JoinHandle<Value> {
+    let k = Arc::clone(kernel);
+    let slow = tokio::spawn(async move { call(&k, id, json!({"type": "slow"})).await });
+    let run = run_of(kernel, &AgentId::from(id)).unwrap();
+    wait_for(|| !run.pending.lock().unwrap().is_empty()).await;
+    slow
+}
+
+/// THE PROGRAM'S JOB CANCELLED ON THE EXEC AGENT (`cancel` of the job) is an end like any
+/// other: the call in flight is answered, and the program agent says it stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancelled_job_answers_the_call_in_flight() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    spawn(&kernel, &tmp, "rs_cj", ECHO, verbs()).await;
+    let pid = echo_pid(&kernel, "rs_cj").await;
+    let slow = slow_call(&kernel, "rs_cj").await;
+    let st = call(&kernel, "rs_cj_exec", json!({"type": "status"})).await;
+    let job = st["jobs"][0]["job_id"].clone();
+    let c = call(&kernel, "kernel", json!({"type": "cancel", "task_id": job})).await;
+    assert_eq!(c["cancelled"], true, "{c}");
+    let out = tokio::time::timeout(Duration::from_secs(10), slow)
+        .await
+        .expect("the call in flight is answered")
+        .unwrap();
+    assert_eq!(out["reason"], "transport_closed", "{out}");
+    assert!(out["error"].as_str().unwrap().contains("exited"), "{out}");
+    assert!(gone(pid).await, "program {pid} still alive after cancel");
+    delete(&kernel, "rs_cj").await;
+}
+
+/// THE EXEC AGENT DELETED WHILE THE PROGRAM RUNS: the program ends with it, the call in
+/// flight is answered and names it, and a boot starts nothing in another way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deleted_exec_agent_ends_the_program_and_says_so() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    beside(&kernel, &tmp, "rs_dx", all_lines("rs_dx")).await;
+    let pid = echo_pid(&kernel, "rs_dx").await;
+    let slow = slow_call(&kernel, "rs_dx").await;
+    delete(&kernel, "rs_dx_x").await;
+    let out = tokio::time::timeout(Duration::from_secs(10), slow)
+        .await
+        .expect("the call in flight is answered")
+        .unwrap();
+    assert_eq!(out["reason"], "transport_closed", "{out}");
+    assert!(out["error"].as_str().unwrap().contains("rs_dx_x"), "{out}");
+    assert!(gone(pid).await, "program {pid} outlives its exec agent");
+    call(&kernel, "rs_dx", json!({"type": "boot"})).await;
+    let out = call(&kernel, "rs_dx", json!({"type": "echo", "text": "x"})).await;
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("rs_dx: rs_dx_x refused start: "),
+        "{out}"
+    );
+    delete(&kernel, "rs_dx").await;
+}
+
+/// THE FILE AGENT DELETED: a program that runs goes on; the next start is refused and names
+/// it, and nothing is started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_file_agent_refuses_the_start() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    beside(&kernel, &tmp, "rs_df", all_lines("rs_df")).await;
+    let pid = echo_pid(&kernel, "rs_df").await;
+    delete(&kernel, "rs_df_f").await;
+    assert_eq!(echo_pid(&kernel, "rs_df").await, pid);
+    let a = kernel.resolve_target("rs_df").unwrap();
+    fantastic_kernel::test_support::bookkeeping(&kernel, &a, json!({"type": "shutdown"})).await;
+    assert!(gone(pid).await);
+    call(&kernel, "rs_df", json!({"type": "boot"})).await;
+    let out = call(&kernel, "rs_df", json!({"type": "echo", "text": "x"})).await;
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("rs_df: rs_df_f refused list: "),
+        "{out}"
+    );
+    let st = call(&kernel, "rs_df_x", json!({"type": "status"})).await;
+    let live = |j: &Value| j["status"] == "running";
+    assert!(!st["jobs"].as_array().unwrap().iter().any(live), "{st}");
+    delete(&kernel, "rs_df").await;
+}
+
+/// A LINE THE RUN NEEDS IS MISSING: the start is refused before anything runs and names the
+/// verbs, so no program runs that could not be stopped, or whose end would not be known.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_line_on_a_bridge_is_named_before_the_start() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let can = json!({"rs_ln_x": {"call": ["watch", "start", "call"]},
+                     "rs_ln_f": {"call": ["list"]}});
+    beside(&kernel, &tmp, "rs_ln", can).await;
+    let out = call(&kernel, "rs_ln", json!({"type": "echo", "text": "x"})).await;
+    assert_eq!(out["reason"], "unauthorized", "{out}");
+    assert_eq!(
+        out["error"],
+        "rs_ln: it may not call stop, status, tail on rs_ln_x — its `can` needs rs_ln_x: \
+         call [stop, status, tail]",
+        "{out}"
+    );
+    let st = call(&kernel, "rs_ln_x", json!({"type": "status"})).await;
+    assert_eq!(st["jobs"], json!([]), "{st}");
+    delete(&kernel, "rs_ln").await;
+}
+
+/// THE RECORD NAMES ANOTHER EXEC AGENT WHILE THE PROGRAM RUNS: the program still answers its
+/// calls, as the exec agent that runs it; the new one counts from the next start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_running_program_answers_after_the_record_names_another_exec_agent() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    spawn(&kernel, &tmp, "rs_mv", ECHO, verbs()).await;
+    let pid = echo_pid(&kernel, "rs_mv").await;
+    let r = call(
+        &kernel,
+        "kernel_state",
+        json!({"type": "update_agent", "id": "rs_mv", "exec_bridge_id": "elsewhere"}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(echo_pid(&kernel, "rs_mv").await, pid);
+    delete(&kernel, "rs_mv").await;
+}
+
+/// DELETED WHILE ITS START IS ON THE WAY to an exec agent that stays: no program is left
+/// running there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_deleted_while_it_starts_leaves_no_program() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    beside(&kernel, &tmp, "rs_ds", all_lines("rs_ds")).await;
+    echo_pid(&kernel, "rs_ds").await;
+    let id = AgentId::from("rs_ds");
+    let meta = kernel.resolve_target("rs_ds").unwrap().record().meta;
+    for pause in 0..12u64 {
+        delete(&kernel, "rs_ds").await;
+        assert!(run_of(&kernel, &id).is_none());
+        let r = create_raw(&kernel, "rs_ds", Value::Object(meta.clone())).await;
+        assert_eq!(r["id"], "rs_ds", "{r}");
+        // the delete took the exec agent's line on this id with it
+        let line = json!({"type": "update_agent", "id": "rs_ds_x", "can": {"rs_ds": {"call": ["result"]}}});
+        call(&kernel, "kernel_state", line).await;
+        wait_for(|| run_of(&kernel, &id).is_some_and(|r| r.stopped())).await;
+        call(&kernel, "rs_ds", json!({"type": "boot"})).await;
+        tokio::time::sleep(Duration::from_millis(pause * 2)).await;
+    }
+    delete(&kernel, "rs_ds").await;
+    let mut st = Value::Null;
+    for _ in 0..100 {
+        st = call(&kernel, "rs_ds_x", json!({"type": "status"})).await;
+        let jobs = st["jobs"].as_array().unwrap();
+        if jobs.iter().all(|j| j["exit_code"].is_i64()) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("a program outlives its deleted agent: {st}");
 }

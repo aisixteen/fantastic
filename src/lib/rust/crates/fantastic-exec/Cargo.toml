@@ -4,7 +4,7 @@ name = "fantastic-exec"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The process machinery of the io family: spawning a command with a control socket, the job table and its pump, PTY jobs, output tail and monitors, mail declared by a running program, and the control-socket relay. The exec bridge and py_agent are bundles built on it."
+description = "The process machinery of the io family: spawning a command with a control socket, the job table and its pump, PTY jobs, output tail and monitors, mail declared by a running program, and the control-socket relay. The exec bridge is the bundle built on it."
 
 [dependencies]
 fantastic-bundle = { path = "../fantastic-bundle" }

@@ -193,7 +193,7 @@ pub fn is_executable(full: &Path) -> bool {
 /// 1)` does. Windows has no signal numbers to negate.
 pub const KILLED_EXIT_CODE: i32 = 1;
 
-/// A spawned job — the part of tokio's `Child` this crate (and `py_agent`) uses,
+/// A spawned job — the part of tokio's `Child` this crate uses,
 /// over the job's process handle.
 pub struct Child {
     /// A pipe job's stdout; `None` for a PTY job, whose output is the terminal's.

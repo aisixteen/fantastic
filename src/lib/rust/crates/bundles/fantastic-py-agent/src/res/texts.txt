@@ -28,11 +28,8 @@ verbs: {verbs} — answered by the kernel; name the program's verbs otherwise
 @@ not_started
 not started
 
-@@ exec_required
-exec_bridge_id: required — the exec agent that runs the program
-
-@@ files_required
-file_bridge_id: required — the file agent that serves `folder`
+@@ bridges_required
+{missing}: required — a program agent names the two agents it goes through: `exec_bridge_id`, an `exec_bridge.tools` agent that runs the program, and `file_bridge_id`, a `file_bridge.tools` agent that serves `folder`. Make all three with one `create_agent` of the kernel, the two in its `agents`: the exec agent with `cwd` (the program's folder), `allowed`, `inherit_env` and a `can` line on this agent's id: call [result]; the file agent with `root`
 
 @@ bridge_refused
 {name}: {bridge} refused {verb}: {error}
@@ -40,11 +37,17 @@ file_bridge_id: required — the file agent that serves `folder`
 @@ exec_taken
 {name}: {exec} already runs the program of {other} — one exec agent runs one program
 
+@@ no_line
+{name}: it may not call {verbs} on {bridge} — its `can` needs {bridge}: call [{verbs}]
+
+@@ exec_gone
+{id}: {exec}, the exec agent that ran its program, was deleted
+
 @@ no_result_line
 {name}: {exec} holds no line to answer it — its `can` needs {name}: call [result]
 
 @@ result_sender
-{name}: result is taken only from {exec}, the exec agent its record names
+{name}: result is taken only from {exec}, the exec agent that runs its program
 
 @@ serves_mismatch
 {name}: the program serves {got} but the record declares {declared} — they must match
@@ -81,3 +84,6 @@ starter: leave out `command` — at the agent's first boot the starter writes it
 
 @@ stopped_default
 the kernel stopped
+
+@@ unsettled
+{target}: the call never settled

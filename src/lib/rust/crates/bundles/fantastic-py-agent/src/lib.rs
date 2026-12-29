@@ -38,9 +38,10 @@ use async_trait::async_trait;
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
-    refusal, refusal_hint, BAD_ARG, MISSING_ARG, TRANSPORT_CLOSED, TRANSPORT_ERROR, UNAUTHORIZED,
+    refusal, refusal_hint, BAD_ARG, MISSING_ARG, NOT_FOUND, TRANSPORT_CLOSED, TRANSPORT_ERROR,
+    UNAUTHORIZED,
 };
-use fantastic_kernel::{AgentId, Item, Kernel, Outcome, Status, TaskId};
+use fantastic_kernel::{AgentId, Item, Kernel, Outcome, Status, SubscriberToken, TaskId};
 use fantastic_kernel::{DynVerb, Verb};
 use serde_json::{json, Map, Value};
 use tokio::sync::{oneshot, watch};
@@ -109,11 +110,20 @@ pub(crate) fn places(meta: &Map<String, Value>) -> Result<(String, String, Strin
             .map(str::to_string)
             .ok_or_else(|| TEXTS.text(missing).to_string())
     };
-    Ok((
-        field("folder", "folder_required")?,
-        field("exec_bridge_id", "exec_required")?,
-        field("file_bridge_id", "files_required")?,
-    ))
+    let folder = field("folder", "folder_required")?;
+    // both bridges in one refusal: it names each field that is missing
+    let named = |name: &str| text_of(meta, name).map(str::to_string);
+    match (named("exec_bridge_id"), named("file_bridge_id")) {
+        (Some(exec), Some(files)) => Ok((folder, exec, files)),
+        (exec, files) => {
+            let missing: Vec<&str> = [("exec_bridge_id", exec), ("file_bridge_id", files)]
+                .iter()
+                .filter(|(_, has)| has.is_none())
+                .map(|(name, _)| *name)
+                .collect();
+            Err(TEXTS.render("bridges_required", &[("missing", &missing.join(", "))]))
+        }
+    }
 }
 
 /// The program's settings as an agent's own record states them.
@@ -198,6 +208,19 @@ impl Phase {
     }
 }
 
+/// The exec agent's job a run's program is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Job {
+    /// Its `start` was not sent.
+    Unasked,
+    /// Its `start` is on the way: a job may come of it.
+    Asked,
+    /// The job's id, as `start` answered it.
+    Is(i64),
+    /// `start` was refused: there is no job.
+    Refused,
+}
+
 /// One instance's running program.
 struct Run {
     phase: watch::Sender<Phase>,
@@ -208,8 +231,8 @@ struct Run {
     rid: AtomicU64,
     /// The exec agent that runs the program: `result` is taken from it alone.
     exec: Mutex<String>,
-    /// The exec agent's job the program is, once its `start` answered.
-    job: watch::Sender<Option<i64>>,
+    /// The exec agent's job the program is.
+    job: watch::Sender<Job>,
     task_ids: Mutex<HashSet<i64>>,
     /// The last [`STDERR_TAIL`] chars of the program's stderr, asked of the exec agent
     /// once the program exited (its exit settles at once, with no wait for them, #1267)
@@ -228,7 +251,7 @@ impl Run {
             pending: Mutex::new(HashMap::new()),
             rid: AtomicU64::new(0),
             exec: Mutex::new(String::new()),
-            job: watch::Sender::new(None),
+            job: watch::Sender::new(Job::Unasked),
             task_ids: Mutex::new(HashSet::new()),
             stderr: watch::Sender::new(String::new()),
             started: Instant::now(),
@@ -371,7 +394,7 @@ pub(crate) async fn ask(kernel: &Arc<Kernel>, target: &str, payload: Value) -> O
             Status::Errored,
             refusal(
                 TRANSPORT_CLOSED,
-                format!("{target}: the call never settled"),
+                TEXTS.render("unsettled", &[("target", target)]),
             ),
         )
     })
@@ -485,27 +508,8 @@ async fn launch(
     }
     let spec =
         Spec::of(&record).map_err(|e| refusal(MISSING_ARG, format!("{}: {e}", id.as_str())))?;
-    // ONE EXEC AGENT RUNS ONE PROGRAM: its declared mail verb and its inbox are one each
-    let other = runs(kernel)
-        .lock()
-        .expect("py_agent runs")
-        .iter()
-        .find(|(name, r)| name.as_str() != id.as_str() && !r.stopped() && r.exec() == spec.exec)
-        .map(|(name, _)| name.clone());
-    if let Some(other) = other {
-        return Err(refusal(
-            BAD_ARG,
-            TEXTS.render(
-                "exec_taken",
-                &[
-                    ("name", id.as_str()),
-                    ("exec", &spec.exec),
-                    ("other", &other),
-                ],
-            ),
-        ));
-    }
-    *run.exec.lock().expect("exec") = spec.exec.clone();
+    take_exec(kernel, id, run, &spec.exec)?;
+    may_run(kernel, id, &record, &spec).await?;
     let exec = AgentId::from(spec.exec.as_str());
     // THE READER REGISTERS FIRST, and the watch is there before the program starts: its
     // `hello`, its events and the job's end all come on the exec agent's inbox
@@ -515,19 +519,7 @@ async fn launch(
         kernel.remove_inbox(&proxy);
         return Err(bridge_refused(id, &spec.exec, "watch", &denied));
     }
-    // the program answers as its exec agent: with no `result` line there, no call of this
-    // agent would ever be answered
-    if kernel.resolve_target(&spec.exec).is_some() && !kernel.may_call(&exec, "result", id) {
-        kernel.unwatch(&exec, &proxy).await;
-        kernel.remove_inbox(&proxy);
-        return Err(refusal(
-            UNAUTHORIZED,
-            TEXTS.render(
-                "no_result_line",
-                &[("name", id.as_str()), ("exec", &spec.exec)],
-            ),
-        ));
-    }
+    let gone = Gone::of(kernel, &exec);
     let declared: HashSet<String> = spec.verbs.keys().cloned().collect();
     let task = kernel.spawn_task(
         id,
@@ -538,27 +530,154 @@ async fn launch(
             Arc::clone(run),
             rx,
             proxy,
+            gone,
             declared,
             Arc::clone(cache),
         ),
     );
     run.task_ids.lock().expect("task ids").insert(task.0);
-    let started = ask(
-        kernel,
-        &spec.exec,
-        json!({"type": "start", "command": spec.argv[0], "args": &spec.argv[1..]}),
-    )
-    .await
-    .result;
-    let Some(job) = started.get("job_id").and_then(Value::as_i64) else {
+    run.job.send_replace(Job::Asked);
+    let (tx, rx) = oneshot::channel();
+    let (k, r, to) = (Arc::clone(kernel), Arc::clone(run), spec.exec.clone());
+    kernel
+        .call_then(
+            Item::new(
+                exec,
+                json!({"type": "start", "command": spec.argv[0], "args": &spec.argv[1..]}),
+            ),
+            move |out| async move {
+                let job = out.result.get("job_id").and_then(Value::as_i64);
+                // the job is told first, then the phase read; a stop sets the phase first,
+                // then reads the job ([`halt`]): one of the two sees the other
+                r.job.send_replace(job.map_or(Job::Refused, Job::Is));
+                if let (Some(job), true) = (job, r.stopped()) {
+                    tell(&k, &to, json!({"type": "stop", "job_id": job})).await;
+                }
+                let _ = tx.send(out.result);
+            },
+        )
+        .await;
+    let started = rx.await.unwrap_or(Value::Null);
+    if started.get("job_id").and_then(Value::as_i64).is_none() {
         return Err(bridge_refused(id, &spec.exec, "start", &started));
-    };
-    run.job.send_replace(Some(job));
-    // stopped while its start was on the way (a delete, a shutdown): the job goes too
-    if run.stopped() {
-        tell(kernel, &spec.exec, json!({"type": "stop", "job_id": job})).await;
     }
     Ok(())
+}
+
+/// ONE EXEC AGENT RUNS ONE PROGRAM (its declared mail verb and its inbox are one each):
+/// `run` takes `exec`, unless the program of another agent runs there. The look and the
+/// taking are one step, so of two starts at once one is refused.
+fn take_exec(kernel: &Kernel, id: &AgentId, run: &Run, exec: &str) -> Result<(), Value> {
+    let map = runs(kernel);
+    let map = map.lock().expect("py_agent runs");
+    let other = map
+        .iter()
+        .find(|(name, r)| name.as_str() != id.as_str() && !r.stopped() && r.exec() == exec);
+    if let Some((other, _)) = other {
+        let of = [("name", id.as_str()), ("exec", exec), ("other", other)];
+        return Err(refusal(BAD_ARG, TEXTS.render("exec_taken", &of)));
+    }
+    *run.exec.lock().expect("exec") = exec.to_string();
+    Ok(())
+}
+
+/// What this agent calls on its exec agent beside `start`: without one of them its program
+/// could not be called, stopped, or known to have ended.
+const EXEC_VERBS: [&str; 5] = ["watch", "stop", "status", "tail", MAIL_VERB];
+/// What this agent calls on its file agent to draw its renderer.
+const RENDERER_VERBS: [&str; 4] = ["read_stream", "watch", "watch_path", "unwatch_path"];
+
+/// Refused when this agent may not call each of `verbs` on `bridge`: it names them.
+fn holds_lines(
+    kernel: &Kernel,
+    id: &AgentId,
+    bridge: &AgentId,
+    verbs: &[&str],
+) -> Result<(), Value> {
+    let missing: Vec<&str> = verbs
+        .iter()
+        .copied()
+        .filter(|v| !kernel.may_call(id, v, bridge))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(refusal(
+        UNAUTHORIZED,
+        TEXTS.render(
+            "no_line",
+            &[
+                ("name", id.as_str()),
+                ("bridge", bridge.as_str()),
+                ("verbs", &missing.join(", ")),
+            ],
+        ),
+    ))
+}
+
+/// BEFORE ANYTHING STARTS: both bridges are there and every line the run needs is held, or
+/// the refusal that names what is missing. An exec agent this agent may not `start` on (one
+/// that is not there too) is left to that call: its refusal is the kernel's own answer.
+async fn may_run(
+    kernel: &Arc<Kernel>,
+    id: &AgentId,
+    record: &Map<String, Value>,
+    spec: &Spec,
+) -> Result<(), Value> {
+    let exec = AgentId::from(spec.exec.as_str());
+    if !kernel.may_call(id, "start", &exec) {
+        return Ok(());
+    }
+    holds_lines(kernel, id, &exec, &EXEC_VERBS)?;
+    // the program answers as its exec agent: with no `result` line there, no call of this
+    // agent would ever be answered
+    if !kernel.may_call(&exec, "result", id) {
+        let of = [("name", id.as_str()), ("exec", exec.as_str())];
+        return Err(refusal(UNAUTHORIZED, TEXTS.render("no_result_line", &of)));
+    }
+    let (folder, _, files) =
+        places(record).map_err(|e| refusal(MISSING_ARG, format!("{}: {e}", id.as_str())))?;
+    let listed = ask(kernel, &files, json!({"type": "list", "path": folder}))
+        .await
+        .result;
+    if fantastic_kernel::is_refused(&listed) {
+        return Err(bridge_refused(id, &files, "list", &listed));
+    }
+    if text_of(record, "renderer").is_some() {
+        holds_lines(kernel, id, &AgentId::from(files.as_str()), &RENDERER_VERBS)?;
+    }
+    Ok(())
+}
+
+/// Told when an agent is deleted: what an exec agent emits after that reaches nobody, the
+/// end of its job included.
+struct Gone {
+    kernel: Arc<Kernel>,
+    token: SubscriberToken,
+    told: watch::Receiver<bool>,
+}
+
+impl Gone {
+    fn of(kernel: &Arc<Kernel>, id: &AgentId) -> Self {
+        let (tx, told) = watch::channel(false);
+        let of = id.as_str().to_string();
+        let token = kernel.add_lifecycle_subscriber(Arc::new(move |ev: &Value, _| {
+            if ev["kind"] == "removed" && ev["agent_id"] == of.as_str() {
+                tx.send_replace(true);
+            }
+        }));
+        Self {
+            kernel: Arc::clone(kernel),
+            token,
+            told,
+        }
+    }
+}
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        self.kernel.remove_state_subscriber(self.token);
+    }
 }
 
 /// The run's job id once the exec agent's `start` answered; `None` when the run stopped
@@ -567,24 +686,55 @@ async fn job_of(run: &Run) -> Option<i64> {
     let mut job = run.job.subscribe();
     let mut phase = run.phase.subscribe();
     tokio::select! {
-        j = job.wait_for(Option::is_some) => j.ok().and_then(|j| *j),
+        j = job.wait_for(|j| matches!(j, Job::Is(_))) => match j.ok().map(|j| *j) {
+            Some(Job::Is(id)) => Some(id),
+            _ => None,
+        },
         _ = phase.wait_for(|p| *p == Phase::Stopped) => None,
     }
+}
+
+/// Did the job end, by what its exec agent's `status` answered: its exit code (`None`
+/// inside when there is none to tell). A job that still runs, or a refusal that says
+/// nothing of the job, is no end; one its exec agent no longer lists has ended.
+fn ended(status: &Value) -> Option<Option<i32>> {
+    if status.get("reason").and_then(Value::as_str) == Some(NOT_FOUND) {
+        return Some(None);
+    }
+    let job = status.pointer("/jobs/0")?;
+    if let Some(code) = job.get("exit_code").and_then(Value::as_i64) {
+        return Some(i32::try_from(code).ok());
+    }
+    let live = matches!(
+        job.get("status").and_then(Value::as_str),
+        None | Some("running" | "stopping")
+    );
+    (!live).then_some(None)
+}
+
+/// How a run's program ended on its own.
+enum End {
+    /// Its job ended: the job, and its exit code.
+    Exited(i64, Option<i32>),
+    /// Its exec agent was deleted, and its job with it.
+    ExecGone,
 }
 
 /// THE PROGRAM'S SIDE OF A RUN, read off the exec agent's inbox until the run stops or
 /// its job ends: the program's `hello` (its verbs must be the record's), what it emits
 /// (`{type: "event", payload}`, emitted again on this agent) and the job's `job_done`.
 /// Everything else on that inbox (the calls made to the exec agent, its own telemetry)
-/// is not the program's. A `job_done` is taken only when the exec agent's `tail` says the
-/// job no longer runs. A job that ended on its own stops the run, settles its calls,
-/// and is started again when the record says so ([`respawn`]).
+/// is not the program's. A `job_done` is taken only when the exec agent's `status` says the
+/// job ended ([`ended`]). A job that ended on its own, or whose exec agent was deleted,
+/// stops the run, settles its calls, and is started again when the record says so
+/// ([`respawn`]).
 async fn relay(
     kernel: Arc<Kernel>,
     me: AgentId,
     run: Arc<Run>,
     mut rx: fantastic_kernel::inbox::InboxReceiver,
     proxy: AgentId,
+    mut gone: Gone,
     declared: HashSet<String>,
     cache: Arc<redraw::Renderers>,
 ) {
@@ -593,6 +743,7 @@ async fn relay(
     let exited = loop {
         let item = tokio::select! {
             _ = phase.wait_for(|p| *p == Phase::Stopped) => break None,
+            _ = gone.told.wait_for(|g| *g) => break Some(End::ExecGone),
             item = rx.recv() => item,
         };
         let Some(item) = item else { break None };
@@ -606,20 +757,12 @@ async fn relay(
                 }
                 // THE EXEC AGENT SAYS WHETHER THE JOB ENDED: a watcher is also shown the
                 // calls made to the agent it watches, so a `job_done` here may be a call
-                // someone made to the exec agent, not its own word. Its `tail` names the
-                // job's state; one that still runs has not ended.
-                let state = ask(
-                    &kernel,
-                    &exec,
-                    json!({"type": "tail", "job_id": job, "lines": 1}),
-                )
-                .await
-                .result;
-                if state.get("status").and_then(Value::as_str) == Some("running") {
+                // someone made to the exec agent, not its own word.
+                let said = ask(&kernel, &exec, json!({"type": "status", "job_id": job})).await;
+                let Some(code) = ended(&said.result) else {
                     continue;
-                }
-                let code = item.payload.get("exit_code").and_then(Value::as_i64);
-                break Some((job, code.map(|c| c as i32)));
+                };
+                break Some(End::Exited(job, code));
             }
             Some("hello") if *run.phase.borrow() == Phase::Starting => {
                 if let Err(why) = hello(&me, &declared, &item.payload) {
@@ -647,13 +790,21 @@ async fn relay(
     };
     kernel.unwatch(&AgentId::from(exec.as_str()), &proxy).await;
     kernel.remove_inbox(&proxy);
-    let Some((job, code)) = exited else { return };
+    drop(gone);
+    let (job, code, why) = match exited {
+        None => return,
+        Some(End::Exited(job, code)) => {
+            let shown = code.map_or_else(|| "None".to_string(), |c| c.to_string());
+            let of = [("id", me.as_str()), ("code", shown.as_str())];
+            (Some(job), code, TEXTS.render("exited", &of))
+        }
+        Some(End::ExecGone) => {
+            let of = [("id", me.as_str()), ("exec", exec.as_str())];
+            (None, None, TEXTS.render("exec_gone", &of))
+        }
+    };
     *run.code.lock().expect("code") = code;
-    let shown = code.map_or_else(|| "None".to_string(), |c| c.to_string());
-    if !stop_run(
-        &run,
-        TEXTS.render("exited", &[("id", me.as_str()), ("code", &shown)]),
-    ) {
+    if !stop_run(&run, why) {
         return;
     }
     kernel
@@ -662,31 +813,40 @@ async fn relay(
             json!({"type": "status", "phase": "stopped", "reason": "exited", "code": code}),
         )
         .await;
-    // why it died: the end of what it wrote to stderr, as its exec agent kept it
+    if let Some(job) = job {
+        keep_stderr(&kernel, &run, &exec, job).await;
+    }
+    respawn(&kernel, &me, &run, &cache).await;
+}
+
+/// Why the program died: the end of what it wrote to stderr, as its exec agent kept it.
+async fn keep_stderr(kernel: &Arc<Kernel>, run: &Run, exec: &str, job: i64) {
     let tail = ask(
-        &kernel,
-        &exec,
+        kernel,
+        exec,
         json!({"type": "tail", "job_id": job, "lines": STDERR_LINES, "stream": "stderr"}),
     )
     .await
     .result;
-    if let Some(lines) = tail.get("lines").and_then(Value::as_array) {
-        let mut text = String::new();
-        for l in lines {
-            if let Some(line) = l.get("line").and_then(Value::as_str) {
-                text.push_str(line);
-                text.push('\n');
-            }
-        }
-        let extra = text.chars().count().saturating_sub(STDERR_TAIL);
-        if extra > 0 {
-            text = text.chars().skip(extra).collect();
-        }
-        if !text.is_empty() {
-            run.stderr.send_replace(text);
+    let mut text = String::new();
+    for l in tail
+        .get("lines")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(line) = l.get("line").and_then(Value::as_str) {
+            text.push_str(line);
+            text.push('\n');
         }
     }
-    respawn(&kernel, &me, &run, &cache).await;
+    let extra = text.chars().count().saturating_sub(STDERR_TAIL);
+    if extra > 0 {
+        text = text.chars().skip(extra).collect();
+    }
+    if !text.is_empty() {
+        run.stderr.send_replace(text);
+    }
 }
 
 /// The program's `hello`: the verbs it serves must be the record's. `Err` is the text the
@@ -749,7 +909,7 @@ async fn halt(kernel: &Arc<Kernel>, run: &Run, why: String) {
         return;
     }
     let job = *run.job.borrow();
-    if let Some(job) = job {
+    if let Job::Is(job) = job {
         tell(kernel, &run.exec(), json!({"type": "stop", "job_id": job})).await;
     }
 }
@@ -826,9 +986,12 @@ impl PyAgentBundle {
             return Value::Null;
         };
         let (k, me, cache) = (Arc::clone(kernel), id.clone(), Arc::clone(&self.renderers));
-        kernel.spawn_task(id, "boot", async move {
-            go(&me, &k, &run, &cache).await;
+        let this = Arc::clone(&run);
+        let task = kernel.spawn_task(id, "boot", async move {
+            go(&me, &k, &this, &cache).await;
         });
+        // a start that is cancelled stops the run: a call would wait for it for ever
+        run.task_ids.lock().expect("task ids").insert(task.0);
         Value::Null
     }
 
@@ -901,20 +1064,22 @@ impl PyAgentBundle {
     }
 
     /// `result {rid, result}`: the program's answer to the call `rid`, taken only from the
-    /// exec agent the record names. An answer no call waits for (it timed out, the run
-    /// stopped) is dropped.
+    /// exec agent that runs it (with no program running, the one the record names). An
+    /// answer no call waits for (it timed out, the run stopped) is dropped.
     fn result(&self, id: &AgentId, kernel: &Arc<Kernel>, a: verbs::Answer) -> Value {
+        let run = run_of(kernel, id).filter(|r| !r.stopped());
         let record = record_of(kernel, id);
-        let exec = text_of(&record, "exec_bridge_id").unwrap_or_default();
+        let named = || text_of(&record, "exec_bridge_id").unwrap_or_default();
+        let exec = run.as_ref().map(|r| r.exec()).filter(|e| !e.is_empty());
+        let exec = exec.unwrap_or_else(|| named().to_string());
         let from = fantastic_kernel::current_origin();
-        if exec.is_empty() || from.as_ref().map(AgentId::as_str) != Some(exec) {
+        if exec.is_empty() || from.as_ref().map(AgentId::as_str) != Some(exec.as_str()) {
             return refusal(
                 UNAUTHORIZED,
-                TEXTS.render("result_sender", &[("name", id.as_str()), ("exec", exec)]),
+                TEXTS.render("result_sender", &[("name", id.as_str()), ("exec", &exec)]),
             );
         }
-        let waiting =
-            run_of(kernel, id).and_then(|r| r.pending.lock().expect("pending").remove(&a.rid));
+        let waiting = run.and_then(|r| r.pending.lock().expect("pending").remove(&a.rid));
         if let Some(tx) = waiting {
             let _ = tx.send(a.result);
         }
@@ -1029,6 +1194,17 @@ impl Handler for PyAgentBundle {
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         halt_by_id(kernel, agent_id, format!("{}: deleted", agent_id.as_str())).await;
+        // a job whose `start` is still on the way is stopped before this agent is gone:
+        // nobody would stop it after that
+        if let Some(run) = run_of(kernel, agent_id) {
+            let mut job = run.job.subscribe();
+            if *job.borrow() == Job::Asked {
+                let job = job.wait_for(|j| *j != Job::Asked).await.map(|j| *j);
+                if let Ok(Job::Is(job)) = job {
+                    tell(kernel, &run.exec(), json!({"type": "stop", "job_id": job})).await;
+                }
+            }
+        }
         redraw::forget(agent_id, kernel);
         // an agent created again under this id starts with no run and no backoff
         runs(kernel)

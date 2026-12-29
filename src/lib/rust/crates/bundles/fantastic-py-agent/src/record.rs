@@ -42,10 +42,10 @@ pub struct Record {
     /// The program's folder, a path under the file agent's root: where `renderer` is read and a starter's files go.
     #[schemars(length(min = 1))]
     pub folder: Option<String>,
-    /// The exec agent that runs the program, and no other: its `cwd` (the same folder as `folder`), `allowed`, `env` and `inherit_env` are the program's.
+    /// The exec agent that runs the program, and no other: its `cwd` (the same folder as `folder`), `allowed`, `env` and `inherit_env` are the program's, and the program calls other agents as it, by its `can`. Its `can` holds this agent's id: call [result]. One that is not below this agent needs a line here: call [watch, start, stop, status, tail, call].
     #[schemars(length(min = 1))]
     pub exec_bridge_id: Option<String>,
-    /// The file agent that serves `folder`.
+    /// The file agent that serves `folder`. One that is not below this agent needs a line here: call [list, read_stream, watch, watch_path, unwatch_path], and with a `starter` also mkdir and write.
     #[schemars(length(min = 1))]
     pub file_bridge_id: Option<String>,
     /// Start the program again when it exits on its own (not when the agent is deleted or the

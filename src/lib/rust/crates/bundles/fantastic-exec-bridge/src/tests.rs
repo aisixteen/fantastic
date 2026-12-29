@@ -1617,7 +1617,6 @@ fn wire(
             TaskId(job_id),
             Arc::clone(kernel),
             Arc::clone(&stop),
-            None,
             crate::mail::is_mail,
         ),
     ));
@@ -1967,6 +1966,13 @@ async fn a_cancelled_job_finalises_to_stopped_and_clear_removes_it() {
     // The job's id IS its task id: `cancel` takes it as it is.
     let job_id = TaskId(r["job_id"].as_i64().expect("job_id"));
     let task_id = job_id.get();
+    let watcher = AgentId::from("_t_cancelled");
+    let mut told = kernel.ensure_inbox(&watcher);
+    assert!(
+        fantastic_kernel::send::as_operator(kernel.watch(&a, watcher))
+            .await
+            .is_none()
+    );
     let c = fantastic_kernel::test_support::send_settled(
         &kernel,
         vec![Item::new(
@@ -1991,6 +1997,21 @@ async fn a_cancelled_job_finalises_to_stopped_and_clear_removes_it() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    // whoever watches hears its end, as of any other job
+    let done = loop {
+        let item = tokio::time::timeout(Duration::from_secs(5), told.recv())
+            .await
+            .expect("a cancelled job's `job_done`")
+            .expect("the inbox is open");
+        if item.payload["type"] == "job_done" {
+            break item.payload;
+        }
+    };
+    assert_eq!(
+        (&done["job_id"], &done["ok"]),
+        (&json!(task_id), &json!(false)),
+        "{done}"
+    );
     let cleared = fantastic_kernel::test_support::send_settled(
         &kernel,
         vec![Item::new(a.clone(), json!({"type": "clear"}))],

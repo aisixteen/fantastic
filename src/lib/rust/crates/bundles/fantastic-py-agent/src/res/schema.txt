@@ -17,10 +17,10 @@ The ES module the page mounts, relative to `folder`.
 The program's folder, a path under the file agent's root: where `renderer` is read and a starter's files go.
 
 @@ record.Record.exec_bridge_id
-The exec agent that runs the program, and no other: its `cwd` (the same folder as `folder`), `allowed`, `env` and `inherit_env` are the program's.
+The exec agent that runs the program, and no other: its `cwd` (the same folder as `folder`), `allowed`, `env` and `inherit_env` are the program's, and the program calls other agents as it, by its `can`. Its `can` holds this agent's id: call [result]. One that is not below this agent needs a line here: call [watch, start, stop, status, tail, call].
 
 @@ record.Record.file_bridge_id
-The file agent that serves `folder`.
+The file agent that serves `folder`. One that is not below this agent needs a line here: call [list, read_stream, watch, watch_path, unwatch_path], and with a `starter` also mkdir and write.
 
 @@ record.Record.restart
 Start the program again when it exits on its own (not when the agent is deleted or the kernel stops), after a backoff: 1 s, doubling to 60 s while it keeps exiting within a minute of its start. Absent or false: nothing respawns.
