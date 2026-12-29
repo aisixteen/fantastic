@@ -174,6 +174,12 @@ export function cmScrolled(m, top, height, client) {
   if (height - top - client < END_PX) m.following = true;
   else if (up) m.following = false;
 }
+// The reader opened or closed something in the view: nothing moves, and it follows only where that
+// leaves the end in view.
+export function cmStay(m, top, height, client) {
+  m.scroll = top;
+  m.following = height - top - client < END_PX;
+}
 export function cmFollow(m) { m.following = true; }
 // the "down" control is offered while the reader is not at the last message
 export function cmDownShown(m) { return !m.following; }

@@ -831,6 +831,8 @@ export class ChatVM extends ViewModel {
   // this session's answered cards, kept over a redraw; the ones answered here
   #shown = {};
   #answered = [];
+  // the last call heard to end, by its send id: a status read before its end says it still runs
+  #ended = "";
   #heldRe = {};
   // the view's own errors and warnings, in no stored row: a redraw keeps them until the person sends again
   #told = [];
@@ -1010,6 +1012,8 @@ export class ChatVM extends ViewModel {
         if (this.disposed || !snap || typeof snap !== "object" || typeof snap.error === "string") return;
         const m = this.model;
         const cur = snap.current && typeof snap.current === "object" ? snap.current : null;
+        // answered after that call's end was told: its end asked for another read
+        if (cur && this.#ended !== "" && str(cur, "send_id") === this.#ended) return;
         m.running = cur !== null;
         this.#runs(cur ? cur.started_at : 0);
         if (!m.inflight && cur && cur.is_mine === true) m.inflight = { sendId: str(cur, "send_id") };
@@ -1090,6 +1094,7 @@ export class ChatVM extends ViewModel {
         else if (ph !== "retrying") this.#pass = sid;
         else this.st.cmRetry(m, det);
         // another agent's reply refused while a pass runs (`error`) ends no pass
+        if (endsCall(ph) && sid && str(det, "reason") !== "error") this.#ended = sid;
         if (!endsCall(ph)) this.#runs(det.started_at);
         else if (str(det, "reason") !== "error") this.#runs(0);
         if (!this.#mine(p)) {
@@ -1255,13 +1260,19 @@ export class ChatVM extends ViewModel {
     this.#call({ type: "send", text: text, client_id: this.me, re: re }).then((r) => {
       if (this.disposed) return;
       if (r && typeof r.error === "string") {
+        // another screen's answer came first: the card goes with its question, and a line says so
+        const late = r.reason === "not_found" && r.arg === "re";
         batch(() => {
-          e.status.value = "✕ " + r.error;
+          e.status.value = late ? "" : "✕ " + r.error;
           e.state.value = "open";
         });
         const i = this.#answered.indexOf(e);
         if (i >= 0) this.#answered.splice(i, 1);
         delete this.#heldRe[re];
+        if (late) {
+          this.#notice("✕ already answered elsewhere: your answer “" + shownAs + "” was not taken", "warn");
+          this.#inquiries();
+        }
         return;
       }
       batch(() => {
@@ -1543,6 +1554,11 @@ export class ChatVM extends ViewModel {
   // FOLLOWING (#1242): at the last message new rows keep the view at the end; scrolled up they do not
   scrolled(top, height, client) {
     this.st.cmScrolled(this.model, top, height, client);
+    this.#bump();
+  }
+  /** The reader opened or closed something in the view: it stays where it is. */
+  stay(top, height, client) {
+    this.st.cmStay(this.model, top, height, client);
     this.#bump();
   }
   /** The down control: back to the end, following again. */
@@ -2203,11 +2219,17 @@ export function render(root, vm) {
       const open = e.open.value, list = e.inner.value || [];
       line.textContent = vm.st.asideText(e.n, open);
       line.setAttribute("aria-expanded", open ? "true" : "false");
+      const pressed = body.hidden === open && dialog.contains(box);
       body.hidden = !open;
       untracked(() => {
-        if (inner.length === list.length) return;
-        inner = list.map((x) => make(x));
-        inner.forEach((n) => body.appendChild(n.node));
+        if (inner.length !== list.length) {
+          inner = list.map((x) => make(x));
+          inner.forEach((n) => body.appendChild(n.node));
+        }
+        // the rows open under the line the reader pressed: it is no growth to follow to the end
+        if (!pressed) return;
+        held = dialog.scrollHeight;
+        vm.stay(dialog.scrollTop, held, dialog.clientHeight);
       });
     });
     return {
@@ -2475,7 +2497,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines, REWIND_TEXT, REWIND_ASK, REWIND_NONE, foldsOf, rewound, rewindFrom, rewindInside, rowSaid, asideText },
+    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmStay, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines, REWIND_TEXT, REWIND_ASK, REWIND_NONE, foldsOf, rewound, rewindFrom, rewindInside, rowSaid, asideText },
     clock: CLOCK,
   });
 }

@@ -141,6 +141,14 @@ test("content that shrinks pulls the view to the new end: still following; scrol
   assert.equal(m.following, false);
 });
 
+test("what the reader opens in the view moves nothing: it follows only while the end is in view", () => {
+  const m = api.cmNew("web_a");
+  api.cmStay(m, 0, 900, 400);
+  assert.deepEqual([m.following, api.cmDownShown(m)], [false, true], "opened: the end is below");
+  api.cmStay(m, 0, 400, 400);
+  assert.deepEqual([m.following, api.cmDownShown(m)], [true, false], "closed: all of it is in view again");
+});
+
 test("the send button sends while the composer holds text; with none it stops a running call (#1245)", () => {
   assert.equal(api.cmSendAction("more", true), "send");
   assert.equal(api.cmSendAction("   ", true), "stop");

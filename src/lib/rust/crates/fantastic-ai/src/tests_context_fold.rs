@@ -926,8 +926,9 @@ async fn asked_twice(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId, Vec<i64
 }
 
 /// The way back closes the question asked after the chosen message, as an answer closes one
-/// (its `inquiry_closed`), and leaves the one asked before it; so after a restart; an
-/// answer sent late with its `re` is a message like one to any closed question.
+/// (its `inquiry_closed`), and leaves the one asked before it; so after a restart. A message
+/// sent late with its `re` is a message like any other: that question never had an answer,
+/// while a second answer to the other one is refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_way_back_closes_the_questions_asked_after_the_chosen_message() {
     let tmp = TempDir::new().unwrap();
@@ -942,7 +943,6 @@ async fn a_way_back_closes_the_questions_asked_after_the_chosen_message() {
     assert!(out["folded"].is_i64(), "{out}");
     assert_eq!(open(&kernel, &chat).await, vec![early], "asked before: open");
     assert_eq!(closed(&mut rx), vec![late]);
-    // the answer that comes late: what an answer to a question closed by its answer gets
     let page = add_peer(&kernel, &tmp, &chat).await;
     let to_set_aside = answer(&kernel, &page, &chat, late).await;
     assert_eq!(open(&kernel, &chat).await, vec![early]);
@@ -950,8 +950,12 @@ async fn a_way_back_closes_the_questions_asked_after_the_chosen_message() {
     assert_eq!(closed(&mut rx), vec![early]);
     let again = answer(&kernel, &page, &chat, early).await;
     let keys = |v: &Value| v.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>());
-    assert_eq!(keys(&to_set_aside), keys(&again), "{to_set_aside} / {again}");
     assert_eq!(keys(&to_set_aside), keys(&first), "an ack either way");
+    assert_eq!(
+        (again["reason"].as_str(), again["arg"].as_str()),
+        (Some("not_found"), Some("re")),
+        "{again}"
+    );
     assert_eq!(closed(&mut rx), Vec::<i64>::new());
     restart(&kernel, &chat).await;
     assert_eq!(open(&kernel, &chat).await, Vec::<i64>::new());

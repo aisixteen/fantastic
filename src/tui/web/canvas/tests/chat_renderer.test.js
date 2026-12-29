@@ -399,6 +399,42 @@ test("a refused answer opens the card again with the reason", async () => {
   assert.deepEqual([card.state.value, card.status.value], ["open", "✕ closed"]);
 });
 
+test("a status read before a call ended and answered after it leaves no Stop behind", async () => {
+  const { kernel, page, clock, vm } = makeChat({ history: { rows: [] }, status: undefined });
+  const me = page.kept.me, running = { current: { is_mine: true, send_id: "s2", phase: "thinking", started_at: 280 } };
+  await flush();
+  kernel.resolve("status", { current: null });
+  await flush();
+  const say = (phase, sid, more = {}) => kernel.emit("lead", { type: "status", phase, source: "lead", client_id: me, detail: { send_id: sid, ...more } });
+  say("thinking", "s1");
+  say("done", "s1", { reason: "ok" });
+  clock.tick(300);
+  // the read asked at the first call's end is answered while the second runs, and lands after its end
+  say("thinking", "s2");
+  assert.equal(vm.head.value.stop, true);
+  say("done", "s2", { reason: "ok" });
+  kernel.resolve("status", running);
+  await flush();
+  clock.tick(300);
+  await flush();
+  while (kernel.held.some((h) => h.payload.type === "status")) kernel.resolve("status", { current: null });
+  await flush();
+  assert.deepEqual([page.kept.inflight, vm.head.value.stop], [null, false]);
+});
+
+test("an answer after another screen's: the card goes and a line says it was not taken", async () => {
+  let open = [{ re: 2, text: "ok?", kind: "confirm" }];
+  const { vm } = makeChat({ history: { rows: [] }, inquiries: () => ({ inquiries: open }), send: { error: "question 2 is already answered", reason: "not_found", arg: "re" } });
+  await flush();
+  const [card] = vm.entries.value;
+  open = [];
+  vm.answer(card, "yes");
+  await flush();
+  await flush();
+  assert.deepEqual(vm.entries.value.map((e) => [e.kind, e.text]), [["notice", "✕ already answered elsewhere: your answer “yes” was not taken"]]);
+  assert.equal(vm.head.value.state, "idle");
+});
+
 test("dispose ends the watch, the reconnect hook and the clock; a reply after it changes nothing", async () => {
   const kernel = fakeKernel();
   const page = chatPage(kernel);

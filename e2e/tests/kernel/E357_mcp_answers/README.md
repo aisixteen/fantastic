@@ -13,7 +13,8 @@ The chat asks two questions, one after the other. Then:
   questions and answers the second one with its `re`;
 - the model's next request holds that answer, from the client's leg and under that
   question's number, and the chat's own next line goes by it;
-- the second question is closed and the first is still open.
+- the second question is closed and the first is still open;
+- the page's answer to the second question comes too late: it is refused and not stored.
 
 ```sh
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id mcp_answers --lanes 999

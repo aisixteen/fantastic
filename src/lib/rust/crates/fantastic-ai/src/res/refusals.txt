@@ -275,6 +275,9 @@ send to {target} named no verb, so nothing was dispatched. A call names its verb
 @@ asked.no_task
 {who}: inquiry outside a task — nothing to answer under
 
+@@ asked.answered
+{who}: question {re} is already answered — this answer was not taken
+
 @@ route.answer_lost
 [your inquiry answer did not reach {asker}: {why}]
 

@@ -147,6 +147,9 @@ pub struct BackendState {
     /// `re` (#1260, [`crate::asked`]): read from its history at boot, then kept by its own
     /// asks and the answers it receives. The history is what holds them; this is its reading.
     pub asked: Mutex<std::collections::BTreeMap<i64, Value>>,
+    /// The questions whose answer was taken, by their `re`: a second answer is refused
+    /// ([`crate::asked::take`]). Read from the history at boot with `asked`.
+    pub(crate) taken: Mutex<std::collections::HashSet<i64>>,
     /// The model the chat's provider last named (#766): the `model` of a pass's reply and
     /// of a `capabilities` answer. RAM only; the second source of the model id a pass's
     /// call format is chosen by, cleared when the record's `(provider_id, model)` changes.
@@ -277,6 +280,7 @@ impl BackendState {
             system_block: Mutex::new(None),
             line_summary: Mutex::new(None),
             asked: Mutex::new(std::collections::BTreeMap::new()),
+            taken: Mutex::new(std::collections::HashSet::new()),
             model_seen: Mutex::new(None),
             no_model: Mutex::new(None),
             model_key: Mutex::new(None),

@@ -116,6 +116,74 @@ async fn the_chats_own_inquiry_is_held_listed_and_closed_by_the_answer_with_its_
     );
 }
 
+/// Two screens answer one question at the same instant: the chat takes one answer, refuses the
+/// other, and a later one too. Only the taken one is in its history.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn of_two_answers_at_once_the_chat_takes_one() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, chat) = mk_kernel(&tmp, "asked_twice").await;
+    let page = add_peer(&kernel, &tmp, &chat).await;
+    for round in 0..20 {
+        let ask =
+            json!({"type": "inquiry", "text": format!("colour {round}?"), "reply_client_id": "c1"});
+        let r = as_agent(&kernel, &chat, chat.as_str(), ask).await;
+        let re = r["re"].as_i64().expect("the question's re");
+        let answer = |text: String| {
+            as_agent(
+                &kernel,
+                &page,
+                chat.as_str(),
+                json!({"type": "send", "text": text, "client_id": "tab", "re": re}),
+            )
+        };
+        let (a, b) = tokio::join!(
+            answer(format!("blue {round}")),
+            answer(format!("red {round}"))
+        );
+        let (won, lost, kept, gone) = if a["accepted"] == json!(true) {
+            (a, b, "blue", "red")
+        } else {
+            (b, a, "red", "blue")
+        };
+        assert_eq!(won["accepted"], json!(true), "{won}");
+        assert_eq!(
+            (lost["reason"].as_str(), lost["arg"].as_str()),
+            (Some("not_found"), Some("re")),
+            "{lost}"
+        );
+        let late = answer(format!("green {round}")).await;
+        assert_eq!(late["reason"], json!("not_found"), "{late}");
+        assert!(crate::asked::held(&kernel, &chat).is_empty());
+        let rows = call(&kernel, &chat, json!({"type": "rows"}))
+            .await
+            .to_string();
+        assert!(rows.contains(&format!("{kept} {round}")), "{rows}");
+        for no in [gone, "green"] {
+            assert!(!rows.contains(&format!("{no} {round}")), "{rows}");
+        }
+    }
+}
+
+/// An answer the chat could not take (its image is refused) leaves the question open for the next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_answer_leaves_the_question_open() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, chat) = mk_kernel(&tmp, "asked_refused").await;
+    let page = add_peer(&kernel, &tmp, &chat).await;
+    let ask = json!({"type": "inquiry", "text": "which?", "reply_client_id": "c1"});
+    let r = as_agent(&kernel, &chat, chat.as_str(), ask).await;
+    let re = r["re"].as_i64().expect("the question's re");
+    let send = json!({"type": "send", "text": "this", "client_id": "tab", "re": re});
+    let mut bad = send.clone();
+    bad["images"] = json!(["/nowhere/at/all.png"]);
+    let r = as_agent(&kernel, &page, chat.as_str(), bad).await;
+    assert!(r["error"].is_string(), "{r}");
+    assert_eq!(crate::asked::held(&kernel, &chat).len(), 1);
+    let r = as_agent(&kernel, &page, chat.as_str(), send).await;
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    assert!(crate::asked::held(&kernel, &chat).is_empty());
+}
+
 /// The reply row the chat writes to itself for its own `inquiry` under `re`.
 fn asked_row(own: &str, re: i64, text: &str) -> Value {
     let tag = header::reply_head(
@@ -176,5 +244,14 @@ async fn at_boot_the_chat_reads_its_open_questions_back_from_its_history() {
             json!({"type": OPENED, "re": b, "asker": own, "holder": own, "source": own, "open": 1})
         ],
         "a follower that missed the restart has it"
+    );
+    // the first one keeps its answer over the restart
+    let page = add_peer(&kernel, &tmp, &chat).await;
+    let again = json!({"type": "send", "text": "no", "client_id": "tab", "re": a});
+    let r = as_agent(&kernel, &page, own, again).await;
+    assert_eq!(
+        (r["reason"].as_str(), r["arg"].as_str()),
+        (Some("not_found"), Some("re")),
+        "{r}"
     );
 }

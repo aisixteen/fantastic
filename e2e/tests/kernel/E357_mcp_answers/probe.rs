@@ -15,7 +15,8 @@
 //!   2. THE ANSWER: started again with a leg that also holds `send`, the client reads both
 //!      questions and answers the second with its `re`. The model's next request holds the
 //!      answer as a message from that leg with that `re`, and the chat goes on by it;
-//!   3. THAT QUESTION: the second one is closed, the first is still open.
+//!   3. THAT QUESTION: the second one is closed, the first is still open; the page's answer to
+//!      the closed one is refused, and nothing of it is stored (#1436).
 
 use fantastic_e2e::ai::header;
 use fantastic_e2e::browser::rig::{chat_pair, Rig, FOLDER};
@@ -48,6 +49,8 @@ const ASKS: [(&str, &str); 2] = [
     ("paint the wall", "Which colour for the wall?"),
 ];
 const ANSWER: &str = "light blue";
+/// The same question answered again, on the page.
+const LATE: &str = "dark red";
 /// The failure guard of one wait.
 const BOUND: Duration = Duration::from_secs(30);
 
@@ -271,6 +274,17 @@ async fn the_answer(rig: &Rig, stub: &Mock, c: &mut Checks) -> Result<()> {
     c.need(
         left.iter().map(|(re, _)| re).eq([first]) && texts(&left) == [ASKS[0].1],
         format!("that question is closed, the other still open: {left:?}"),
+    );
+    // the person answers the same question on the page, too late
+    let late = json!({"type": "send", "text": LATE, "client_id": "page", "re": second});
+    let got = rig.cell_call(CHAT, late).await?;
+    c.need(
+        got["reason"] == "not_found" && got["arg"] == "re",
+        format!("a second answer is refused: {}", short(&got, 200)),
+    );
+    c.need(
+        disk::rows_text(&rig.state()).is_ok_and(|rows| !rows.contains(LATE)),
+        "and the chat does not hold it",
     );
     client.close(BOUND).await;
     Ok(())
