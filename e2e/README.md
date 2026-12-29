@@ -207,7 +207,7 @@ kernel": delete `e2e/dist` and the next run restages.
 `e2e/in-container.sh` starts the built program in a rootless podman container (#1286), so a
 test, and a model that drives one, sees neither this machine's home folder, nor its other files,
 nor the sources of the tests. It needs Linux, an ordinary user and podman 4 or later. It builds
-and downloads nothing, so build first. The free tests:
+and downloads nothing, so build first. CI runs the free tests on Linux this way (#837). By hand:
 
 ```sh
 cargo build --manifest-path e2e/Cargo.toml --locked
@@ -252,7 +252,7 @@ container, because this machine's `/usr` must not be relabelled.
 
 Only the variables listed in the script are passed: the plug's (`BACKEND`, the model, endpoint,
 key, caching and price variables above), `E2E_PROFILE`, `LANES`, `E2E_CHROME_LANES`, `CHROME`,
-and the settings single tests read (`MAX_GROUPS`, `EXERCISES`, `LOAD_N`, …). They are passed by
+`E2E_TUI_FRAMES`, and the settings single tests read (`MAX_GROUPS`, `EXERCISES`, `LOAD_N`, …). They are passed by
 name, so a key is on no command line and in no output; podman keeps it in its own storage, under
 your user, until the container is removed. Proxy variables are not passed. `HOME`, `PATH`,
 `LANG`, `SHELL` and `E2E_ARTIFACTS` are the container's own.
@@ -263,6 +263,9 @@ your user, until the container is removed. Proxy variables are not passed. `HOME
 - **A model server** has to be reachable from the container, whose `127.0.0.1` is its own: a
   server that listens only on this machine's loopback is not reached.
 - **`VLLM_API_KEY_FILE`** names a file the container does not have: use `VLLM_API_KEY`.
+- **`E2E_TUI_FRAMES`** (a folder to keep the shell's frames in) has to be under the repo's
+  `e2e/runs/`, the one place that can be written: the frames are then in the run's folder, under
+  `e2e/`.
 - **A tool outside `/usr` and `/opt`** is not there: `CHROME` has to name a file below them, and
   the coding tests need `pytest` in the system's Python.
 

@@ -225,11 +225,111 @@ fn rust_cache_keys_differ_per_job() {
     assert_ne!(key("cli"), key("desktop-app"));
 }
 
+/// The one step of the job text `job` that holds `what`: from its `      - ` line to the next.
+fn step(job: &str, what: &str) -> String {
+    let mut steps: Vec<String> = Vec::new();
+    for line in uncommented(job).lines() {
+        if line.starts_with("      - ") {
+            steps.push(String::new());
+        }
+        if let Some(s) = steps.last_mut() {
+            s.push_str(line);
+            s.push('\n');
+        }
+    }
+    let mut with: Vec<String> = steps.into_iter().filter(|s| s.contains(what)).collect();
+    assert_eq!(with.len(), 1, "one step with {what:?}");
+    with.remove(0)
+}
+
+const ON_LINUX: &str = "runner.os == 'Linux'";
+const NOT_ON_LINUX: &str = "runner.os != 'Linux'";
+
 #[test]
 fn the_e2e_job_installs_pytest_for_the_exercises() {
-    // the coding exercises' suites run `python3 -m pytest`
+    // the coding exercises' suites run `python3 -m pytest`: the system's on Linux, whose
+    // container sees /usr and no tool cache, pip's on macOS and Windows
     let e2e = job(&read(".github/workflows/build.yml"), "e2e");
-    assert!(e2e.contains("actions/setup-python") && e2e.contains("pip install --quiet pytest"));
+    for what in ["actions/setup-python", "pip install --quiet pytest"] {
+        let s = step(&e2e, what);
+        assert!(s.contains(&format!("        if: {NOT_ON_LINUX}\n")), "{s}");
+    }
+    let apt = step(&e2e, "ffmpeg webkit2gtk-driver");
+    let linux = apt
+        .lines()
+        .find(|l| l.trim_start().starts_with("Linux)"))
+        .expect("the Linux packages");
+    for package in ["python3-pytest", "podman"] {
+        assert!(linux.contains(&format!(" {package} ")), "{linux}");
+    }
+    assert!(!apt.contains("        if:"), "on every OS: {apt}");
+}
+
+/// #837: on Linux the free suite runs in the container, on a program built before it; macOS and
+/// Windows run the launcher itself. The same tests, the same variables.
+#[test]
+fn the_linux_e2e_runs_in_the_container() {
+    let e2e = job(&read(".github/workflows/build.yml"), "e2e");
+    let args = "--no-model --lanes ${{ matrix.lanes }} --shard ${{ matrix.shard }}/3\n";
+    let inside = step(&e2e, "e2e/in-container.sh");
+    let outside = step(&e2e, "cargo run --manifest-path e2e/Cargo.toml");
+    assert!(inside.contains(ON_LINUX), "{inside}");
+    assert!(outside.contains(NOT_ON_LINUX), "{outside}");
+    assert!(
+        inside.contains(&format!("e2e/in-container.sh {args}")),
+        "{inside}"
+    );
+    assert!(outside.contains(&format!("-- {args}")), "{outside}");
+    let built = inside
+        .find("cargo build --manifest-path e2e/Cargo.toml --locked")
+        .expect("the program is built");
+    assert!(built < inside.find("e2e/in-container.sh").unwrap());
+
+    // each variable of the step reaches the program: the script passes it on, by its name
+    let script = uncommented(&read("e2e/in-container.sh"));
+    let env = |s: &str| -> Vec<String> {
+        re(r"(?m)^          ([A-Z][A-Z0-9_]*): ")
+            .captures_iter(s)
+            .map(|m| m[1].to_string())
+            .collect()
+    };
+    let vars = env(&inside);
+    assert!(vars.contains(&"E2E_ARTIFACTS".to_string()), "{vars:?}");
+    assert_eq!(vars, env(&outside));
+    for v in &vars {
+        let passed = re(&format!(r"(?m)^(for v in |    ).*\b{v}\b"));
+        assert!(passed.is_match(&script), "{v} is not passed on");
+    }
+}
+
+/// A run in the container writes in `e2e/runs/container-<stamp>/`: a failed one's logs are
+/// printed and kept from there, without the browser tests' project dirs and profiles.
+#[test]
+fn a_failed_container_runs_logs_are_found() {
+    let e2e = job(&read(".github/workflows/build.yml"), "e2e");
+    let script = read("e2e/in-container.sh");
+    assert!(script.contains("\nrun=$E2E/runs/container-$stamp\n"));
+    assert!(script.contains("--volume \"$run/e2e:$REPO/e2e/runs\""));
+    let print = step(&e2e, "SUMMARY.txt");
+    for summary in [
+        "e2e/runs/*/SUMMARY.txt",
+        "e2e/runs/container-*/e2e/*/SUMMARY.txt",
+    ] {
+        assert!(print.contains(summary), "{print}");
+    }
+    let keep = step(&e2e, "name: keep the run logs");
+    // in this order: what comes later adds to, or takes from, what came before
+    let mut at = 0;
+    for path in [
+        "            e2e/runs/\n",
+        "            !e2e/runs/container-*/canvas/**\n",
+        "            e2e/runs/container-*/canvas/**/*.log\n",
+        "            src/tui/e2e/runs/**/*.log\n",
+    ] {
+        at += keep[at..]
+            .find(path)
+            .unwrap_or_else(|| panic!("{path:?} after the paths before it: {keep}"));
+    }
 }
 
 // ── .github/workflows/ci.yml and publish-container.yml ───────────────────────

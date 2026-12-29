@@ -164,7 +164,8 @@ echo "in-container: this run's logs are in $run (e2e: the tests, canvas: the bro
 # Passed BY NAME: podman reads the value from its own environment, so no value, a key's
 # least of all, is on a command line. One that is unset here is unset there.
 # The run and the model plug (src/runner.rs, src/ai/backends.rs, src/stores.rs):
-for v in E2E_PROFILE LANES E2E_CHROME_LANES CHROME \
+# (E2E_TUI_FRAMES can only be a folder under e2e/runs here: that is the run's own)
+for v in E2E_PROFILE LANES E2E_CHROME_LANES CHROME E2E_TUI_FRAMES \
     BACKEND FANTASTIC_AI_MODEL 'FANTASTIC_AI_MODEL_*' MAX_TOKENS CTX EFFORT CALL_FORM REPEAT_CHECK \
     OLLAMA_ENDPOINT OPENAI_ENDPOINT RESPONSES_ENDPOINT OPENAI_API_KEY \
     VLLM_ENDPOINT VLLM_API_KEY VLLM_DIALECT VLLM_KV_SLOTS VLLM_KV_OVERFLOW \
