@@ -83,7 +83,7 @@ tests:
   E71_full_return: {tag: layout, guards: "none: added with the mobile column (E69-E71)", reason: "leaving a full view: the background, then the cells"}
   E73_cell_chrome: {tag: layout, guards: "none: added with the cell corners and hover border", reason: "the chrome at the cell's border and its corners resize"}
   E78_fit: {tag: layout, guards: "#246", reason: "a panel sizes its frame to what it draws"}
-  E79_reload_repaint: {tag: layout, chrome_only: "WebKitGTK's driver has no wheel, drag or keys", guards: "none: added with the terminal redraw wait", reason: "a program repaints on a changed size"}
+  E79_reload_repaint: {tag: layout, chrome_only: "the repaint is the program's own, and E88 opens the terminal in WebKitGTK", guards: "none: added with the terminal redraw wait", reason: "a program repaints on a changed size"}
   E80_terminal_zoom_click: {tag: layout, chrome_only: "WebKitGTK's driver has no wheel, drag or keys", guards: "none: added with the terminal zoom click", reason: "a click lands on the cell under the pointer at every zoom"}
   E81_terminal_input_box: {tag: independent, guards: "none: added with the terminal input box", reason: "what the hidden input box holds"}
   E82_reload_backlog: {tag: independent, guards: "none: added with the re-attach ack fix", reason: "no output is left unacked across reloads"}

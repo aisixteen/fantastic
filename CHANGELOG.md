@@ -5,6 +5,8 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed, canvas (#698): the Python agent's starter view writes its text in the page's skin. On the day skin it was light grey on light grey.
+- Internal (#928, #926, #1286, #1330, #351): the two switched-off tests are gone; the registry says why nine layout tests run in Chrome only; an agent a test's model makes gets `PATH` and `HOME` only; the kernel's load test is described as a run by hand before a release; units for four more behaviours only end-to-end tests covered.
 - Fixed, canvas (#1423): of two tabs picked right after each other the second stays. The first could show again for a moment, and after a reconnect it could stay.
 - Fixed, canvas (#134): Shift-click in the file tree marks a range of agents too. It marked only the last one clicked.
 - Internal (#1286, #837): on Linux CI runs the free end-to-end tests in the container; it holds no test's title or comments, agents a test makes for a model get no model key, and another program's tests can use a prebuilt program.
