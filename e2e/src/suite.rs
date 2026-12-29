@@ -838,4 +838,85 @@ last: 1
             "{read} yamls read: a scan that reads nothing proves nothing"
         );
     }
+
+    /// Every `.rs` and `.yaml` file under `dir`.
+    fn sources(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(sources(&p));
+            } else if p.extension().is_some_and(|x| x == "rs" || x == "yaml") {
+                out.push(p);
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Does `text` give an agent the kernel's whole environment (`inherit_env` with the star)?
+    fn inherits_all(text: &str) -> bool {
+        let bare: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        regex::Regex::new(r#"inherit_env[^\[\]]{0,20}\[\\?"\*"#)
+            .unwrap()
+            .is_match(&bare)
+    }
+
+    /// THE MODEL KEY (#1286): it is in the kernel's environment, so an agent that inherits all of
+    /// it hands the key to a model that drives it. A test's seeds are made by its code, not
+    /// declared, so its source is read: no test that reaches a model writes the star, nor uses the
+    /// shared terminal cell that has it, and no other shared code has it.
+    #[test]
+    fn no_test_with_a_model_seeds_the_whole_environment() {
+        for planted in [
+            r#""cwd": ".", "inherit_env": ["STAR"]"#,
+            r#"("inherit_env".into(), json!(["STAR"]))"#,
+            "{cwd: \".\", inherit_env:\n  [\"STAR\"]}",
+        ] {
+            assert!(!inherits_all(planted));
+            assert!(inherits_all(&planted.replace("STAR", "*")), "{planted}");
+        }
+        let repo = crate::repo_root();
+        let mut read = 0;
+        let mut bad = Vec::new();
+        for t in load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap() {
+            if t.free() {
+                continue;
+            }
+            // its own folder, and those of the cases its one launch loops over
+            let mut dirs = vec![t.dir.clone()];
+            let cases: Vec<String> = t.cases().iter().map(|c| format!("{c}_")).collect();
+            dirs.extend(
+                sorted_dirs(t.dir.parent().unwrap())
+                    .into_iter()
+                    .filter(|d| {
+                        let name = d.file_name().unwrap().to_string_lossy();
+                        cases.iter().any(|c| name.starts_with(c.as_str()))
+                    }),
+            );
+            for f in dirs.iter().flat_map(|d| sources(d)) {
+                let text = std::fs::read_to_string(&f).unwrap();
+                if inherits_all(&text) || text.contains("term_probe") {
+                    bad.push(f);
+                }
+                read += 1;
+            }
+        }
+        assert!(
+            read >= 50,
+            "{read} files read: a scan that reads nothing proves nothing"
+        );
+        assert_eq!(bad, Vec::<PathBuf>::new());
+        let src = crate::crate_root().join("src");
+        let shared: Vec<String> = sources(&src)
+            .iter()
+            .filter(|f| inherits_all(&std::fs::read_to_string(f).unwrap()))
+            .map(|f| {
+                let rel = f.strip_prefix(&src).unwrap();
+                rel.to_string_lossy().replace('\\', "/")
+            })
+            .collect();
+        // the terminal cell of the free browser tests, and the check of the server image
+        assert_eq!(shared, ["browser/term_probe.rs", "ci/container.rs"]);
+    }
 }

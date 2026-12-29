@@ -87,14 +87,15 @@ pub fn write_project(proj: &Path, title: &str) -> std::io::Result<()> {
     std::fs::write(proj.join("serve.py"), SERVE_PY)
 }
 
-/// `dev`: exactly the build step and the static server on `port`.
+/// `dev`: exactly the build step and the static server on `port`. A model drives it (E55), so it
+/// gets the names it needs and no key of the run (#1286).
 #[must_use]
 pub fn exec_record(port: u16) -> Value {
     let allowed: Vec<String> = [build_argv(), run_argv(port)]
         .iter()
         .map(|a| format!("^{}$", re_escape(&shlex_join(a))))
         .collect();
-    json!({"id": "dev", "handler_module": "exec_bridge.tools", "parent_id": "canvas_root", "allowed": allowed, "cwd": ".", "inherit_env": ["*"]})
+    json!({"id": "dev", "handler_module": "exec_bridge.tools", "parent_id": "canvas_root", "allowed": allowed, "cwd": ".", "inherit_env": ["PATH", "HOME"]})
 }
 
 #[cfg(test)]

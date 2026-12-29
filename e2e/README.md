@@ -253,6 +253,9 @@ name, so a key is on no command line and in no output; podman keeps it in its ow
 your user, until the container is removed. Proxy variables are not passed. `HOME`, `PATH`,
 `LANG`, `SHELL` and `E2E_ARTIFACTS` are the container's own.
 
+- **The model key** is in the program's environment, and so in each kernel's. An agent that a
+  model drives is seeded with the names it needs (`inherit_env: ["PATH", "HOME"]`), never with
+  `["*"]`: a unit in `src/suite.rs` reads the sources for it.
 - **A model server** has to be reachable from the container, whose `127.0.0.1` is its own: a
   server that listens only on this machine's loopback is not reached.
 - **`VLLM_API_KEY_FILE`** names a file the container does not have: use `VLLM_API_KEY`.

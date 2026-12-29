@@ -307,7 +307,7 @@ async fn run(proj: &Path, args: &[&str], timeout: f64) -> (i32, String) {
 fn exec_record() -> Value {
     json!({"id": "calc_exec", "handler_module": "exec_bridge.tools", "parent_id": "canvas_root",
            "allowed": [r"^python3 calc\.py (det|factor|simpson|roots|fib_mod|gcd_lcm) \S+$", r"^python3 test_calc\.py$"],
-           "cwd": ".", "inherit_env": ["*"]})
+           "cwd": ".", "inherit_env": ["PATH", "HOME"]})
 }
 
 /// The panel's body: a button, its input and its output per function.
