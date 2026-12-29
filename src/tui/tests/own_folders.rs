@@ -36,7 +36,7 @@ async fn boot(name: &str) -> (PathBuf, Arc<Kernel>) {
         &[],
         None,
         None,
-        fantastic_tui::done(|()| async {}),
+        fantastic_tui::done(|_| async {}),
     )
     .await
     .expect("boots");
@@ -150,7 +150,7 @@ async fn the_readme_names_the_live_paths_and_is_rewritten_each_boot() {
         &[],
         None,
         None,
-        fantastic_tui::done(|()| async {}),
+        fantastic_tui::done(|_| async {}),
     )
     .await
     .expect("boots again");
@@ -192,7 +192,7 @@ async fn boot_far(name: &str) -> (PathBuf, PathBuf, PathBuf, Arc<Kernel>) {
         &[],
         None,
         None,
-        fantastic_tui::done(|()| async {}),
+        fantastic_tui::done(|_| async {}),
     )
     .await
     .expect("boots");
@@ -263,7 +263,7 @@ async fn booted(
     extras: &[fantastic_tui::Extra],
     port: Option<u16>,
     bind: Option<String>,
-    served: fantastic_tui::Done<()>,
+    served: fantastic_tui::Done<Result<(), String>>,
 ) -> Result<std::sync::Arc<fantastic_kernel::Kernel>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let started = fantastic_tui::done(

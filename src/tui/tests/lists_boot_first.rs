@@ -84,7 +84,7 @@ async fn a_chat_paused_before_a_restart_is_paused_in_the_agent_list_after_it() {
         &[],
         None,
         None,
-        fantastic_tui::done(|()| async {}),
+        fantastic_tui::done(|_| async {}),
     )
     .await
     .expect("boots");
@@ -114,7 +114,7 @@ async fn a_chat_paused_before_a_restart_is_paused_in_the_agent_list_after_it() {
         &[],
         None,
         None,
-        fantastic_tui::done(|()| async {}),
+        fantastic_tui::done(|_| async {}),
     )
     .await
     .expect("boots again");
@@ -139,7 +139,7 @@ async fn booted(
     extras: &[fantastic_tui::Extra],
     port: Option<u16>,
     bind: Option<String>,
-    served: fantastic_tui::Done<()>,
+    served: fantastic_tui::Done<Result<(), String>>,
 ) -> Result<std::sync::Arc<fantastic_kernel::Kernel>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let started = fantastic_tui::done(

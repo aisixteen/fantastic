@@ -134,7 +134,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         EXTRAS,
         None,
         None,
-        fantastic_tui::done(|()| async {}),
+        fantastic_tui::done(|_| async {}),
     )
     .await
     .expect("boots");
@@ -147,7 +147,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         EXTRAS,
         None,
         None,
-        fantastic_tui::done(|()| async {}),
+        fantastic_tui::done(|_| async {}),
     )
     .await
     .err()
@@ -197,7 +197,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         EXTRAS,
         None,
         None,
-        fantastic_tui::done(|()| async {}),
+        fantastic_tui::done(|_| async {}),
     )
     .await
     .expect("boots again");
@@ -215,7 +215,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         let held = std::os::unix::net::UnixListener::bind(&channel).unwrap();
         let state = a.join(".fantastic");
         let boot = || {
-            let served = fantastic_tui::done(|()| async {});
+            let served = fantastic_tui::done(|_| async {});
             booted(&state, &a, EXTRAS, None, None, served)
         };
         let why = boot().await.err().expect("the channel is taken");
@@ -235,7 +235,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         &[],
         Some(port),
         None,
-        fantastic_tui::done(|()| async {}),
+        fantastic_tui::done(|_| async {}),
     )
     .await
     .expect("boots");
@@ -249,14 +249,34 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         "stop released the port"
     );
 
+    // 9. #1443: a port another program holds: `served` says why no page is served, in the web
+    // host's words. What answers on that port is the other program
+    let other = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let taken = other.local_addr().unwrap().port();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let served = fantastic_tui::done(move |r: Result<(), String>| async move {
+        let _ = tx.send(r);
+    });
+    let k = booted(&b.join(".fantastic"), &b, &[], Some(taken), None, served)
+        .await
+        .expect("the kernel runs on");
+    let why = tokio::time::timeout(std::time::Duration::from_secs(60), rx)
+        .await
+        .expect("served (hang guard)")
+        .expect("served once")
+        .expect_err("another program holds the port");
+    assert!(why.contains(&format!("127.0.0.1:{taken}")), "{why}");
+    stopped(k).await;
+    drop(other);
+
     // 5. the stock port-less `web`, no port given: it listens, the record holds the port, a
     // second boot reuses it. NOTHING WAITS FOR THE LISTENER (#920): the boot returns, and
     // the port is learned from `served`, the web boot's settle
     let c = seeded("c", STOCK);
     std::env::set_current_dir(&c).unwrap();
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let served = fantastic_tui::done(move |()| async move {
-        let _ = tx.send(());
+    let served = fantastic_tui::done(move |r: Result<(), String>| async move {
+        let _ = tx.send(r);
     });
     let k = booted(&c.join(".fantastic"), &c, &[], None, None, served)
         .await
@@ -264,7 +284,8 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     tokio::time::timeout(std::time::Duration::from_secs(60), rx)
         .await
         .expect("served (hang guard)")
-        .expect("served once");
+        .expect("served once")
+        .expect("it serves");
     let picked = recorded_port(&k).expect("by the web's settle the record holds a port");
     assert!(
         accepts(picked as u16).await,
@@ -277,7 +298,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         &[],
         None,
         None,
-        fantastic_tui::done(|()| async {}),
+        fantastic_tui::done(|_| async {}),
     )
     .await
     .expect("boots again");
@@ -288,7 +309,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     // 8. the fantastic home is never a kernel's folder: the boot is refused before it starts,
     // and nothing is written there
     let before = std::fs::read_dir(&home).unwrap().count();
-    let served = fantastic_tui::done(|()| async { panic!("nothing was served") });
+    let served = fantastic_tui::done(|_| async { panic!("nothing was served") });
     let why = booted(&home, &c, &[], None, None, served)
         .await
         .err()
@@ -310,7 +331,7 @@ async fn booted(
     extras: &[fantastic_tui::Extra],
     port: Option<u16>,
     bind: Option<String>,
-    served: fantastic_tui::Done<()>,
+    served: fantastic_tui::Done<Result<(), String>>,
 ) -> Result<std::sync::Arc<fantastic_kernel::Kernel>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let started = fantastic_tui::done(

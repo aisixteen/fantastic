@@ -234,6 +234,13 @@ async fn webkit_body(wk: &mut WebKitGtk, r: &mut Checks, info: &mut Map<String, 
         return Err(format!("{tag}: no window.__fantastic after 30 s in the WebKitGTK window").into());
     }
     // 1: fit at the start; a press moves it
+    // the page is laid out (the sidebar drawn beside the canvas) before a control is pointed at:
+    // the list pushes the canvas, its switch too
+    {
+        let ui = Ui::webkit(wk);
+        let list = ui.agents_list();
+        ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
+    }
     let mut ok = wk.until(&mode_is("fit"), 30.0).await?;
     wk.click("the view switch's col", &[Q::part("view:col")]).await?;
     ok &= wk.until(&mode_is("col"), 10.0).await?;

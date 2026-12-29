@@ -96,14 +96,27 @@ pub fn excluded(name: &str) -> bool {
         .any(|r| r == name)
 }
 
-/// A free loopback port.
+/// The ports [`free_port`] gives: below every range a system hands out by itself (Linux from
+/// 32768, macOS and Windows from 49152). A port of that range is free when it is picked, and
+/// another test's kernel, or any connection, may hold it a moment later (#1443).
+const PICKED: std::ops::Range<u16> = 20_000..32_768;
+
+/// A free loopback port: a random one of [`PICKED`] that a listener binds now.
 ///
 /// # Errors
-/// When no port can be bound.
+/// When none of 200 picks can be bound.
 pub fn free_port() -> Result<u16> {
-    Ok(std::net::TcpListener::bind("127.0.0.1:0")?
-        .local_addr()?
-        .port())
+    use std::hash::{BuildHasher, Hasher};
+    let width = u64::from(PICKED.end - PICKED.start);
+    for _ in 0..200 {
+        // a new `RandomState` is a new random key
+        let random = std::hash::RandomState::new().build_hasher().finish() % width;
+        let port = PICKED.start + u16::try_from(random)?;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return Ok(port);
+        }
+    }
+    Err(format!("no free port in {PICKED:?}").into())
 }
 
 /// The port a web host's record holds once its listener bound (`port` in the record at `file`;
@@ -863,6 +876,21 @@ impl Drop for HostKernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_free_port_is_none_the_system_hands_out_itself() {
+        let ports: Vec<u16> = (0..50).map(|_| free_port().unwrap()).collect();
+        assert!(ports.iter().all(|p| PICKED.contains(p)), "{ports:?}");
+        let mut each = ports.clone();
+        each.sort_unstable();
+        each.dedup();
+        assert!(each.len() > 40, "the picks are spread: {ports:?}");
+        if cfg!(target_os = "linux") {
+            let own = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap();
+            let first: u16 = own.split_whitespace().next().unwrap().parse().unwrap();
+            assert!(first >= PICKED.end, "the system hands out from {first}");
+        }
+    }
 
     #[test]
     fn acks_and_runtimes() {

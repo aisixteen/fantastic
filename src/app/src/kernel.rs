@@ -62,8 +62,8 @@ pub async fn serve(folder: &Path, memory: &Path) -> Result<Served, String> {
         let _ = up_tx.send(r);
     });
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let served = fantastic_tui::done(move |()| async move {
-        let _ = tx.send(());
+    let served = fantastic_tui::done(move |r: Result<(), String>| async move {
+        let _ = tx.send(r);
     });
     fantastic_tui::boot_kernel(
         &state,
@@ -83,6 +83,7 @@ pub async fn serve(folder: &Path, memory: &Path) -> Result<Served, String> {
     let url = rx
         .await
         .map_err(|_| "the web never said it served".to_string())
+        .and_then(|r| r)
         .and_then(|()| main_page(&kernel, port));
     let url = match url {
         Ok(u) => u,
