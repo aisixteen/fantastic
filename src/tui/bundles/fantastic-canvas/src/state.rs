@@ -274,6 +274,20 @@ pub fn cached(kernel: &Kernel, me: &AgentId) -> Option<Doc> {
     }
 }
 
+/// Where `id` is on `me`'s canvas now: `None` when its document is not loaded, `Some(None)` when
+/// the document holds no such cell.
+pub(crate) fn place_now(kernel: &Kernel, me: &AgentId, id: &str) -> Option<Option<Place>> {
+    match docs(kernel)
+        .0
+        .lock()
+        .expect("canvas docs poisoned")
+        .get(me.as_str())
+    {
+        Some(Slot::Ready(d)) => Some(d.cells.get(id).cloned()),
+        _ => None,
+    }
+}
+
 /// `me` is being deleted: everything it keeps in its memory store goes (this document, the
 /// kept dialogs), unless the delete asked to `keep_memory`. A chat's purge is the same one:
 /// the kernel's bookkeeping for the deleted agent, its own task.

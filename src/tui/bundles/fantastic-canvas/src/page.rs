@@ -17,7 +17,7 @@ use fantastic_kernel::{refusal, AgentId};
 use futures_util::FutureExt;
 use serde_json::{json, Value};
 
-use super::follow::{self, CANVAS, FRAME};
+use super::follow;
 use super::state::{self, Doc, TERMINAL_RENDERERS};
 use super::{text, verbs, By};
 use fantastic_host::cps::Done;
@@ -149,11 +149,10 @@ pub(crate) async fn state_of(host: &Host, by: &By, me: &AgentId, done: Done<Valu
             });
             async move {
                 for id in &dropped {
-                    follow::emit(&h, &by2, &me2, json!({"type": follow::DROP, "id": id})).await;
+                    follow::tell_drop(&h, &by2, &me2, id).await;
                 }
                 for (id, p) in &placed {
-                    let c = follow::cell(&h.kernel, id, p);
-                    follow::emit(&h, &by2, &me2, json!({"type": FRAME, "cell": c})).await;
+                    follow::tell_frame(&h, &by2, &me2, id, p).await;
                 }
                 if !dropped.is_empty() || !placed.is_empty() {
                     state::save_quiet(&h, &by2, &me2).await;
@@ -202,8 +201,7 @@ async fn flags(
             }
             doc.put(&id, p.clone());
             async move {
-                let c = follow::cell(&h.kernel, &id, &p);
-                follow::emit(&h, &by2, &me2, json!({"type": FRAME, "cell": c})).await;
+                follow::tell_frame(&h, &by2, &me2, &id, &p).await;
                 state::save_quiet(&h, &by2, &me2).await;
                 done(json!({"id": id, "place": p})).await;
             }
@@ -227,9 +225,7 @@ where
         Box::new(move |doc: &mut Doc| {
             let reply = change(doc);
             async move {
-                let mut ev = reply.clone();
-                ev["type"] = json!(CANVAS);
-                follow::emit(&h, &by2, &me2, ev).await;
+                follow::tell_canvas(&h, &by2, &me2, &reply).await;
                 state::save_quiet(&h, &by2, &me2).await;
                 done(reply).await;
             }

@@ -138,6 +138,56 @@ pub async fn emit(host: &Host, by: &By, me: &AgentId, payload: Value) {
     by.within(host.kernel.emit(me, payload)).await;
 }
 
+/// Whose turn it is to tell the page of a canvas's cells, by canvas.
+#[derive(Default)]
+struct Telling(Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>);
+
+fn telling(kernel: &Kernel, me: &AgentId) -> Arc<tokio::sync::Mutex<()>> {
+    let t = kernel.extension::<Telling>("canvas.telling");
+    let mut all = t.0.lock().expect("canvas telling poisoned");
+    Arc::clone(all.entry(me.0.clone()).or_default())
+}
+
+/// TELL THE PAGE THE CELL `id` AS IT IS NOW, one telling at a time: changes are made in the
+/// order asked, and what is told of them may come in another, so a telling carries no change of
+/// its own but the document's place, and the last one told is the cell as it stands. `asked` is
+/// told where no document is loaded (its read failed); a cell gone since is not told.
+pub(crate) async fn tell_frame(host: &Host, by: &By, me: &AgentId, id: &str, asked: &Place) {
+    let turn = telling(&host.kernel, me);
+    let _mine = turn.lock().await;
+    let place = match state::place_now(&host.kernel, me, id) {
+        Some(Some(p)) => p,
+        Some(None) => return,
+        None => asked.clone(),
+    };
+    let c = cell(&host.kernel, id, &place);
+    emit(host, by, me, json!({"type": FRAME, "cell": c})).await;
+}
+
+/// Tell the page the cell `id` is gone; one made again under the same id since is told after it.
+pub(crate) async fn tell_drop(host: &Host, by: &By, me: &AgentId, id: &str) {
+    let turn = telling(&host.kernel, me);
+    let _mine = turn.lock().await;
+    emit(host, by, me, json!({"type": DROP, "id": id})).await;
+    if let Some(Some(p)) = state::place_now(&host.kernel, me, id) {
+        let c = cell(&host.kernel, id, &p);
+        emit(host, by, me, json!({"type": FRAME, "cell": c})).await;
+    }
+}
+
+/// Tell the page the canvas's own setting as it is now ([`tell_frame`]'s rule); `asked` is told
+/// where no document is loaded.
+pub(crate) async fn tell_canvas(host: &Host, by: &By, me: &AgentId, asked: &Value) {
+    let turn = telling(&host.kernel, me);
+    let _mine = turn.lock().await;
+    let mut ev = match state::cached(&host.kernel, me) {
+        Some(doc) => json!({"terminal_renderer": doc.terminal_renderer}),
+        None => asked.clone(),
+    };
+    ev["type"] = json!(CANVAS);
+    emit(host, by, me, ev).await;
+}
+
 /// START FOLLOWING `me`'s inbox (its boot). A second start is a no-op. The reader
 /// runs as the canvas (the identity of the boot that starts it).
 pub fn start(host: &Host, me: &AgentId) {
@@ -251,8 +301,7 @@ async fn created(host: &Host, by: &By, me: &AgentId, id: String, meta: Option<Ma
             };
             doc.put(&id, place.clone());
             async move {
-                let c = cell(&h.kernel, &id, &place);
-                emit(&h, &by2, &me2, json!({"type": FRAME, "cell": c})).await;
+                tell_frame(&h, &by2, &me2, &id, &place).await;
                 state::save_quiet(&h, &by2, &me2).await;
             }
             .boxed()
@@ -310,8 +359,7 @@ async fn updated(
             let check = !named && !changed.is_empty();
             async move {
                 if frame {
-                    let c = cell(&h.kernel, &id, &place);
-                    emit(&h, &by2, &me2, json!({"type": FRAME, "cell": c})).await;
+                    tell_frame(&h, &by2, &me2, &id, &place).await;
                 }
                 let redraw = named
                     || (check && {
@@ -349,7 +397,7 @@ async fn deleted(host: &Host, by: &By, me: &AgentId, id: String) {
                 .remove(&id);
             async move {
                 if had {
-                    emit(&h, &by2, &me2, json!({"type": DROP, "id": id})).await;
+                    tell_drop(&h, &by2, &me2, &id).await;
                     state::save_quiet(&h, &by2, &me2).await;
                 }
             }
@@ -372,11 +420,10 @@ pub async fn hydrate(host: &Host, by: &By, me: &AgentId) {
             let (dropped, placed) = settle(&h.kernel, &me2, doc);
             async move {
                 for id in &dropped {
-                    emit(&h, &by2, &me2, json!({"type": DROP, "id": id})).await;
+                    tell_drop(&h, &by2, &me2, id).await;
                 }
                 for (id, place) in &placed {
-                    let c = cell(&h.kernel, id, place);
-                    emit(&h, &by2, &me2, json!({"type": FRAME, "cell": c})).await;
+                    tell_frame(&h, &by2, &me2, id, place).await;
                 }
                 if !dropped.is_empty() || !placed.is_empty() {
                     state::save_quiet(&h, &by2, &me2).await;
