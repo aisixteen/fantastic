@@ -22,28 +22,25 @@ fn dumps_list(v: &[String]) -> String {
     format!("[{}]", v.iter().map(|s| dumps_str(s)).collect::<Vec<_>>().join(", "))
 }
 
-/// The lines every panel's program holds: it calls `dev` AS itself (a renderer reaches
-/// only its own agent). No `watch`: a job's end comes back as a message to its starter.
+/// The lines every panel's program holds: it calls `dev` AS the exec agent that runs it (a
+/// renderer reaches only its own agent), and watches it: a job's exit message goes to the
+/// job's starter, that exec agent, and not to the program.
 fn dev_line() -> Value {
-    json!({"can": {"dev": {"call": ["start", "stop", "tail", "status", "reflect"]}}})
+    json!({"can": {"dev": {"call": ["start", "stop", "tail", "status", "reflect", "watch"]}}})
 }
 
-/// The verbs the page calls (`build`, `run`, `stop`) and the one a job's exit arrives as
-/// (#839): `send`, the starter's own message `[exec job N ended] {…}`.
+/// The verbs the page calls.
 const VERBS: &str = "build: {doc: \"Starts the build job on dev. Returns dev's start ack.\", schema: {type: object, properties: {}, additionalProperties: false}}\n\
 run: {doc: \"Starts the app server job on dev. Returns dev's start ack.\", schema: {type: object, properties: {}, additionalProperties: false}}\n\
-stop: {doc: \"Stops a job on dev.\", schema: {type: object, properties: {job_id: {type: integer}}, additionalProperties: false}}\n\
-send: {doc: \"A job this agent started ended (exec's message to its starter).\", schema: {type: object}}\n";
+stop: {doc: \"Stops a job on dev.\", schema: {type: object, properties: {job_id: {type: integer}}, additionalProperties: false}}\n";
 
-/// EVERY panel's program: `build`, `run` and `stop` call `dev` as this agent (`start` acks
-/// with the job id); the job's exit comes back later as ONE `send` message to this agent
-/// (`[exec job N ended] {job_id, status, exit_code, lines}`), which `ended` emits to the
-/// renderer as `job_done` with the lines `tail` reads from the job's log. Nothing watches and nothing polls.
+/// EVERY panel's program: `build`, `run` and `stop` call `dev` (`start` acks with the job
+/// id); the job's end comes as `dev`'s `job_done` event, which `ended` emits to the renderer
+/// with the lines `tail` reads from the job's log. Nothing polls.
 fn program(port: u16) -> String {
     let (build, run) = (build_argv(), run_argv(port));
     format!(
-        "import json
-import fantastic_agent as fa
+        "import fantastic_agent as fa
 
 BUILD = {}
 RUN = {}
@@ -61,15 +58,15 @@ def stop(p):
     return fa.send(\"dev\", {{\"type\": \"stop\", \"job_id\": p.get(\"job_id\")}})
 
 
-def ended(p):
-    text = p.get(\"text\", \"\")
-    r = json.loads(text[text.index(\"{{\"):])
+def ended(r):
+    if r.get(\"type\") != \"job_done\":
+        return
     t = fa.send(\"dev\", {{\"type\": \"tail\", \"job_id\": r[\"job_id\"], \"lines\": 200}})
     fa.emit({{\"type\": \"job_done\", \"job_id\": r[\"job_id\"], \"exit_code\": r.get(\"exit_code\"), \"lines\": [l[\"line\"] for l in t.get(\"lines\", [])]}})
-    return {{\"ok\": True}}
 
 
-fa.serve({{\"send\": ended, \"build\": build, \"run\": run, \"stop\": stop}})
+fa.watch(\"dev\", ended)
+fa.serve({{\"build\": build, \"run\": run, \"stop\": stop}})
 ",
         dumps_list(&build),
         dumps_list(&run)
@@ -77,7 +74,7 @@ fa.serve({{\"send\": ended, \"build\": build, \"run\": run, \"stop\": stop}})
 }
 
 /// The controls: Build, Run, Stop through its own agent; the others told over the page bus.
-/// A job's `job_done` (its exit message, with its last lines) is routed to the log of that job.
+/// A job's `job_done` (its end, with its last lines) is routed to the log of that job.
 const CONTROLS: &str = r#"export function mount(ctx) {
   ctx.body.innerHTML = '<h3>Controls</h3>';
   const button = (label) => { const e = ctx.body.ownerDocument.createElement('button'); e.textContent = label; ctx.body.append(e, ' '); return e; };
@@ -94,7 +91,7 @@ const CONTROLS: &str = r#"export function mount(ctx) {
 }
 "#;
 
-/// A log: each job's lines kept as its exit message brings them (the exit can land before
+/// A log: each job's lines kept as its end brings them (the end can land before
 /// the controls name the job to this panel).
 fn log(id: &str, title: &str) -> String {
     format!(
@@ -227,9 +224,9 @@ mod tests {
         assert!(s[1].js.contains("ctx.bus.on('buildlog',") && s[1].js.contains("'\\n'"));
         assert!(s[4].js.contains("127.0.0.1:4321/'") && s[4].js.contains("url + '?'"));
         let prog = program(4321);
-        assert!(prog.contains("\"type\": \"start\", \"command\": BUILD[0]") && !prog.contains("watch"));
-        assert!(prog.contains("fa.serve({\"send\": ended, \"build\": build, \"run\": run, \"stop\": stop})"));
-        assert!(["build:", "run:", "stop:", "send:"].iter().all(|v| VERBS.contains(v)));
+        assert!(prog.contains("\"type\": \"start\", \"command\": BUILD[0]") && prog.contains("fa.watch(\"dev\", ended)"));
+        assert!(prog.contains("fa.serve({\"build\": build, \"run\": run, \"stop\": stop})"));
+        assert!(["build:", "run:", "stop:"].iter().all(|v| VERBS.contains(v)));
         assert!(prog.contains("RUN = [") && prog.contains(", \"-u\", \"serve.py\", \"4321\"]"));
         assert_eq!(dev_line()["can"]["dev"]["call"][0], "start");
         assert_eq!(dumps_list(&["a".into(), "b".into()]), r#"["a", "b"]"#);

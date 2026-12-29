@@ -173,9 +173,11 @@ impl CanvasBundle {
 
     /// `spawn`: a starter placed (owner's workflow b): ONE `py_agent.tools` agent made under
     /// `canvas_root`, its record naming the `starter` and the NEW folder its program goes
-    /// in (`programs/py_<hex>/` of the state folder), with `PATH` for the program. At its
-    /// first boot the agent writes the starter's files there and takes its program
-    /// settings on its own record.
+    /// in (`programs/py_<hex>/` of the state folder), and the two agents it goes through made
+    /// with it as its children: the exec agent `<id>_exec`, which runs the program there with
+    /// `PATH`, and the file agent `<id>_files`, which serves `programs/`. At its first boot
+    /// the agent writes the starter's files there and takes its program settings on its own
+    /// record.
     async fn spawn(
         host: &Host,
         by: &By,
@@ -198,11 +200,23 @@ impl CanvasBundle {
         let name = format!("py_{}", &hex8()[..6]);
         let id = format!("{name}_1");
         let folder = state.join("programs").join(&id).display().to_string();
+        let (exec, files) = (format!("{id}_exec"), format!("{id}_files"));
         let mut spec = stamp;
         for (k, v) in [
             ("starter", json!(kind)),
-            ("folder", json!(folder)),
-            ("inherit_env", json!(["PATH"])),
+            ("folder", json!(id)),
+            ("exec_bridge_id", json!(exec)),
+            ("file_bridge_id", json!(files)),
+            (
+                "agents",
+                json!([
+                    {"id": exec, "handler_module": "exec_bridge.tools", "allowed": [".*"],
+                     "cwd": format!("@state/programs/{id}"), "inherit_env": ["PATH"],
+                     "can": {id.as_str(): {"call": ["result"]}}},
+                    {"id": files, "handler_module": "file_bridge.tools",
+                     "root": "@state/programs", "allow": [id]},
+                ]),
+            ),
         ] {
             spec.insert(k.into(), v);
         }
@@ -951,8 +965,8 @@ pub mod testing {
 
     /// A host on a kernel whose root is `kernel`, a canvas `canvas_root` and the memory
     /// store `memory` (a stand-in), with stand-ins for a chat (`ai_chat.tools`), a provider
-    /// (`vllm_backend.tools`), a file bridge and a row store (`fake_store.tools`). The test
-    /// drives it as the operator.
+    /// (`vllm_backend.tools`), a program agent and its two bridges, and a row store
+    /// (`fake_store.tools`). The test drives it as the operator.
     pub async fn host(name: &str) -> (Host, PathBuf) {
         let dir = std::env::temp_dir().join(format!("fc-create-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -966,7 +980,13 @@ pub mod testing {
             fantastic_core::KernelStateBundle::default(),
         );
         kernel.bundles.register(HANDLER_MODULE, CanvasBundle);
-        for name in ["vllm_backend.tools", "ai_chat.tools", "file_bridge.tools"] {
+        for name in [
+            "vllm_backend.tools",
+            "ai_chat.tools",
+            "file_bridge.tools",
+            "exec_bridge.tools",
+            fantastic_py_agent::HANDLER_MODULE,
+        ] {
             kernel.bundles.register(name, Stand(name));
         }
         kernel
@@ -1096,7 +1116,7 @@ pub(crate) mod create_tests {
 
     /// The host of [`host`] with the blueprint's own lines on `canvas_root` and on the page's
     /// leg `canvas_ws` (a plain agent here that asks), a cell `tree_cell` with a child
-    /// `tree_kid` and a cell `plain_cell` under `canvas_root`, and `programs` beside it. Each
+    /// `tree_kid` and a cell `plain_cell` under `canvas_root`, `programs` and `files` beside it. Each
     /// is a store (any bundle will do for a line's target).
     async fn blueprint_world(name: &str) -> (Host, PathBuf) {
         let (h, dir) = host(name).await;
@@ -1107,6 +1127,7 @@ pub(crate) mod create_tests {
             ("tree_kid", "tree_cell", "fake_store.tools"),
             ("plain_cell", "canvas_root", "fake_store.tools"),
             ("programs", "kernel", "fake_store.tools"),
+            ("files", "kernel", "fake_store.tools"),
         ] {
             let spec = json!({"type": "create_agent", "parent_id": parent, "id": id, "handler_module": handler});
             let r = cps::op(&h, "kernel", spec).await;
@@ -1136,6 +1157,23 @@ pub(crate) mod create_tests {
     /// `target` (a peer line on an existing cell).
     async fn chat_with_peer_line(h: &Host, id: &str, target: &str) -> Value {
         as_page(h, json!({"type": "create", "record": chat_rec(id, json!({target: {"call": ["reflect"]}}))})).await
+    }
+
+    /// The page's "python agent" tile: the shipped lines of the page's leg let `spawn` make the
+    /// program agent with its exec agent and its file agent. The `files` line forced on every
+    /// file agent the page makes is under the program agent's cap; the exec agent, as which
+    /// the program calls, holds its one line back and nothing else.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_page_spawns_a_starter_with_its_two_agents_by_the_shipped_lines() {
+        let (h, dir) = blueprint_world("blueprint-spawn").await;
+        let r = as_page(&h, json!({"type": "spawn", "bundle": "python_agent"})).await;
+        let id = r["id"].as_str().unwrap_or_else(|| panic!("{r}"));
+        assert!(h.kernel.exists(&format!("{id}_files")), "{r}");
+        assert_eq!(
+            record_of(&h, &format!("{id}_exec"))["can"],
+            json!({id: {"call": ["result"]}})
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The main canvas's named create line holds no line on the cells it already has: a chat

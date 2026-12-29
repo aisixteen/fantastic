@@ -1,6 +1,8 @@
 //! WHO A CANVAS VERB'S CALLS GO AS ([`By`]), and the canvas's create of one child
 //! ([`create_child`]), checked as the asker first.
 
+use std::collections::HashSet;
+
 use fantastic_host::Host;
 use fantastic_kernel::AgentId;
 use serde_json::{json, Map, Value};
@@ -172,6 +174,9 @@ where
 ///    cap must allow the child, force their values over it, and hold every line of its
 ///    `can` (the asker's included).
 ///
+/// The agents the canvas makes with the child in the same call (`agents`: a starter's) are
+/// checked as the asker too, each as a create of its own ([`asker_may_nest`]).
+///
 /// For [`By::Operator`]: the operator's create. A `meta` in `spec` is carried to the
 /// parent (the canvas places the cell by it). `then` gets the reply.
 ///
@@ -197,7 +202,7 @@ pub async fn create_child<F, Fut>(
     // `meta` is the parent's to read, never a record field
     let mut record: Map<String, Value> = spec
         .iter()
-        .filter(|(k, _)| !matches!(k.as_str(), "type" | "parent_id" | "can" | "meta"))
+        .filter(|(k, _)| !matches!(k.as_str(), "type" | "parent_id" | "can" | "meta" | "agents"))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     if let Some(can) = asked.filter(|c| c.as_object().is_none_or(|m| !m.is_empty())) {
@@ -210,6 +215,17 @@ pub async fn create_child<F, Fut>(
     match checked {
         Err(refused) => then(refused).await,
         Ok(ok) => {
+            if let Some(Value::Array(with_it)) = spec.get_mut("agents") {
+                let mut made = HashSet::from([ok.id.clone()]);
+                let ids = with_it.iter().filter_map(|a| a["id"].as_str());
+                made.extend(ids.map(str::to_string));
+                let nested = by
+                    .within(async { asker_may_nest(host, &parent, with_it, &made) })
+                    .await;
+                if let Err(refused) = nested {
+                    return then(refused).await;
+                }
+            }
             spec.insert("id".into(), json!(ok.id));
             spec.extend(ok.forced);
             let itself = by.asking_chat(host).map(|chat| {
@@ -230,4 +246,27 @@ pub async fn create_child<F, Fut>(
             .await;
         }
     }
+}
+
+/// THE ASKER'S CHECK of the agents made with a child (a starter's exec agent and file
+/// agent): each as a create of its own under the canvas `parent` (their own parent, the
+/// child, is not there yet; a line on the canvas reaches its whole tree), and the values
+/// the asker's lines force go into it. A `can` line on an agent the same call makes (`made`)
+/// hands out nothing the asker would have to hold, as in `create_agent` itself; every other
+/// line is checked.
+fn asker_may_nest(
+    host: &Host,
+    parent: &AgentId,
+    agents: &mut [Value],
+    made: &HashSet<String>,
+) -> Result<(), Value> {
+    for entry in agents.iter_mut().filter_map(Value::as_object_mut) {
+        let mut record = entry.clone();
+        if let Some(Value::Object(can)) = record.get_mut("can") {
+            can.retain(|target, _| !made.contains(target));
+        }
+        let ok = host.kernel.check_asker_create(parent, &record)?;
+        entry.extend(ok.forced);
+    }
+    Ok(())
 }

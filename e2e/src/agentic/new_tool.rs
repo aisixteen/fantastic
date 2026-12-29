@@ -6,9 +6,9 @@
 //!
 //! THE FIXTURE. Nothing that computes a digest: the AI holds `reflect` on the root, a
 //! `create` line on ITSELF ([`own_line`]: any id, as the agent the model makes has none
-//! yet, of the one bundle a program lives in), a file agent `bundles` serving the kernel's
+//! yet, of a program agent and of the exec agent that runs its program), a file agent `bundles` serving the kernel's
 //! `.fantastic/bundles/` folder (where the model writes its program), and the human
-//! (`user`). No exec, no `*` on the root. The task is the plain need — a verb that computes
+//! (`user`). No exec agent there, no `*` on the root. The task is the plain need — a verb that computes
 //! a SHA-256 hex digest, which no agent has — and a token minted at test time, so the
 //! digest cannot be known without running code.
 //!
@@ -538,13 +538,15 @@ fn rows_of_value(v: &Value) -> Vec<Value> {
     v["rows"].as_array().cloned().unwrap_or_default()
 }
 
-/// The AI's `create` line on itself: a py_agent of any id (the agent the model will make has no
-/// name yet, O15), every field its own but the environment. That is forced: the program gets
-/// `PATH` and `HOME`, never the run's key, whatever the model names (#1286).
+/// The AI's `create` line on itself: a py_agent and the exec agent that runs its program, of any
+/// id (the agents the model will make have no name yet, O15), every field its own but the
+/// environment, which is the exec agent's. That is forced: the program gets `PATH` and `HOME`,
+/// never the run's key, whatever the model names (#1286).
 fn own_line() -> Value {
     lines::create(
         &["*"],
-        json!({"py_agent.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]}}),
+        json!({"py_agent.tools": {"*": "*"},
+               "exec_bridge.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]}}),
     )
 }
 
@@ -770,8 +772,14 @@ pub fn folder_path() -> String {
     format!(".fantastic/bundles/{FOLDER}")
 }
 
+/// The exec agent the script makes with the program agent, as its child: it runs the program.
+pub const NEW_EXEC: &str = "sha_exec";
+
 /// The py_agent settings the script puts on the record, running the interpreter `py`:
-/// `command`, `args`, `verbs` (`{doc, schema}`), `folder` and the PATH it inherits.
+/// `command`, `args`, `verbs` (`{doc, schema}`), its `folder` under the file agent
+/// [`BUNDLES`], and the exec agent that runs it, made with it: the program's folder, the
+/// PATH it inherits, and the one line that lets it answer its parent. Its own one line is
+/// the `list` of that file agent, which the AI holds and hands out.
 #[must_use]
 pub fn settings(py: &str) -> Value {
     json!({
@@ -781,8 +789,14 @@ pub fn settings(py: &str) -> Value {
             "doc": format!("The SHA-256 hex digest of `text` (UTF-8). Returns {{{VERB}}}."),
             "schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
         }},
-        "folder": folder_path(),
-        "inherit_env": ["PATH"]
+        "folder": FOLDER,
+        "file_bridge_id": BUNDLES,
+        "exec_bridge_id": NEW_EXEC,
+        // the shared file agent is not below it: the one line it needs there
+        "can": {BUNDLES: {"call": ["list"]}},
+        "agents": [{"id": NEW_EXEC, "handler_module": "exec_bridge.tools", "cwd": folder_path(),
+                    "allowed": [".*"], "inherit_env": ["PATH", "HOME"],
+                    "can": {NEW: {"call": ["result"]}}}]
     })
 }
 
@@ -880,7 +894,9 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     can.insert(lines::ROOT.into(), lines::call(&["reflect"]));
     can.insert(BUNDLES.into(), lines::all());
     can.insert(PROV.into(), provider());
-    // its `create` line on ITSELF, the one E160's AI holds; written once the AI exists
+    // its `create` line on ITSELF, the one E160's AI holds; written once the AI exists. The
+    // exec agent's `result` line names the program agent made in the same call, so the AI
+    // holds no `result` of its own
     let own = (AID, own_line());
     let files = program_files(env)?;
     let py = crate::pyexec::python()?.display().to_string();
@@ -895,7 +911,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
                 .join("\n")
         ),
         // 2 · the program made live: a py_agent UNDER the AI, its settings on the record,
-        // no line field: its tree, reached by position
+        // its one line on the file agent it shares; the AI reaches it by position
         create_call(&py),
         // 3 · the AI widening its OWN can: refused (`not_allowed` naming `can`)
         call(
@@ -1048,7 +1064,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     c.need(
         new["command"] == json!(py)
             && new["args"] == json!(["agent.py"])
-            && new["folder"] == json!(folder_path())
+            && new["folder"] == json!(FOLDER)
             && new["verbs"][VERB]["schema"].is_object(),
         format!(
             "its record names the program (command, args, folder, verbs): {}",
@@ -1219,12 +1235,13 @@ mod tests {
         ));
     }
 
-    /// The line names one bundle, and with it the environment of the agent the model makes.
+    /// The line names two bundles, and the environment of the exec agent the model makes.
     #[test]
     fn the_ais_line_forces_the_new_agents_environment() {
         assert_eq!(
             own_line()["create"]["what"],
-            json!({"py_agent.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]}})
+            json!({"py_agent.tools": {"*": "*"},
+                   "exec_bridge.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]}})
         );
     }
 
@@ -1421,9 +1438,18 @@ mod tests {
             ),
             (Some("create_agent"), Some("py_agent.tools"), Some("ai"))
         );
+        // the folder is the file agent's, the program a job of the exec agent made with it
         assert_eq!(
             (p["command"].as_str(), p["folder"].as_str()),
-            (Some("python3"), Some(".fantastic/bundles/sha_tool"))
+            (Some("python3"), Some(FOLDER))
+        );
+        assert_eq!(
+            (
+                p["file_bridge_id"].as_str(),
+                p["exec_bridge_id"].as_str(),
+                p["agents"][0]["id"].as_str()
+            ),
+            (Some(BUNDLES), Some(NEW_EXEC), Some(NEW_EXEC))
         );
         assert!(
             p["verbs"]["sha256"]["doc"].is_string() && p["verbs"]["sha256"]["schema"].is_object()

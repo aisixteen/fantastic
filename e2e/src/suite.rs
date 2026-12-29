@@ -884,7 +884,7 @@ last: 1
 
     /// Does the code of `text` (its unit tests apart) write a `create` line that leaves open what
     /// environment the new agent gets: one over every bundle, or one over a bundle that has an
-    /// environment (`exec_bridge`, `py_agent`) with every field and no forced `inherit_env`?
+    /// environment (`exec_bridge`) with every field and no forced `inherit_env`?
     fn opens_create(text: &str) -> bool {
         let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
         let bare: String = code.chars().filter(|c| !c.is_whitespace()).collect();
@@ -892,10 +892,9 @@ last: 1
             r#"create_any\(|create\(&\[[^\]]*\],json!\("\*"|"what":(json!\()?"\*"|"what":\{"\*":|what\.insert\("\*""#,
         )
         .unwrap();
-        let with_env = regex::Regex::new(
-            r#"(exec_bridge\.tools"|py_agent\.tools"|EXEC_MODULE)(\.into\(\))?[:,](json!\()?\{"#,
-        )
-        .unwrap();
+        let with_env =
+            regex::Regex::new(r#"(exec_bridge\.tools"|EXEC_MODULE)(\.into\(\))?[:,](json!\()?\{"#)
+                .unwrap();
         every_bundle.is_match(&bare)
             || with_env.find_iter(&bare).any(|m| {
                 let fields = braced(&bare, m.end() - 1);
@@ -913,7 +912,7 @@ last: 1
             r#"json!({"create": {"who": ["*"], "what": "*"}})"#,
             r#"json!({"create": {"who": ["*"], "what": {"*": {"cwd": "*"}}}})"#,
             r#"json!({"exec_bridge.tools": {"*": "*"}})"#,
-            r#"json!({"py_agent.tools": {"can": {"files": {"call": ["read"]}}, "*": "*"}})"#,
+            r#"json!({"exec_bridge.tools": {"can": {"files": {"call": ["read"]}}, "*": "*"}})"#,
             r#"what.insert(EXEC_MODULE.into(), json!({"cwd": "*", "inherit_env": "*"}));"#,
         ] {
             assert!(opens_create(open), "{open}");
@@ -922,6 +921,7 @@ last: 1
             r#"json!({"exec_bridge.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]}})"#,
             r#"what.insert(EXEC_MODULE.into(), json!({"*": "*", "inherit_env": ["PATH"]}));"#,
             r#"json!({"exec_bridge.tools": {"cwd": "*", "allowed": "*"}})"#,
+            r#"json!({"py_agent.tools": {"*": "*"}})"#,
             r#"json!({"file_bridge.tools": {"*": "*"}, "ai_chat.tools": {"*": "*"}})"#,
             r#"json!({"handler_module": "exec_bridge.tools", "can": {"files": {"call": ["*"]}}})"#,
             "fn f() {}\n\n#[cfg(test)]\nmod tests {\n    lines::create_any();\n}\n",

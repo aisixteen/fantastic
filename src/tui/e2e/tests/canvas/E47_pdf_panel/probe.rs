@@ -36,7 +36,7 @@ fn views_path(rec: &Value, rel: &str) -> bool {
 fn canvas_line() -> Value {
     json!({"canvas_root": {"call": CANVAS_VERBS, "create": {"who": ["*"], "what": {
         "file_bridge.tools": {"*": "*", "can": {"files": canvas_hand()["files"]}},
-        "py_agent.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]},
+        "py_agent.tools": {"*": "*"},
         "exec_bridge.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]},
     }}}})
 }

@@ -1,144 +1,259 @@
-//! A CHANGED RENDERER IS DRAWN AGAIN. The record's `renderer` is a file the agent's maker
-//! writes and edits after the agent is there, whether its program runs or not. From the
-//! agent's boot on the file is watched (native disk events), and when its text is another
-//! one the agent writes its own `renderer` field, as it is: that is the update every page
-//! holding the agent already draws it again on.
+//! THE RENDERER, READ THROUGH THE FILE AGENT AND DRAWN AGAIN WHEN IT CHANGES. The record's
+//! `renderer` is a file in `folder`, which the agent's maker writes and edits after the
+//! agent is there, whether its program runs or not. py_agent reads no file itself (#935):
+//! from the agent's boot on, a task of the agent reads the file through the file agent the
+//! record names (`read_stream`), keeps its text for [`Handler::renderer`] (which is given a
+//! record and nothing else), and follows it there (`watch_path`). When its text is another
+//! one, or a page asked before the first read ended, the agent writes its own `renderer`
+//! field, as it is: that is the update every page holding the agent already draws it
+//! again on.
+//!
+//! [`Handler::renderer`]: fantastic_kernel::bundle::Handler::renderer
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 
-use fantastic_kernel::bundle::Handler;
-use fantastic_kernel::{AgentId, Kernel};
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use serde_json::{Map, Value};
+use fantastic_kernel::{AgentId, Kernel, SubscriberToken};
+use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
 
-/// The watcher of an agent's renderer file. Dropped, it ends the task that follows it.
-type Eye = Arc<Mutex<RecommendedWatcher>>;
+use crate::{ask, record_of, text_of};
 
-/// Each agent's renderer file and its watcher.
+/// The renderer file a record names: the file agent and the path under its root.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Target {
+    files: String,
+    path: String,
+}
+
+impl Target {
+    /// The renderer `record` names; none when a field is absent or the name leaves the
+    /// folder (absolute, or with `..`).
+    pub(crate) fn of(record: &Map<String, Value>) -> Option<Self> {
+        let folder = text_of(record, "folder")?;
+        let files = text_of(record, "file_bridge_id")?;
+        let name = text_of(record, "renderer")?;
+        let mut path = folder.trim_end_matches('/').to_string();
+        for part in Path::new(name).components() {
+            match part {
+                Component::CurDir => {}
+                Component::Normal(p) => {
+                    path.push('/');
+                    path.push_str(p.to_str()?);
+                }
+                _ => return None,
+            }
+        }
+        Some(Self {
+            files: files.to_string(),
+            path,
+        })
+    }
+
+    /// The name its text is kept under.
+    pub(crate) fn key(&self) -> String {
+        format!("{}\n{}", self.files, self.path)
+    }
+}
+
+/// The renderer texts read so far, and the ones asked for before they were read.
 #[derive(Default)]
-struct Eyes(Mutex<HashMap<String, (PathBuf, Eye)>>);
+pub(crate) struct Renderers {
+    texts: Mutex<HashMap<String, String>>,
+    missed: Mutex<HashSet<String>>,
+}
+
+impl Renderers {
+    /// The text kept under `key`; a miss is remembered, so the read that ends later is
+    /// announced.
+    pub(crate) fn get(&self, key: &str) -> Option<String> {
+        let text = self.texts.lock().expect("renderers").get(key).cloned();
+        if text.is_none() {
+            self.missed
+                .lock()
+                .expect("renderers")
+                .insert(key.to_string());
+        }
+        text
+    }
+
+    /// Keep `text` under `key` (none: forget it). Returns whether it was asked for and
+    /// missed since the last time.
+    fn set(&self, key: &str, text: Option<&String>) -> bool {
+        let mut texts = self.texts.lock().expect("renderers");
+        match text {
+            Some(t) => texts.insert(key.to_string(), t.clone()),
+            None => texts.remove(key),
+        };
+        self.missed.lock().expect("renderers").remove(key)
+    }
+}
+
+/// Each followed agent: its tap of its own record's changes, and the wake of its task.
+/// Dropped (both), the task ends.
+#[derive(Default)]
+struct Eyes(Mutex<HashMap<String, (SubscriberToken, mpsc::UnboundedSender<()>)>>);
 
 fn eyes(kernel: &Kernel) -> Arc<Eyes> {
     kernel.extension::<Eyes>("py_agent.redraw")
 }
 
-/// The renderer file `record` names.
-fn file_of(record: &Map<String, Value>) -> Option<PathBuf> {
-    let folder = record.get("folder")?.as_str().filter(|f| !f.is_empty())?;
-    let file = record.get("renderer")?.as_str().filter(|f| !f.is_empty())?;
-    Some(Path::new(folder).join(file))
-}
-
-/// The renderer's text now: none while it is missing or still being written.
-fn text_of(record: &Map<String, Value>) -> Option<String> {
-    crate::PyAgentBundle
-        .renderer(record)
-        .filter(|t| !t.trim().is_empty())
-}
-
-/// The nearest folder of `file` that exists.
-fn near(file: &Path) -> PathBuf {
-    file.ancestors()
-        .skip(1)
-        .find(|p| p.is_dir())
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
-}
-
-/// Watches the nearest folder of `file`, moving down as its folders appear; `at` is the one
-/// watched now. A folder made again under its name is another folder, so it is watched anew.
-fn arm(eye: &std::sync::Weak<Mutex<RecommendedWatcher>>, file: &Path, at: &mut Option<PathBuf>) {
-    let Some(eye) = eye.upgrade() else { return };
-    let mut eye = eye.lock().expect("py_agent redraw");
-    loop {
-        if let Some(old) = at.take() {
-            let _ = eye.unwatch(&old);
-        }
-        let dir = near(file);
-        if eye.watch(&dir, RecursiveMode::NonRecursive).is_err() {
-            return;
-        }
-        let nearest = near(file) == dir;
-        *at = Some(dir);
-        if nearest {
-            return;
-        }
-    }
-}
-
-/// Follow the renderer file of agent `id`, whose record is `record`; the same file is
-/// followed once.
-pub(crate) fn follow(id: &AgentId, kernel: &Arc<Kernel>, record: &Map<String, Value>) {
-    let Some(file) = file_of(record) else {
-        forget(id, kernel);
-        return;
-    };
+/// Follow the renderer of agent `id`: once per agent; its task reads the record again at
+/// each change of it.
+pub(crate) fn follow(id: &AgentId, kernel: &Arc<Kernel>, cache: &Arc<Renderers>) {
     let eyes = eyes(kernel);
     let mut eyes = eyes.0.lock().expect("py_agent redraw");
-    if eyes.get(id.as_str()).is_some_and(|(f, _)| *f == file) {
+    if eyes.contains_key(id.as_str()) {
         return;
     }
-    // `true` where a file or a folder came, went or was renamed
-    let (tx, mut rx) = mpsc::unbounded_channel::<bool>();
-    let eye = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
-        let Ok(ev) = ev else { return };
-        // reading the file is an event too, and no change
-        if !matches!(ev.kind, EventKind::Access(_)) {
-            let _ = tx.send(!matches!(
-                ev.kind,
-                EventKind::Modify(notify::event::ModifyKind::Data(_))
-            ));
+    let (tx, rx) = mpsc::unbounded_channel();
+    let (wake, me) = (tx.clone(), id.as_str().to_string());
+    let token = kernel.add_lifecycle_subscriber(Arc::new(move |ev: &Value, _| {
+        if ev["kind"] == "updated" && ev["agent_id"] == me.as_str() {
+            let _ = wake.send(());
         }
-    });
-    let eye = match eye {
-        Ok(eye) => Arc::new(Mutex::new(eye)),
-        Err(e) => {
-            fantastic_kernel::elog!("  [py_agent] {id}: its renderer is not watched: {e}");
-            return;
-        }
-    };
-    // read before the watch is there: a change in between is seen by the first pass
-    let mut drawn = text_of(record);
-    let weak = Arc::downgrade(&eye);
-    let mut at = None;
-    arm(&weak, &file, &mut at);
-    eyes.insert(id.as_str().to_string(), (file.clone(), eye));
-    let (k, me) = (Arc::clone(kernel), id.clone());
-    kernel.spawn_task(id, "renderer", async move {
-        let mut next = Some(false);
-        while let Some(mut moved) = next {
-            while let Ok(m) = rx.try_recv() {
-                moved |= m;
-            }
-            if moved && (at.as_deref() != file.parent() || !at.as_deref().is_some_and(Path::is_dir))
-            {
-                arm(&weak, &file, &mut at);
-            }
-            let Some(record) = k.resolve_target(me.as_str()).map(|a| a.record().meta) else {
-                return;
-            };
-            let name = record.get("renderer").cloned();
-            let now = tokio::task::spawn_blocking(move || text_of(&record)).await;
-            if let (Some(name), Ok(Some(now))) = (name, now) {
-                if drawn.as_ref() != Some(&now) {
-                    drawn = Some(now);
-                    let mut patch = Map::new();
-                    patch.insert("renderer".to_string(), name);
-                    k.write_own(&me, patch, |_| async {}).await;
-                }
-            }
-            next = rx.recv().await;
-        }
-    });
+    }));
+    eyes.insert(id.as_str().to_string(), (token, tx));
+    kernel.spawn_task(
+        id,
+        "renderer",
+        run(Arc::clone(kernel), id.clone(), Arc::clone(cache), rx),
+    );
 }
 
-/// Agent `id` is gone, or names no renderer: its file is followed no more.
+/// Agent `id` is gone: its renderer is followed no more.
 pub(crate) fn forget(id: &AgentId, kernel: &Kernel) {
-    eyes(kernel)
+    let gone = eyes(kernel)
         .0
         .lock()
         .expect("py_agent redraw")
         .remove(id.as_str());
+    if let Some((token, _)) = gone {
+        kernel.remove_state_subscriber(token);
+    }
+}
+
+/// The whole file through the file agent's `read_stream`; none when it is refused
+/// (missing, outside what the file agent serves), no text, or blank (still being written).
+async fn load(kernel: &Arc<Kernel>, t: &Target) -> Option<String> {
+    let (mut bytes, mut offset) = (Vec::new(), 0u64);
+    loop {
+        let out = ask(
+            kernel,
+            &t.files,
+            json!({"type": "read_stream", "path": t.path, "offset": offset}),
+        )
+        .await;
+        if fantastic_kernel::is_refused(&out.result) {
+            return None;
+        }
+        if let Some(b) = out.body.as_ref().and_then(|b| b.at("bytes")) {
+            bytes.extend_from_slice(b);
+        }
+        if out.result.get("eof").and_then(Value::as_bool) == Some(true) {
+            break;
+        }
+        offset = out.result.get("next_offset").and_then(Value::as_u64)?;
+    }
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+}
+
+/// The agent's renderer task: one renderer file at a time, until the agent is forgotten.
+async fn run(
+    kernel: Arc<Kernel>,
+    me: AgentId,
+    cache: Arc<Renderers>,
+    mut wakes: mpsc::UnboundedReceiver<()>,
+) {
+    let proxy = AgentId::from(format!("_py_r_{}", kernel.mint_id()).as_str());
+    loop {
+        let Some(t) = Target::of(&record_of(&kernel, &me)) else {
+            // no renderer named: until the record changes
+            if wakes.recv().await.is_none() {
+                return;
+            }
+            continue;
+        };
+        let files = AgentId::from(t.files.as_str());
+        // THE READER REGISTERS FIRST, then the watch, then the first read: a change in
+        // between is seen
+        let mut rx = kernel.ensure_inbox(&proxy);
+        let watched = match kernel.watch(&files, proxy.clone()).await {
+            Some(denied) => Err(denied),
+            None => {
+                let w = ask(
+                    &kernel,
+                    &t.files,
+                    json!({"type": "watch_path", "path": t.path}),
+                )
+                .await;
+                if fantastic_kernel::is_refused(&w.result) {
+                    Err(w.result)
+                } else {
+                    Ok(())
+                }
+            }
+        };
+        if let Err(why) = &watched {
+            fantastic_kernel::elog!("  [py_agent] {me}: its renderer is not watched: {why}");
+        }
+        let name = Path::new(&t.path).file_name().map(|n| n.to_os_string());
+        let (key, mut drawn, mut first) = (t.key(), None::<String>, true);
+        let ended = 'file: loop {
+            let now = load(&kernel, &t).await;
+            let missed = cache.set(&key, now.as_ref());
+            let tell = now.is_some() && if first { missed } else { now != drawn };
+            if first || now.is_some() {
+                drawn = now;
+            }
+            first = false;
+            if tell {
+                if let Some(field) = record_of(&kernel, &me).get("renderer").cloned() {
+                    let mut patch = Map::new();
+                    patch.insert("renderer".to_string(), field);
+                    kernel.write_own(&me, patch, |_| async {}).await;
+                }
+            }
+            loop {
+                tokio::select! {
+                    wake = wakes.recv() => {
+                        if wake.is_none() {
+                            break 'file true;
+                        }
+                        if Target::of(&record_of(&kernel, &me)).as_ref() != Some(&t) {
+                            break 'file false;
+                        }
+                    }
+                    item = rx.recv() => {
+                        let Some(item) = item else { break 'file true };
+                        let of = item.payload.get("path").and_then(Value::as_str);
+                        if item.payload.get("type").and_then(Value::as_str) == Some("changed")
+                            && of.and_then(|p| Path::new(p).file_name()) == name.as_deref()
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+        };
+        if watched.is_ok() {
+            let _ = kernel
+                .call(
+                    fantastic_kernel::Item::new(
+                        files.clone(),
+                        json!({"type": "unwatch_path", "path": t.path}),
+                    ),
+                    |_| async {},
+                )
+                .await;
+        }
+        kernel.unwatch(&files, &proxy).await;
+        kernel.remove_inbox(&proxy);
+        if ended {
+            return;
+        }
+    }
 }

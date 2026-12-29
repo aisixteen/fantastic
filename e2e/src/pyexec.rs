@@ -67,3 +67,39 @@ mod tests {
         }
     }
 }
+
+/// A program agent's create fields with the two agents it goes through, made in the same
+/// call as its children: the exec agent `<id>_exec` that runs the program in `cwd` (any
+/// command, the one line that lets it answer its parent) and the file agent `<id>_files`
+/// over `root`; `folder` is the program's folder under that root.
+#[must_use]
+pub fn bridged(
+    mut rec: serde_json::Value,
+    id: &str,
+    cwd: &str,
+    root: &str,
+    folder: &str,
+) -> serde_json::Value {
+    let (exec, files) = (format!("{id}_exec"), format!("{id}_files"));
+    let mut runner = serde_json::json!({"id": exec, "handler_module": "exec_bridge.tools",
+        "cwd": cwd, "allowed": ["(?s).*"], "can": {"$parent": {"call": ["result"]}}});
+    // the program's environment and its own calls are the exec agent's
+    if let Some(names) = rec
+        .as_object_mut()
+        .and_then(|r| r.shift_remove("inherit_env"))
+    {
+        runner["inherit_env"] = names;
+    }
+    if let Some(lines) = rec.get("can").and_then(serde_json::Value::as_object) {
+        for (target, level) in lines {
+            runner["can"][target] = level.clone();
+        }
+    }
+    rec["id"] = serde_json::json!(id);
+    rec["folder"] = serde_json::json!(folder);
+    rec["exec_bridge_id"] = serde_json::json!(exec);
+    rec["file_bridge_id"] = serde_json::json!(files);
+    rec["agents"] = serde_json::json!([runner,
+        {"id": files, "handler_module": "file_bridge.tools", "root": root, "allow": ["."]}]);
+    rec
+}

@@ -2,8 +2,8 @@
 //! speaking the reference helper), each run by an agent created directly.
 
 use super::*;
-use fantastic_kernel::test_support::symlink;
 use fantastic_kernel::{Agent, Item};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -61,20 +61,39 @@ fn folder_of(tmp: &TempDir, name: &str, program: &str) -> PathBuf {
     folder
 }
 
-/// The record fields that make an agent run `agent.py` in `folder`.
+/// The record fields that make an agent run `agent.py` in `folder` (the folder as the
+/// test wrote it; [`create`] names it under the file agent's root, makes the two bridges
+/// hands `inherit_env` to the exec agent, whose it is, and gives it the same `can`).
 fn fields(folder: &Path, verbs: Value) -> Value {
     json!({
         "command": "python3",
         "args": ["agent.py"],
         "folder": folder.to_string_lossy(),
+        "exec_bridge_id": "an_exec",
+        "file_bridge_id": "a_files",
         "verbs": verbs,
         "inherit_env": ["PATH"],
     })
 }
 
+/// A kernel on disk (work folder = `tmp`) with the program agent and the two bundles it
+/// goes through.
 fn kernel_for(tmp: &TempDir) -> Arc<Kernel> {
-    let mut kernel = Kernel::new();
-    kernel.bundles.register(HANDLER_MODULE, PyAgentBundle);
+    let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+        state_dir: tmp.path().join(".fantastic"),
+        work_dir: tmp.path().to_path_buf(),
+    });
+    kernel
+        .bundles
+        .register(HANDLER_MODULE, PyAgentBundle::default());
+    kernel.bundles.register(
+        fantastic_exec_bridge::HANDLER_MODULE,
+        fantastic_exec_bridge::ExecBridgeBundle,
+    );
+    kernel.bundles.register(
+        fantastic_file::HANDLER_MODULE,
+        fantastic_file::FileBundle::default(),
+    );
     let kernel = Arc::new(kernel);
     let root = Agent::new(
         AgentId::from("kernel_state"),
@@ -99,7 +118,50 @@ async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
     .result
 }
 
+/// The folder `abs` as a path under the work folder.
+fn under(kernel: &Kernel, abs: &str) -> String {
+    let root = kernel.work_dir().unwrap();
+    let rel = Path::new(abs).strip_prefix(&root).unwrap_or(Path::new(abs));
+    rel.to_string_lossy().to_string()
+}
+
+/// Create program agent `id` with its two bridges as its children, in the one call: the
+/// exec agent `<id>_exec` (its folder the program's, every command allowed, `inherit_env`
+/// as `fields` names it, the program agent's own `can`, and the one line that lets it
+/// answer its parent) and
+/// the file agent `<id>_files` over the work folder.
 async fn create(kernel: &Arc<Kernel>, id: &str, fields: Value) -> Value {
+    let mut f = fields.as_object().unwrap().clone();
+    let folder = f
+        .get("folder")
+        .and_then(Value::as_str)
+        .map(|a| under(kernel, a));
+    if let Some(rel) = &folder {
+        f.insert("folder".into(), json!(rel));
+    }
+    // the program calls as the exec agent: it holds the same lines, under its parent's
+    let mut can = f.get("can").cloned().unwrap_or_else(|| json!({}));
+    can["$parent"] = json!({"call": ["result"]});
+    let (exec, files) = (format!("{id}_exec"), format!("{id}_files"));
+    let mut runner = json!({"id": exec, "handler_module": fantastic_exec_bridge::HANDLER_MODULE,
+        "cwd": folder.unwrap_or_else(|| ".".to_string()), "allowed": [".*"], "can": can});
+    if let Some(names) = f.remove("inherit_env") {
+        runner["inherit_env"] = names;
+    }
+    for (field, bridge) in [("exec_bridge_id", &exec), ("file_bridge_id", &files)] {
+        if f.contains_key(field) || f.contains_key("starter") {
+            f.insert(field.into(), json!(bridge));
+        }
+    }
+    f.insert(
+        "agents".into(),
+        json!([runner, {"id": files, "handler_module": fantastic_file::HANDLER_MODULE, "root": ".", "allow": ["."]}]),
+    );
+    create_raw(kernel, id, Value::Object(f)).await
+}
+
+/// `create_agent` of program agent `id` with `fields` as they are.
+async fn create_raw(kernel: &Arc<Kernel>, id: &str, fields: Value) -> Value {
     let mut payload = json!({"type": "create_agent", "parent_id": "kernel_state", "handler_module": HANDLER_MODULE, "id": id});
     payload
         .as_object_mut()
@@ -263,10 +325,11 @@ async fn an_exit_settles_the_call_and_nothing_respawns() {
     delete(&kernel, "rs_m1").await;
 }
 
-/// A boot the program settings refuse (a bare command, no PATH) leaves its refusal as the
-/// answer of every call, not the respawn hint.
+/// A start the exec agent refuses (a bare command, and its record lets no PATH through)
+/// leaves that refusal as the answer of every call, not the respawn hint: it names the
+/// exec agent and the verb, and keeps the exec agent's reason and hint.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_refused_boot_is_what_a_call_answers() {
+async fn a_refused_start_is_what_a_call_answers() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
     let folder = folder_of(&tmp, "rs_nb", ECHO);
@@ -275,15 +338,28 @@ async fn a_refused_boot_is_what_a_call_answers() {
     create(&kernel, "rs_nb", f).await;
     let out = call(&kernel, "rs_nb", json!({"type": "echo", "text": "x"})).await;
     assert_eq!(out["reason"], "missing_arg", "{out}");
-    assert_eq!(out["arg"], "PATH", "{out}");
     assert!(
-        out["error"].as_str().unwrap().contains("bare command"),
+        out["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("rs_nb: rs_nb_exec refused start: "),
         "{out}"
     );
     assert!(
         out["hint"].as_str().unwrap().contains("inherit_env"),
         "{out}"
     );
+    let rf = call(&kernel, "rs_nb", json!({"type": "reflect"})).await;
+    assert_eq!(rf["program"], "stopped", "{rf}");
+    assert!(
+        rf["program_error"]
+            .as_str()
+            .unwrap()
+            .contains("refused start"),
+        "{rf}"
+    );
+    let st = call(&kernel, "rs_nb_exec", json!({"type": "status"})).await;
+    assert_eq!(st["jobs"], json!([]), "nothing runs: {st}");
     delete(&kernel, "rs_nb").await;
 }
 
@@ -356,6 +432,8 @@ async fn a_record_with_unusable_program_settings_is_refused() {
     let cases = [
         ("command", "command: required"),
         ("folder", "folder: required"),
+        ("exec_bridge_id", "exec_bridge_id: required — "),
+        ("file_bridge_id", "file_bridge_id: required — "),
         ("verbs", "verbs: required"),
     ];
     for (drop, fragment) in cases {
@@ -368,6 +446,20 @@ async fn a_record_with_unusable_program_settings_is_refused() {
             "{drop}: {r}"
         );
     }
+    // neither bridge named: one refusal says both, and what they are
+    let mut f = rec(good.clone());
+    f.remove("exec_bridge_id");
+    f.remove("file_bridge_id");
+    let r = create_raw(&kernel, "rs_b1", Value::Object(f)).await;
+    let e = r["error"].as_str().unwrap_or_default();
+    assert!(
+        e.contains("exec_bridge_id, file_bridge_id: required — ")
+            && e.contains("exec_bridge.tools")
+            && e.contains("file_bridge.tools")
+            && e.contains("call [result]"),
+        "{r}"
+    );
+    assert!(!kernel.exists("rs_b1"));
     let mut f = good.clone();
     f["verbs"] = json!({});
     let r = create(&kernel, "rs_b1", f).await;
@@ -503,7 +595,7 @@ async fn an_unknown_verb_is_refused_by_the_entry() {
     let out = call(&kernel, "rs_s1", json!({"type": "shutdown", "reason": 5})).await;
     assert_eq!(out["reason"], "bad_arg", "{out}");
     assert_eq!(out["arg"], "reason", "{out}");
-    assert_eq!(Handler::verbs(&PyAgentBundle).len(), 2);
+    assert_eq!(Handler::verbs(&PyAgentBundle::default()).len(), 3);
     delete(&kernel, "rs_s1").await;
 }
 
@@ -550,34 +642,55 @@ fn rec(v: Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap()
 }
 
-/// A record naming `folder` (holding a written `renderer.js`) and a renderer.
-fn drawn(tmp: &TempDir, name: &str, renderer: Value) -> (PathBuf, Map<String, Value>) {
-    let folder = folder_of(tmp, name, WEB);
-    std::fs::write(
-        folder.join("renderer.js"),
-        "export function mount(ctx) {}\n",
-    )
-    .unwrap();
-    let record = rec(json!({"folder": folder.to_string_lossy(), "renderer": renderer}));
-    (folder, record)
+/// What the registered bundle draws for agent `id` now.
+fn source(kernel: &Kernel, id: &str) -> Option<String> {
+    let record = kernel.resolve_target(id).unwrap().record().meta;
+    kernel
+        .bundles
+        .get(HANDLER_MODULE)
+        .unwrap()
+        .renderer(&record)
 }
 
+/// THE RENDERER'S FILE is the one the record names under the file agent's root: `folder`
+/// and `renderer` joined. A name that leaves the folder (absolute, `..`), an empty one, a
+/// record with no folder or no file agent names none.
 #[test]
-fn renderer_reads_the_file_the_record_names() {
+fn the_renderer_file_is_named_under_the_file_agents_root() {
+    let of = |v: Value| redraw::Target::of(&rec(v)).map(|t| t.key());
+    let full = |renderer: Value| {
+        of(json!({"folder": "progs/a", "file_bridge_id": "fb", "renderer": renderer}))
+    };
+    assert_eq!(
+        full(json!("renderer.js")).as_deref(),
+        Some("fb\nprogs/a/renderer.js")
+    );
+    assert_eq!(
+        full(json!("./web/r.js")).as_deref(),
+        Some("fb\nprogs/a/web/r.js")
+    );
+    for p in ["../secret.js", "web/../../secret.js", "/etc/secret.js", ""] {
+        assert!(full(json!(p)).is_none(), "{p} must not be read");
+    }
+    assert!(full(json!(5)).is_none());
+    assert!(of(json!({"folder": "progs/a", "file_bridge_id": "fb"})).is_none());
+    assert!(of(json!({"file_bridge_id": "fb", "renderer": "renderer.js"})).is_none());
+    assert!(of(json!({"folder": "progs/a", "renderer": "renderer.js"})).is_none());
+}
+
+/// A record whose renderer file is missing, or that names none, draws nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_renderer_file_draws_nothing() {
     let tmp = TempDir::new().unwrap();
-    let (folder, record) = drawn(&tmp, "rs_rend", json!("renderer.js"));
-    assert_eq!(
-        Handler::renderer(&PyAgentBundle, &record).as_deref(),
-        Some("export function mount(ctx) {}\n")
-    );
-    std::fs::create_dir_all(folder.join("web")).unwrap();
-    std::fs::write(folder.join("web/r.js"), "export const mount = () => {};\n").unwrap();
-    let mut other = record.clone();
-    other.insert("renderer".into(), json!("./web/r.js"));
-    assert_eq!(
-        Handler::renderer(&PyAgentBundle, &other).as_deref(),
-        Some("export const mount = () => {};\n")
-    );
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_rn", WEB);
+    let mut f = fields(&folder, echo_ping());
+    f["renderer"] = json!("gone.js");
+    create(&kernel, "rs_rn", f).await;
+    call(&kernel, "rs_rn", json!({"type": "echo", "text": "up"})).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(source(&kernel, "rs_rn").is_none());
+    delete(&kernel, "rs_rn").await;
 }
 
 /// An agent's record names the renderer: the registered bundle reads it from the
@@ -597,12 +710,27 @@ async fn an_agent_draws_the_renderer_its_record_names() {
     create(&kernel, "rs_dr1", f).await;
     let record = kernel.resolve_target("rs_dr1").unwrap().record().meta;
     assert_eq!(record["renderer"], "renderer.js", "{record:?}");
-    let source = kernel
-        .bundles
-        .get(HANDLER_MODULE)
-        .unwrap()
-        .renderer(&record);
-    assert_eq!(source.as_deref(), Some("export function mount(ctx) {}\n"));
+    // read through the file agent, a moment after the boot
+    wait_for(|| source(&kernel, "rs_dr1").is_some()).await;
+    assert_eq!(
+        source(&kernel, "rs_dr1").as_deref(),
+        Some("export function mount(ctx) {}\n")
+    );
+    // the file agent read it: with its root elsewhere the same record draws nothing
+    let up = call(
+        &kernel,
+        "kernel_state",
+        json!({"type": "update_agent", "id": "rs_dr1_files", "root": "rs_dr1/nowhere"}),
+    )
+    .await;
+    assert!(up.get("error").is_none(), "{up}");
+    std::fs::write(folder.join("renderer.js"), "export function mount(c) {}\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_ne!(
+        source(&kernel, "rs_dr1").as_deref(),
+        Some("export function mount(c) {}\n"),
+        "a file outside what the file agent serves is not read"
+    );
     delete(&kernel, "rs_dr1").await;
 }
 
@@ -636,53 +764,8 @@ async fn an_updated_renderer_is_the_one_drawn() {
     assert_eq!(up["updated"], true, "{up}");
     let record = kernel.resolve_target("rs_dr2").unwrap().record().meta;
     assert_eq!(record["renderer"], "renderer_v2.js", "{record:?}");
-    let source = kernel
-        .bundles
-        .get(HANDLER_MODULE)
-        .unwrap()
-        .renderer(&record);
-    assert_eq!(
-        source.as_deref(),
-        Some("export function mount(ctx) { /* v2 */ }\n")
-    );
+    wait_for(|| source(&kernel, "rs_dr2").is_some_and(|t| t.contains("v2"))).await;
     delete(&kernel, "rs_dr2").await;
-}
-
-#[test]
-fn renderer_refuses_a_path_outside_the_folder() {
-    let tmp = TempDir::new().unwrap();
-    let (folder, record) = drawn(&tmp, "rs_rout", json!("renderer.js"));
-    let outside = tmp.path().join("secret.js");
-    std::fs::write(&outside, "export function mount() {}\n").unwrap();
-    let abs = outside.to_string_lossy().to_string();
-    for p in ["../secret.js", "web/../../secret.js", abs.as_str(), ""] {
-        let mut r = record.clone();
-        r.insert("renderer".into(), json!(p));
-        assert!(
-            Handler::renderer(&PyAgentBundle, &r).is_none(),
-            "{p} must not be read"
-        );
-    }
-    // a link inside the folder that points out of it
-    symlink(&outside, folder.join("out.js")).unwrap();
-    let mut r = record.clone();
-    r.insert("renderer".into(), json!("out.js"));
-    assert!(Handler::renderer(&PyAgentBundle, &r).is_none());
-}
-
-#[test]
-fn no_renderer_field_is_name_only() {
-    let tmp = TempDir::new().unwrap();
-    let (_, record) = drawn(&tmp, "rs_rnone", json!("renderer.js"));
-    let mut r = record.clone();
-    r.remove("renderer");
-    assert!(Handler::renderer(&PyAgentBundle, &r).is_none());
-    r.insert("renderer".into(), json!(5));
-    assert!(Handler::renderer(&PyAgentBundle, &r).is_none());
-    r.insert("renderer".into(), json!("gone.js"));
-    assert!(Handler::renderer(&PyAgentBundle, &r).is_none());
-    // no folder, no renderer
-    assert!(Handler::renderer(&PyAgentBundle, &rec(json!({"renderer": "renderer.js"}))).is_none());
 }
 
 /// An agent born from a starter: its first boot writes the starter's files into its new
@@ -714,6 +797,25 @@ async fn an_agent_born_from_a_starter_writes_its_program_and_runs_it() {
     assert_eq!(meta["renderer"], "renderer.js");
     assert!(meta.get("can").is_none(), "a starter sets no grant");
     delete(&kernel, "py_s1").await;
+    // a starter goes in a new folder only: one the file agent lists is refused
+    let r = create(
+        &kernel,
+        "py_s1b",
+        json!({"starter": "python_agent", "folder": folder.to_string_lossy(), "inherit_env": ["PATH"]}),
+    )
+    .await;
+    assert_eq!(r["id"], "py_s1b", "{r}");
+    let out = call(&kernel, "py_s1b", json!({"type": "reflect"})).await;
+    wait_for(|| run_of(&kernel, &AgentId::from("py_s1b")).is_some_and(|r| r.stopped())).await;
+    let out2 = call(&kernel, "py_s1b", json!({"type": "reflect"})).await;
+    assert!(
+        out2["program_error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("already exists"),
+        "{out} {out2}"
+    );
+    delete(&kernel, "py_s1b").await;
 }
 
 /// A starter that is not one py_agent ships, or no folder for it, is refused at the create.
@@ -779,16 +881,20 @@ async fn a_starter_with_a_command_is_refused_at_the_create() {
     delete(&kernel, "py_s4").await;
 }
 
-/// A MISSING `folder` is named, not the program that is there.
+/// A MISSING `folder` is named, not the program that is there: its file agent has none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_missing_folder_is_named_not_the_command() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
     let gone = tmp.path().join("no_such_dir");
     create(&kernel, "py_gone", fields(&gone, verbs())).await;
-    let r = call(&kernel, "py_gone", json!({"type": "boot"})).await;
-    assert_eq!(r["reason"], "transport_error", "{r}");
+    let r = call(&kernel, "py_gone", json!({"type": "echo", "text": "x"})).await;
+    assert_eq!(r["reason"], "not_found", "{r}");
     let e = r["error"].as_str().unwrap_or_default();
+    assert!(
+        e.starts_with("py_gone: py_gone_files refused list: "),
+        "{r}"
+    );
     assert!(e.contains("no_such_dir") && !e.contains("python3"), "{r}");
 }
 
@@ -1240,149 +1346,40 @@ fa.serve({"start": start, "stop": stop})
     delete(&kernel, "rs_src").await;
 }
 
-#[test]
-fn a_program_output_line_is_logged_with_its_agent_id_and_cut() {
-    assert_eq!(super::log_text("bot", "hello"), "  [py_agent bot] hello");
-    let long = "é".repeat(super::LOG_LINE + 10);
-    assert_eq!(
-        super::log_text("bot", &long).chars().count(),
-        "  [py_agent bot] ".chars().count() + super::LOG_LINE
-    );
-}
-
-/// THE DRAIN never stops and never grows: a line with no newline is kept to its cap,
-/// bytes that are not UTF-8 are read lossily, and every line after them still comes.
-#[tokio::test]
-async fn drain_lines_survives_long_lines_and_bytes_that_are_not_utf8() {
-    let mut input = vec![b'x'; super::LOG_LINE * 10];
-    input.extend_from_slice(b"\n\xff\xfe bad\nlast");
-    let mut got = Vec::new();
-    super::drain_lines(&input[..], |l| got.push(l.to_string())).await;
-    assert_eq!(got.len(), 3, "{got:?}");
-    assert_eq!(got[0].len(), super::LOG_LINE * 4);
-    assert!(got[1].ends_with(" bad"), "{:?}", got[1]);
-    assert_eq!(got[2], "last");
-}
-
-/// A pipe that gives `reads` one after the other.
-struct Reads(std::collections::VecDeque<std::io::Result<&'static [u8]>>);
-
-impl tokio::io::AsyncRead for Reads {
-    fn poll_read(
-        mut self: std::pin::Pin<&mut Self>,
-        _cx: &mut std::task::Context<'_>,
-        buf: &mut tokio::io::ReadBuf<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        std::task::Poll::Ready(match self.0.pop_front() {
-            Some(Ok(b)) => {
-                buf.put_slice(b);
-                Ok(())
-            }
-            Some(Err(e)) => Err(e),
-            None => Ok(()),
-        })
-    }
-}
-
-/// An interrupted read is read again; any other error ends the drain, and the line begun
-/// before it is still handed on.
-#[tokio::test]
-async fn drain_lines_reads_on_after_an_interrupt_and_ends_at_an_error() {
-    use std::io::{Error, ErrorKind};
-    let mut pipe = Reads(
-        [
-            Ok(b"one\ntw".as_slice()),
-            Err(Error::from(ErrorKind::Interrupted)),
-            Ok(b"o\nthr".as_slice()),
-            Err(Error::from(ErrorKind::BrokenPipe)),
-            Ok(b"never\n".as_slice()),
-        ]
-        .into(),
-    );
-    let mut got = Vec::new();
-    super::drain_lines(&mut pipe, |l| got.push(l.to_string())).await;
-    assert_eq!(got, ["one", "two", "thr"]);
-    assert_eq!(pipe.0.len(), 1, "nothing is read after the error");
-}
-
-/// A run as `start` builds it, already `Running`, with no program behind it.
-fn bare_run() -> (Arc<Run>, mpsc::UnboundedReceiver<Value>) {
-    let (out, sent) = mpsc::unbounded_channel();
-    let run = Run {
-        phase: watch::Sender::new(Phase::Running),
-        error: Mutex::new(None),
-        code: Mutex::new(None),
-        pending: Mutex::new(HashMap::new()),
-        rid: AtomicU64::new(0),
-        out,
-        pid: -1,
-        stop: Arc::new(Notify::new()),
-        task_ids: Mutex::new(HashSet::new()),
-        stderr: watch::Sender::new(String::new()),
-        started: Instant::now(),
-    };
-    (Arc::new(run), sent)
-}
-
 /// A call that arrives while the program stops is answered `transport_closed`, as every
 /// call in flight is: the stop answers what waits once, so no call may start to wait after
-/// it. The test holds the run's table of waiting calls to bring the two together: a call
-/// that has its number and a stop that has marked the run stopped both come to the table,
-/// then go on in whichever order. Once the stop is done, the call has its answer.
+/// it. A call entering the run's table of waiting calls and a stop race here; whichever
+/// order they take, the call is refused at the table or its answer is there once the stop
+/// is done.
 #[test]
 fn a_call_that_arrives_while_the_program_stops_is_answered() {
-    use std::future::Future;
     use std::sync::atomic::AtomicBool;
-    use std::task::{Context, Poll, Waker};
-    let (bundle, kernel) = (PyAgentBundle, Kernel::new());
     let id = AgentId::from("rs_race");
-    let payload = json!({"type": "echo", "text": "x"});
-    for round in 0..200 {
-        let (run, _sent) = bare_run();
-        runs(&kernel)
-            .lock()
-            .unwrap()
-            .insert(id.as_str().to_string(), Arc::clone(&run));
-        let [stop, stopped] = [(); 2].map(|()| AtomicBool::new(false));
-        let held = run.pending.lock().unwrap();
-        let answer = std::thread::scope(|s| {
+    for round in 0..2000 {
+        let run = Run::new();
+        run.phase.send_replace(Phase::Running);
+        let go = AtomicBool::new(false);
+        let entered = std::thread::scope(|s| {
             let call = s.spawn(|| {
-                let mut cx = Context::from_waker(Waker::noop());
-                let mut call = Box::pin(bundle.call(&id, &kernel, &payload));
-                if let Poll::Ready(answer) = call.as_mut().poll(&mut cx) {
-                    return Some(answer);
-                }
-                while !stopped.load(Ordering::SeqCst) {
-                    std::thread::yield_now();
-                }
-                match call.as_mut().poll(&mut cx) {
-                    Poll::Ready(answer) => Some(answer),
-                    Poll::Pending => None,
-                }
-            });
-            s.spawn(|| {
-                while !stop.load(Ordering::SeqCst) {
+                while !go.load(Ordering::SeqCst) {
                     std::hint::spin_loop();
                 }
-                stop_run(&id, &run, "the program stopped".to_string(), true);
-                stopped.store(true, Ordering::SeqCst);
+                enter(&id, &run)
             });
-            // the call has its number: it is at the table, or there in a moment
-            while run.rid.load(Ordering::SeqCst) == 0 && !call.is_finished() {
-                std::thread::yield_now();
-            }
-            for _ in 0..100 {
-                std::thread::yield_now();
-            }
-            stop.store(true, Ordering::SeqCst);
-            while *run.phase.borrow() != Phase::Stopped {
-                std::hint::spin_loop();
-            }
-            drop(held);
+            s.spawn(|| {
+                while !go.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+                stop_run(&run, "the program stopped".to_string());
+            });
+            go.store(true, Ordering::SeqCst);
             call.join().unwrap()
         });
-        let Some(answer) = answer else {
-            panic!("round {round}: the call waits for an answer no one gives");
+        let answer = match entered {
+            Err(refused) => refused,
+            Ok((_, mut rx)) => rx.try_recv().unwrap_or_else(|_| {
+                panic!("round {round}: the call waits for an answer no one gives")
+            }),
         };
         assert_eq!(
             answer["reason"], "transport_closed",
@@ -1444,4 +1441,457 @@ fa.serve({"bad": bad, "lost": lost, "ok": lambda p: {"ok": 2 ** 63 - 1}})
     let r = call(&kernel, "py_bad", json!({"type": "ok"})).await;
     assert_eq!(r["ok"], json!(i64::MAX), "{r}");
     delete(&kernel, "py_bad").await;
+}
+
+/// THE PROGRAM IS A JOB OF THE EXEC AGENT ITS RECORD NAMES (#935): the exec agent's own
+/// job list (`status`) shows it, so its settings (allowed commands, folder) hold for it;
+/// stopping the program ends that job.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_program_is_a_job_of_the_exec_agent_the_record_names() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_j1", ECHO);
+    let r = create(&kernel, "rs_j1", fields(&folder, verbs())).await;
+    assert_eq!(r["id"], "rs_j1", "{r}");
+    let out = call(&kernel, "rs_j1", json!({"type": "echo", "text": "hi"})).await;
+    assert_eq!(out["echo"], "hi", "{out}");
+    let st = call(&kernel, "rs_j1_exec", json!({"type": "status"})).await;
+    let jobs = st["jobs"].as_array().cloned().unwrap_or_default();
+    assert_eq!(
+        jobs.len(),
+        1,
+        "the program runs as a job of its exec agent: {st}"
+    );
+    assert_eq!(jobs[0]["status"], "running", "{st}");
+    let pid = out["pid"].as_i64().unwrap();
+    let a = kernel.resolve_target("rs_j1").unwrap();
+    fantastic_kernel::test_support::bookkeeping(&kernel, &a, json!({"type": "shutdown"})).await;
+    assert!(gone(pid).await, "program {pid} still alive after shutdown");
+    delete(&kernel, "rs_j1").await;
+}
+
+/// THE EXEC AGENT'S ALLOWED LIST holds for the program: a command it does not allow is
+/// not started, and the call answers the exec agent's refusal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_command_the_exec_agent_does_not_allow_is_not_started() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_al", ECHO);
+    let mut f = rec(fields(&folder, verbs()));
+    f.insert("folder".into(), json!("rs_al"));
+    f.insert("exec_bridge_id".into(), json!("rs_al_exec"));
+    f.insert("file_bridge_id".into(), json!("rs_al_files"));
+    f.remove("inherit_env");
+    f.insert(
+        "agents".into(),
+        json!([
+            {"id": "rs_al_exec", "handler_module": fantastic_exec_bridge::HANDLER_MODULE,
+             "cwd": "rs_al", "allowed": ["^ls .*"], "shell": false, "inherit_env": ["PATH"],
+             "can": {"$parent": {"call": ["result"]}}},
+            {"id": "rs_al_files", "handler_module": fantastic_file::HANDLER_MODULE, "root": ".", "allow": ["."]},
+        ]),
+    );
+    let r = create_raw(&kernel, "rs_al", Value::Object(f)).await;
+    assert_eq!(r["id"], "rs_al", "{r}");
+    let out = call(&kernel, "rs_al", json!({"type": "echo", "text": "x"})).await;
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("rs_al: rs_al_exec refused start: "),
+        "{out}"
+    );
+    let st = call(&kernel, "rs_al_exec", json!({"type": "status"})).await;
+    assert_eq!(st["jobs"], json!([]), "{st}");
+    delete(&kernel, "rs_al").await;
+}
+
+/// NO BRIDGE, NO PROGRAM: a record naming an exec agent that is not there, or one with no
+/// line to answer it, starts nothing and says what is missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_bridge_or_line_is_named() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_nx", ECHO);
+    let mut f = rec(fields(&folder, verbs()));
+    f.insert("folder".into(), json!("rs_nx"));
+    f.remove("inherit_env");
+    f.insert("exec_bridge_id".into(), json!("no_such_exec"));
+    f.insert("file_bridge_id".into(), json!("no_such_files"));
+    create_raw(&kernel, "rs_nx", Value::Object(f.clone())).await;
+    let out = call(&kernel, "rs_nx", json!({"type": "echo", "text": "x"})).await;
+    let e = out["error"].as_str().unwrap_or_default();
+    assert!(
+        e.starts_with("rs_nx: no_such_exec refused start: "),
+        "{out}"
+    );
+    delete(&kernel, "rs_nx").await;
+    // the exec agent is there, its `can` holds no `result` line on the program agent
+    f.insert("exec_bridge_id".into(), json!("rs_nx_exec"));
+    f.insert(
+        "agents".into(),
+        json!([{"id": "rs_nx_exec", "handler_module": fantastic_exec_bridge::HANDLER_MODULE,
+                "cwd": "rs_nx", "allowed": [".*"], "inherit_env": ["PATH"]}]),
+    );
+    create_raw(&kernel, "rs_nx", Value::Object(f)).await;
+    let out = call(&kernel, "rs_nx", json!({"type": "echo", "text": "x"})).await;
+    assert_eq!(out["reason"], "unauthorized", "{out}");
+    assert_eq!(
+        out["error"],
+        "rs_nx: rs_nx_exec holds no line to answer it — its `can` needs rs_nx: call [result]",
+        "{out}"
+    );
+    let st = call(&kernel, "rs_nx_exec", json!({"type": "status"})).await;
+    assert_eq!(st["jobs"], json!([]), "{st}");
+    delete(&kernel, "rs_nx").await;
+}
+
+/// `result` IS TAKEN ONLY FROM THE EXEC AGENT THE RECORD NAMES: sent by anyone else it is
+/// refused and answers no call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn result_is_taken_only_from_the_exec_agent_the_record_names() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_rs", ECHO);
+    create(&kernel, "rs_rs", fields(&folder, verbs())).await;
+    let _ = call(&kernel, "rs_rs", json!({"type": "echo", "text": "up"})).await;
+    let k = Arc::clone(&kernel);
+    let slow = tokio::spawn(async move { call(&k, "rs_rs", json!({"type": "slow"})).await });
+    let run = run_of(&kernel, &AgentId::from("rs_rs")).unwrap();
+    wait_for(|| !run.pending.lock().unwrap().is_empty()).await;
+    let rid = run.pending.lock().unwrap().keys().next().cloned().unwrap();
+    // the operator, and so any agent that is not the exec agent
+    let forged = call(
+        &kernel,
+        "rs_rs",
+        json!({"type": "result", "rid": rid, "result": {"forged": true}}),
+    )
+    .await;
+    assert_eq!(forged["reason"], "unauthorized", "{forged}");
+    assert!(!slow.is_finished(), "a forged answer settles no call");
+    assert!(
+        run.pending.lock().unwrap().contains_key(&rid),
+        "the call still waits for the program's own answer"
+    );
+    delete(&kernel, "rs_rs").await;
+    assert_eq!(slow.await.unwrap()["reason"], "transport_closed");
+}
+
+/// ONE EXEC AGENT RUNS ONE PROGRAM: a second program agent naming an exec agent that
+/// already runs one starts nothing there and says whose program it runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_exec_agent_that_runs_a_program_takes_no_second_one() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_x1", ECHO);
+    create(&kernel, "rs_x1", fields(&folder, verbs())).await;
+    let first = echo_pid(&kernel, "rs_x1").await;
+    let mut f = rec(fields(&folder, verbs()));
+    f.insert("folder".into(), json!("rs_x1"));
+    f.remove("inherit_env");
+    f.insert("exec_bridge_id".into(), json!("rs_x1_exec"));
+    f.insert("file_bridge_id".into(), json!("rs_x1_files"));
+    create_raw(&kernel, "rs_x2", Value::Object(f)).await;
+    let out = call(&kernel, "rs_x2", json!({"type": "echo", "text": "x"})).await;
+    assert_eq!(
+        out["error"],
+        "rs_x2: rs_x1_exec already runs the program of rs_x1 — one exec agent runs one program",
+        "{out}"
+    );
+    let st = call(&kernel, "rs_x1_exec", json!({"type": "status"})).await;
+    assert_eq!(st["jobs"].as_array().map(Vec::len), Some(1), "{st}");
+    assert_eq!(
+        echo_pid(&kernel, "rs_x1").await,
+        first,
+        "the first one goes on"
+    );
+    delete(&kernel, "rs_x2").await;
+    delete(&kernel, "rs_x1").await;
+}
+
+/// THE HOST STOPS (its `shutdown` round): a call in flight is answered that the kernel
+/// stopped, and the program is gone with its exec agent's jobs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_stop_answers_the_call_in_flight_and_ends_the_program() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_hs", ECHO);
+    create(&kernel, "rs_hs", fields(&folder, verbs())).await;
+    let pid = echo_pid(&kernel, "rs_hs").await;
+    let k = Arc::clone(&kernel);
+    let slow = tokio::spawn(async move { call(&k, "rs_hs", json!({"type": "slow"})).await });
+    let run = run_of(&kernel, &AgentId::from("rs_hs")).unwrap();
+    wait_for(|| !run.pending.lock().unwrap().is_empty()).await;
+    kernel.shutdown_agents().await;
+    let out = tokio::time::timeout(Duration::from_secs(10), slow)
+        .await
+        .expect("the call in flight is answered")
+        .unwrap();
+    assert_eq!(out["reason"], "transport_closed", "{out}");
+    assert_eq!(out["error"], "rs_hs: the kernel stopped", "{out}");
+    assert!(gone(pid).await, "program {pid} still alive after the stop");
+}
+
+/// A `job_done` SOMEONE SENDS TO THE EXEC AGENT IS NOT ITS WORD: a watcher is shown the
+/// calls made to the agent it watches, so the program agent asks the exec agent whether
+/// the job ended. The program goes on, and its real end is still taken.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_done_sent_to_the_exec_agent_does_not_end_the_program() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_fj", ECHO);
+    create(&kernel, "rs_fj", fields(&folder, verbs())).await;
+    let pid = echo_pid(&kernel, "rs_fj").await;
+    let st = call(&kernel, "rs_fj_exec", json!({"type": "status"})).await;
+    let job = st["jobs"][0]["job_id"].clone();
+    let forged = call(
+        &kernel,
+        "rs_fj_exec",
+        json!({"type": "job_done", "job_id": job, "exit_code": 0, "ok": true}),
+    )
+    .await;
+    assert_eq!(forged["reason"], "unhandled", "{forged}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let rf = call(&kernel, "rs_fj", json!({"type": "reflect"})).await;
+    assert_eq!(rf["program"], "running", "{rf}");
+    assert_eq!(echo_pid(&kernel, "rs_fj").await, pid);
+    let out = call(&kernel, "rs_fj", json!({"type": "die"})).await;
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("exited (code 3)"),
+        "{out}"
+    );
+    delete(&kernel, "rs_fj").await;
+}
+
+/// THE HOST'S LAST WALK ALONE (`on_shutdown`, after the `shutdown` round): a call still in
+/// flight then is answered that the kernel stopped. The walk frees nothing of the
+/// program's here: its process is its exec agent's job, and ends by that agent's own hook.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_last_walk_of_a_host_stop_answers_the_call_in_flight() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_hw", ECHO);
+    create(&kernel, "rs_hw", fields(&folder, verbs())).await;
+    echo_pid(&kernel, "rs_hw").await;
+    let k = Arc::clone(&kernel);
+    let slow = tokio::spawn(async move { call(&k, "rs_hw", json!({"type": "slow"})).await });
+    let id = AgentId::from("rs_hw");
+    let run = run_of(&kernel, &id).unwrap();
+    wait_for(|| !run.pending.lock().unwrap().is_empty()).await;
+    Handler::on_shutdown(&PyAgentBundle::default(), &id, &kernel)
+        .await
+        .unwrap();
+    let out = tokio::time::timeout(Duration::from_secs(2), slow)
+        .await
+        .expect("the call in flight is answered")
+        .unwrap();
+    assert_eq!(out["reason"], "transport_closed", "{out}");
+    assert_eq!(out["error"], "rs_hw: the kernel stopped", "{out}");
+    delete(&kernel, "rs_hw").await;
+}
+
+/// Program agent `id` beside its two bridges (`<id>_x`, `<id>_f`), none below another: it
+/// goes through them by the lines `can` alone. Booted once the exec agent may answer it.
+async fn beside(kernel: &Arc<Kernel>, tmp: &TempDir, id: &str, can: Value) {
+    let folder = folder_of(tmp, id, ECHO);
+    let (exec, files) = (format!("{id}_x"), format!("{id}_f"));
+    for made in [
+        json!({"type": "create_agent", "parent_id": "kernel_state", "id": exec, "cwd": id,
+               "handler_module": fantastic_exec_bridge::HANDLER_MODULE,
+               "allowed": [".*"], "inherit_env": ["PATH"]}),
+        json!({"type": "create_agent", "parent_id": "kernel_state", "id": files, "root": ".",
+               "handler_module": fantastic_file::HANDLER_MODULE, "allow": ["."]}),
+    ] {
+        let r = call(kernel, "kernel_state", made).await;
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let mut f = rec(fields(&folder, verbs()));
+    f.remove("inherit_env");
+    f.insert("folder".into(), json!(id));
+    f.insert("exec_bridge_id".into(), json!(exec));
+    f.insert("file_bridge_id".into(), json!(files));
+    f.insert("can".into(), can);
+    let r = create_raw(kernel, id, Value::Object(f)).await;
+    assert_eq!(r["id"], id, "{r}");
+    let line = json!({"type": "update_agent", "id": exec, "can": {id: {"call": ["result"]}}});
+    let r = call(kernel, "kernel_state", line).await;
+    assert!(r.get("error").is_none(), "{r}");
+    wait_for(|| run_of(kernel, &AgentId::from(id)).is_some_and(|r| r.stopped())).await;
+    call(kernel, id, json!({"type": "boot"})).await;
+}
+
+/// Every line a program agent needs on two bridges that are not below it.
+fn all_lines(id: &str) -> Value {
+    json!({
+        format!("{id}_x"): {"call": ["watch", "start", "stop", "status", "tail", "call"]},
+        format!("{id}_f"): {"call": ["list"]},
+    })
+}
+
+/// A `slow` call in flight on `id`, once the program holds it.
+async fn slow_call(kernel: &Arc<Kernel>, id: &'static str) -> tokio::task::JoinHandle<Value> {
+    let k = Arc::clone(kernel);
+    let slow = tokio::spawn(async move { call(&k, id, json!({"type": "slow"})).await });
+    let run = run_of(kernel, &AgentId::from(id)).unwrap();
+    wait_for(|| !run.pending.lock().unwrap().is_empty()).await;
+    slow
+}
+
+/// THE PROGRAM'S JOB CANCELLED ON THE EXEC AGENT (`cancel` of the job) is an end like any
+/// other: the call in flight is answered, and the program agent says it stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancelled_job_answers_the_call_in_flight() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    spawn(&kernel, &tmp, "rs_cj", ECHO, verbs()).await;
+    let pid = echo_pid(&kernel, "rs_cj").await;
+    let slow = slow_call(&kernel, "rs_cj").await;
+    let st = call(&kernel, "rs_cj_exec", json!({"type": "status"})).await;
+    let job = st["jobs"][0]["job_id"].clone();
+    let c = call(&kernel, "kernel", json!({"type": "cancel", "task_id": job})).await;
+    assert_eq!(c["cancelled"], true, "{c}");
+    let out = tokio::time::timeout(Duration::from_secs(10), slow)
+        .await
+        .expect("the call in flight is answered")
+        .unwrap();
+    assert_eq!(out["reason"], "transport_closed", "{out}");
+    assert!(out["error"].as_str().unwrap().contains("exited"), "{out}");
+    assert!(gone(pid).await, "program {pid} still alive after cancel");
+    delete(&kernel, "rs_cj").await;
+}
+
+/// THE EXEC AGENT DELETED WHILE THE PROGRAM RUNS: the program ends with it, the call in
+/// flight is answered and names it, and a boot starts nothing in another way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deleted_exec_agent_ends_the_program_and_says_so() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    beside(&kernel, &tmp, "rs_dx", all_lines("rs_dx")).await;
+    let pid = echo_pid(&kernel, "rs_dx").await;
+    let slow = slow_call(&kernel, "rs_dx").await;
+    delete(&kernel, "rs_dx_x").await;
+    let out = tokio::time::timeout(Duration::from_secs(10), slow)
+        .await
+        .expect("the call in flight is answered")
+        .unwrap();
+    assert_eq!(out["reason"], "transport_closed", "{out}");
+    assert!(out["error"].as_str().unwrap().contains("rs_dx_x"), "{out}");
+    assert!(gone(pid).await, "program {pid} outlives its exec agent");
+    call(&kernel, "rs_dx", json!({"type": "boot"})).await;
+    let out = call(&kernel, "rs_dx", json!({"type": "echo", "text": "x"})).await;
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("rs_dx: rs_dx_x refused start: "),
+        "{out}"
+    );
+    delete(&kernel, "rs_dx").await;
+}
+
+/// THE FILE AGENT DELETED: a program that runs goes on; the next start is refused and names
+/// it, and nothing is started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_file_agent_refuses_the_start() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    beside(&kernel, &tmp, "rs_df", all_lines("rs_df")).await;
+    let pid = echo_pid(&kernel, "rs_df").await;
+    delete(&kernel, "rs_df_f").await;
+    assert_eq!(echo_pid(&kernel, "rs_df").await, pid);
+    let a = kernel.resolve_target("rs_df").unwrap();
+    fantastic_kernel::test_support::bookkeeping(&kernel, &a, json!({"type": "shutdown"})).await;
+    assert!(gone(pid).await);
+    call(&kernel, "rs_df", json!({"type": "boot"})).await;
+    let out = call(&kernel, "rs_df", json!({"type": "echo", "text": "x"})).await;
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("rs_df: rs_df_f refused list: "),
+        "{out}"
+    );
+    let st = call(&kernel, "rs_df_x", json!({"type": "status"})).await;
+    let live = |j: &Value| j["status"] == "running";
+    assert!(!st["jobs"].as_array().unwrap().iter().any(live), "{st}");
+    delete(&kernel, "rs_df").await;
+}
+
+/// A LINE THE RUN NEEDS IS MISSING: the start is refused before anything runs and names the
+/// verbs, so no program runs that could not be stopped, or whose end would not be known.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_line_on_a_bridge_is_named_before_the_start() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let can = json!({"rs_ln_x": {"call": ["watch", "start", "call"]},
+                     "rs_ln_f": {"call": ["list"]}});
+    beside(&kernel, &tmp, "rs_ln", can).await;
+    let out = call(&kernel, "rs_ln", json!({"type": "echo", "text": "x"})).await;
+    assert_eq!(out["reason"], "unauthorized", "{out}");
+    assert_eq!(
+        out["error"],
+        "rs_ln: it may not call stop, status, tail on rs_ln_x — its `can` needs rs_ln_x: \
+         call [stop, status, tail]",
+        "{out}"
+    );
+    let st = call(&kernel, "rs_ln_x", json!({"type": "status"})).await;
+    assert_eq!(st["jobs"], json!([]), "{st}");
+    delete(&kernel, "rs_ln").await;
+}
+
+/// THE RECORD NAMES ANOTHER EXEC AGENT WHILE THE PROGRAM RUNS: the program still answers its
+/// calls, as the exec agent that runs it; the new one counts from the next start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_running_program_answers_after_the_record_names_another_exec_agent() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    spawn(&kernel, &tmp, "rs_mv", ECHO, verbs()).await;
+    let pid = echo_pid(&kernel, "rs_mv").await;
+    let r = call(
+        &kernel,
+        "kernel_state",
+        json!({"type": "update_agent", "id": "rs_mv", "exec_bridge_id": "elsewhere"}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(echo_pid(&kernel, "rs_mv").await, pid);
+    delete(&kernel, "rs_mv").await;
+}
+
+/// DELETED WHILE ITS START IS ON THE WAY to an exec agent that stays: no program is left
+/// running there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_deleted_while_it_starts_leaves_no_program() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    beside(&kernel, &tmp, "rs_ds", all_lines("rs_ds")).await;
+    echo_pid(&kernel, "rs_ds").await;
+    let id = AgentId::from("rs_ds");
+    let meta = kernel.resolve_target("rs_ds").unwrap().record().meta;
+    for pause in 0..12u64 {
+        delete(&kernel, "rs_ds").await;
+        assert!(run_of(&kernel, &id).is_none());
+        let r = create_raw(&kernel, "rs_ds", Value::Object(meta.clone())).await;
+        assert_eq!(r["id"], "rs_ds", "{r}");
+        // the delete took the exec agent's line on this id with it
+        let line = json!({"type": "update_agent", "id": "rs_ds_x", "can": {"rs_ds": {"call": ["result"]}}});
+        call(&kernel, "kernel_state", line).await;
+        wait_for(|| run_of(&kernel, &id).is_some_and(|r| r.stopped())).await;
+        call(&kernel, "rs_ds", json!({"type": "boot"})).await;
+        tokio::time::sleep(Duration::from_millis(pause * 2)).await;
+    }
+    delete(&kernel, "rs_ds").await;
+    let mut st = Value::Null;
+    for _ in 0..100 {
+        st = call(&kernel, "rs_ds_x", json!({"type": "status"})).await;
+        let jobs = st["jobs"].as_array().unwrap();
+        if jobs.iter().all(|j| j["exit_code"].is_i64()) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("a program outlives its deleted agent: {st}");
 }
