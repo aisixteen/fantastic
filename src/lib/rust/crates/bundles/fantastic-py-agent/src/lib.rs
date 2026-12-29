@@ -1103,15 +1103,17 @@ impl Handler for PyAgentBundle {
         verbs::VERBS
     }
 
-    /// The program's verbs, as the agent's record names them: each with its doc and
-    /// its declared argument schema.
+    /// The program's verbs, as the agent's record names them (its starter's, until the first
+    /// boot has written them there): each with its doc and its declared argument schema.
     fn dynamic_verbs(
         &self,
         agent: &fantastic_kernel::Agent,
         _kernel: &fantastic_kernel::Kernel,
     ) -> Vec<DynVerb> {
         let record = agent.record().meta;
-        let Some(verbs) = record.get("verbs").and_then(Value::as_object) else {
+        let to_come = starter::verbs_to_come(&record);
+        let verbs = to_come.as_ref().or_else(|| record.get("verbs"));
+        let Some(verbs) = verbs.and_then(Value::as_object) else {
             return Vec::new();
         };
         verbs
