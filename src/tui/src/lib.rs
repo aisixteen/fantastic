@@ -118,8 +118,9 @@ pub use recipe::{bind_of, port_of};
 ///
 /// NOTHING WAITS (#920): `started` runs once, with the running kernel once it is up and its
 /// agents booted, or why it is not; `served` runs once, from the `web` boot's settle (at once
-/// with no `web`), when the `web` record holds the port it listens on. A web boot that was
-/// refused is a warning in the kernel log.
+/// with no `web`): `Ok` when the `web` record holds the port it listens on, or why the web
+/// boot was refused (its port is taken): then no page is served, and what answers on that
+/// port is another program (#1443). The kernel runs on; the caller stops it if it needs a page.
 pub async fn boot_kernel(
     state_dir: &std::path::Path,
     work_dir: &std::path::Path,
@@ -127,15 +128,14 @@ pub async fn boot_kernel(
     web_port: Option<u16>,
     web_bind: Option<String>,
     started: Done<Result<std::sync::Arc<fantastic_kernel::Kernel>, String>>,
-    served: Done<()>,
+    served: Done<Result<(), String>>,
 ) {
     let paths = env::Paths::of(state_dir.to_path_buf(), work_dir.to_path_buf());
     if let Err(e) = paths.refuse_the_home() {
         return started(Err(e)).await;
     }
     let cli = paths.cli.clone();
-    let on_served =
-        done(move |_: Result<Option<kern::web::Urls>, String>| async move { served(()).await });
+    let on_served = done(move |r: Result<Option<kern::web::Urls>, String>| served(r.map(|_| ())));
     let on_started = done(
         move |r: Result<std::sync::Arc<fantastic_host::Host>, String>| async move {
             let host = match r {

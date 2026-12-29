@@ -344,9 +344,13 @@ async fn run(
             // grant watch. No page is fatal: a served-but-dead page is worse than a loud
             // stop; the reason is said on the way out.
             // the web boot's settle comes later, as `Ev::Served` (#920: nothing waits for it)
+            // Without the canvas no page was asked for: the run goes on with no web, and the
+            // refusal is in the kernel log.
             let tx_served = tx.clone();
+            let canvas = boot.canvas;
             let served = fantastic_host::cps::done(
                 move |r: Result<Option<crate::kern::web::Urls>, String>| async move {
+                    let r = if canvas { r } else { r.or(Ok(None)) };
                     let _ = tx_served.send(Ev::Served(r)).await;
                 },
             );

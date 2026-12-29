@@ -638,8 +638,9 @@ pub async fn stop(kernel: &Arc<Kernel>, quiet: Duration) {
 /// boot's settle (at once when no `web` boots). With `canvas`, it gets the canvas's URLs,
 /// checked against the records then and asked of the canvas ([`crate::kern::web::ensure`]:
 /// the record holds the bound port by that settle), or why there are none; a refused web
-/// boot is an `Err` too. With no canvas it gets `Ok(None)`, and a refused web boot is a
-/// warning.
+/// boot is an `Err` too. With no canvas it gets `Ok(None)`, or the refusal of the web boot
+/// (#1443: a port another program holds answers for that program); the kernel runs on, and
+/// the refusal is a warning in its log.
 pub async fn boot_all(
     paths: &Paths,
     extras: &[crate::Extra],
@@ -656,7 +657,7 @@ pub async fn boot_all(
             (Err(e), true) => return served(Err(e)).await,
             (Err(e), false) => {
                 tracing::warn!("{e}");
-                return served(Ok(None)).await;
+                return served(Err(e)).await;
             }
             (Ok(_), false) => return served(Ok(None)).await,
             (Ok(k), true) => k,
@@ -1448,10 +1449,11 @@ mod tests {
         assert_eq!(r, Ok(()), "no web in the tree: nothing to follow");
     }
 
-    /// The web host's port is another process's: the kernel starts all the same. With the
-    /// canvas asked for there is no page, said; without it nobody asked for one.
+    /// The web host's port is another process's: the kernel starts all the same, and `served`
+    /// says why there is no page, with the canvas asked for or not (#1443: the one who asked
+    /// decides what a run with no page does).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_web_that_cannot_listen_fails_the_canvas_alone() {
+    async fn a_web_that_cannot_listen_is_told_and_the_kernel_runs_on() {
         let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = taken.local_addr().unwrap().port();
         for canvas in [true, false] {
@@ -1474,12 +1476,8 @@ mod tests {
                 .await
                 .expect("served (hang guard)")
                 .expect("served once");
-            if canvas {
-                let e = served.expect_err("no page");
-                assert!(e.starts_with(&format!("{web}: boot failed: ")), "{e}");
-            } else {
-                assert_eq!(served, Ok(None));
-            }
+            let e = served.expect_err("no page");
+            assert!(e.starts_with(&format!("{web}: boot failed: ")), "{e}");
             stop(&host.kernel, fantastic_kernel::kernel::INTERACTIVE_QUIET).await;
             let _ = std::fs::remove_dir_all(&paths.work);
         }
