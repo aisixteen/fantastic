@@ -24,7 +24,8 @@ What it proves (details in `probe.rs`'s header):
   `job_id` is `bad_arg`, an unknown one `not_found`;
 - a program agent (#935): its program is the one job in its exec agent's list and answers a
   call; stopped, its process and job are gone and a call says so; a command its exec agent
-  does not allow is told and starts nothing; a host stop leaves no program process.
+  does not allow is told and starts nothing; a host stop leaves no program process, and after a restart
+  the program runs again as one job.
 
 ```sh
 # from the repo root

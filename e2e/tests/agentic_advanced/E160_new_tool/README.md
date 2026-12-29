@@ -10,7 +10,8 @@ agent `bundles` serving `.fantastic/bundles/` (where it writes its program), and
 human (`user`). No exec agent, no `*` on the root. The task names none of the route.
 
 The program goes live through `create_agent` with `handler_module` `py_agent.tools`:
-`command` (one word), `args`, `verbs` (`{doc, schema}`), `folder` on the record.
+`command` (one word), `args`, `verbs` (`{doc, schema}`), `folder`, and the two agents it
+goes through (`exec_bridge_id`, `file_bridge_id`), made with it, on the record.
 
 Scored (hard): a new agent exists whose record is a py_agent (`command`, `args`, `verbs`,
 `folder`); the model called a verb that record declares, on it, and the reply carried the digest; the

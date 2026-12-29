@@ -11,7 +11,7 @@
 //! * [`hide_except`] — a case's own cells shown and every other cell of the canvas hidden: cells
 //!   seeded at the same rect overlap, and a real click must hit the case's own;
 //! * [`create`], [`create_panel`] — a cell made as the page makes one (the canvas's own `create`,
-//!   no restart), named for [`delete_made`].
+//!   no restart; a panel with its two agents, the kernel's), named for [`delete_made`].
 
 use super::rig::{split_place, Rig, RigPage};
 use serde_json::{json, Value};
@@ -181,7 +181,8 @@ pub async fn create(
     Ok((canvas.to_string(), canvas.to_string(), id))
 }
 
-/// Make panel `id` live on `canvas` (the canvas's `create`, as the page makes a cell): the
+/// Make panel `id` live on `canvas`, as its page: the kernel's `create_agent`, for the panel's
+/// exec agent and file agent are made with it (the canvas's own `create` makes one agent). The
 /// record [`Rig::panel_record`] writes (its program folder too), `rect` (`[x, y, w, h]`) its
 /// meta. The create's answer (a refusal is data). A made panel is named in `made` as
 /// (canvas, holder, id), for the group's reset to delete.
@@ -203,13 +204,11 @@ pub async fn create_panel(
 ) -> crate::Result<Value> {
     let rec = rig.panel_record(id, name, renderer_js, verbs_yaml, program_py, web)?;
     let [x, y, w, h] = rect;
-    let reply = rig
-        .page_call(
-            canvas,
-            canvas,
-            json!({"type": "create", "record": rec, "meta": {"x": x, "y": y, "w": w, "h": h}}),
-        )
-        .await?;
+    let mut ask = rec.as_object().cloned().unwrap_or_default();
+    ask.insert("type".into(), json!("create_agent"));
+    ask.insert("parent_id".into(), json!(canvas));
+    ask.insert("meta".into(), json!({"x": x, "y": y, "w": w, "h": h}));
+    let reply = rig.page_call(canvas, "kernel", Value::Object(ask)).await?;
     if reply.get("error").is_none() {
         made.push((canvas.to_string(), canvas.to_string(), id.to_string()));
     }

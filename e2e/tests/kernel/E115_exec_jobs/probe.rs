@@ -891,5 +891,21 @@ async fn steps(
         gone.is_some(),
         format!("a host stop leaves no program process (pid {pid2})"),
     );
+    // the same tree booted again: the program is a new job of its exec agent and answers
+    drop(host);
+    let mut host = HostKernel::boot(spec, work).await?;
+    let back = host.send("prog", json!({"type": "pid"})).await?;
+    let st = host.send("prog_exec", json!({"type": "status"})).await?;
+    let jobs = st["jobs"].as_array().cloned().unwrap_or_default();
+    let pid3 = pid_of(&back).unwrap_or(0);
+    c.need(
+        pid3 != 0 && pid3 != pid2 && jobs.len() == 1 && jobs[0]["status"] == "running",
+        format!(
+            "after a host restart the program runs again as one job: {} / {}",
+            short(&back, 200),
+            short(&st, 200)
+        ),
+    );
+    host.stop().await?;
     Ok(())
 }
