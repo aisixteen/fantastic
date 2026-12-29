@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed, agents list (#1424): a file made right after a folder was opened, or after the list was given another folder, is always shown. An older listing answered late could take it away, and a file made between the listing and the start of the watch was never told.
 - Fixed, terminal (#1424): a chat's panel keeps the text of a running answer, shows the newest rows and state, and an agent that finished is no longer marked as working. The panel took the copy of its own `status` read for an event and dropped the text, left out a read when one was already on its way, and nothing told it that an agent's last work had ended.
 - Fixed, AI chats (#1424): when a model pauses, all it has written is on the screen. The last piece of up to 50 ms was held until the next one came.
 - Fixed, canvas (#1424): a view hidden or deleted right after the page came back from a dropped connection stays so. The answer to the page's own question for the canvas's state was older and drew the view again.

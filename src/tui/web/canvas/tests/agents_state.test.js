@@ -103,6 +103,8 @@ const REPLIES = {
   inquiries: { inquiries: [{ asker: "lead", text: "go?", ts: 0, re: "q1" }] },
   reflect: { phases: { lead: "thinking" }, files_root: "/w/proj", files_id: "files" },
   list: { files: [{ name: "a.txt", path: "a.txt", type: "file" }] },
+  watch_path: {},
+  unwatch_path: {},
 };
 function bus() {
   const posts = [];
@@ -383,6 +385,72 @@ test("the files agent serves another folder: the list takes its name, and watche
     const sent = kernel.sent("agents").filter((p) => p.path === path).map((p) => p.type);
     assert.deepEqual(sent, ["watch_path", "list"], `${path}: watched on the new folder, then read`);
   }
+  vm.dispose();
+});
+
+// A LISTING IS WHAT THE FOLDER HELD WHEN IT WAS ASKED FOR (#1424): the disk and the answers, held by the test
+const disk = (names) => {
+  const held = [];
+  const at = { names, hold: false };
+  const files = () => ({ files: at.names.map((n) => ({ name: n, path: n, type: "file" })) });
+  const list = () => {
+    const r = files();
+    return at.hold ? new Promise((done) => held.push(() => done(r))) : r;
+  };
+  return { at, held, list };
+};
+const shownIn = (vm) => (vm.lists.value["."] ?? []).map((f) => f.name);
+
+test("a listing asked before a file came and answered after a later one does not take the file away (#1424)", async () => {
+  const d = disk(["a.md"]);
+  const replies = { ...REPLIES, list: d.list };
+  const { vm } = make(replies);
+  vm.setFiles(true);
+  await flush();
+  d.at.hold = true;
+  replies.reflect = { ...REPLIES.reflect, files_root: "/w/other" };
+  vm.heard({ type: "tree_changed" }); // another folder is served: it is listed again
+  await flush();
+  assert.equal(d.held.length, 1, "a listing is out");
+  d.at.names = ["a.md", "late.md"];
+  vm.heard({ type: "files_changed", path: "late.md", change: "added" });
+  await flush();
+  assert.equal(d.held.length, 2, "the event asks for another");
+  d.held[1]();
+  await flush();
+  assert.deepEqual(shownIn(vm), ["a.md", "late.md"]);
+  d.held[0]();
+  await flush();
+  assert.deepEqual(shownIn(vm), ["a.md", "late.md"], "the older answer draws nothing");
+  vm.dispose();
+});
+
+test("a folder opened is followed before it is listed: a file made in between is in the listing (#1424)", async () => {
+  const d = disk(["a.md"]);
+  let armed = () => {};
+  const { vm } = make({ ...REPLIES, list: d.list, watch_path: () => new Promise((done) => (armed = () => done({}))) });
+  vm.setFiles(true);
+  await flush();
+  d.at.names = ["a.md", "late.md"]; // no watch yet: no event tells of it
+  armed();
+  await flush();
+  assert.deepEqual(shownIn(vm), ["a.md", "late.md"]);
+  vm.dispose();
+});
+
+test("a file that comes while a folder's first listing is out is read (#1424)", async () => {
+  const d = disk(["a.md"]);
+  const { vm } = make({ ...REPLIES, list: d.list });
+  d.at.hold = true;
+  vm.setFiles(true);
+  await flush();
+  d.at.names = ["a.md", "late.md"];
+  d.at.hold = false;
+  vm.heard({ type: "files_changed", path: "late.md", change: "added" });
+  await flush();
+  d.held.forEach((answer) => answer());
+  await flush();
+  assert.deepEqual(shownIn(vm), ["a.md", "late.md"]);
   vm.dispose();
 });
 
