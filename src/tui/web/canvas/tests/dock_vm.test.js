@@ -51,6 +51,33 @@ test("a group's reflect is its layout; docked and marks follow, and the sidebar 
   assert.equal(kernel.watching("g1"), 0, "dispose ends the group's watch");
 });
 
+// #1423: the answer of a `reflect` and an event of the group can cross
+test("a group's reflect that an event overtook is read again, not taken over the event; of two reads the newer counts", async () => {
+  const kernel = fakeKernel();
+  const { vm } = make({ kernel });
+  const answers = async (ids) => {
+    kernel.resolve("reflect", { layout: tabs(ids) });
+    await flush();
+    return Object.keys(vm.marks.value);
+  };
+  const reads = () => kernel.sent("g1", "reflect").length;
+  vm.track(cellsOf("g1", "a", "b", "c"));
+  kernel.emit("g1", { type: "layout", layout: tabs(["a", "b", "c"]) });
+  assert.deepEqual(await answers(["a", "b"]), ["a", "b", "c"]);
+  assert.equal(reads(), 2);
+  assert.deepEqual(await answers(["b", "c"]), ["b", "c"], "no event came meanwhile: this answer is taken");
+  assert.equal(reads(), 2);
+  vm.reread();
+  vm.reread();
+  assert.deepEqual(await answers(["a", "b"]), ["b", "c"], "a newer read is on its way");
+  assert.deepEqual(await answers(["a", "c"]), ["a", "c"]);
+  // the group left the canvas while it was read
+  vm.reread();
+  vm.track(cellsOf("a", "b", "c"));
+  assert.deepEqual(await answers(["a", "b"]), []);
+  vm.dispose();
+});
+
 test("a group gone from the cells is no longer watched; a member gone is swept once", async () => {
   const { vm, kernel } = make();
   vm.track(cellsOf("g1", "a", "b"));
