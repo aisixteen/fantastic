@@ -1089,11 +1089,27 @@ pub async fn send(
     let notice = args.notice == Some(true)
         && fantastic_kernel::current_origin().is_none_or(|s| s == *agent_id);
     // THE PERSON'S ANSWER (#1260): a message from another sender whose `re` names a question
-    // this chat holds open closes it once its row is stored
-    let answers = args.re.filter(|re| {
-        fantastic_kernel::current_origin().is_some_and(|s| s != *agent_id)
-            && crate::asked::is_open(kernel, agent_id, *re)
-    });
+    // this chat holds open closes it once its row is stored; a second answer is refused
+    let re = args
+        .re
+        .filter(|_| fantastic_kernel::current_origin().is_some_and(|s| s != *agent_id));
+    let answers = match re.map(|re| (re, crate::asked::take(kernel, agent_id, re))) {
+        None | Some((_, crate::asked::Taken::No)) => None,
+        Some((_, crate::asked::Taken::First(a))) => Some(a),
+        Some((re, crate::asked::Taken::Second)) => {
+            let mut r = refusal(
+                NOT_FOUND,
+                crate::REFUSALS.render(
+                    "asked.answered",
+                    &[("who", agent_id.as_str()), ("re", &re.to_string())],
+                ),
+            );
+            with(&mut r, "arg", json!("re"));
+            with(&mut r, "client_id", json!(client_id));
+            settle_with(kernel, d, Ok::<_, BundleError>(r));
+            return Ok(Value::Null);
+        }
+    };
     let a = Accepting {
         kernel: Arc::clone(kernel),
         me: agent_id.clone(),
@@ -1130,7 +1146,7 @@ struct Accepting {
     notice: bool,
     force: bool,
     /// The question it answers ([`crate::asked`]).
-    answers: Option<i64>,
+    answers: Option<crate::asked::Answer>,
 }
 
 impl Accepting {
@@ -1171,8 +1187,8 @@ impl Accepting {
             wake,
             (),
             move |(), r| async move {
-                if let (Ok(_), Some(re)) = (&r, answers) {
-                    crate::asked::answered(&me, re, &k).await;
+                if let (Ok(_), Some(a)) = (&r, answers) {
+                    a.stored(&me, &k).await;
                 }
                 let reply = r.map(|row| {
                     // PAUSED (#219): stored, read by the pass the resume starts

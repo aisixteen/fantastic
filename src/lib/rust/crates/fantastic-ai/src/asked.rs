@@ -9,6 +9,8 @@
 //!   the question's `re` (the `send` verb's own argument). The kernel writes its
 //!   `[from <sender> · re <re>]` line over it, and that row closes the question. Row ids and
 //!   pids come from the kernel's one counter, so an `re` names one question only.
+//! - ONE ANSWER. The first answer is taken when it arrives, before its row is stored
+//!   ([`take`]); a later one, from another screen say, is refused and never reaches the model.
 //! - THE READING. [`open_in`] finds the open ones in rows: a question row with no answer
 //!   row after it. The chat reads its history so at boot ([`restore`]) and keeps the result
 //!   as its state ([`crate::state::BackendState::asked`]), stepped by its own asks and the
@@ -32,7 +34,7 @@ use crate::declared::Inquiry;
 use crate::grammar::Grammar;
 use crate::memory::MemResult;
 use crate::route::header;
-use crate::state::state_for;
+use crate::state::{state_for, BackendState};
 
 /// The event a question the chat asked opens, on the chat's own inbox.
 pub const OPENED: &str = "inquiry_opened";
@@ -289,10 +291,68 @@ where
     page(agent_id.clone(), Arc::clone(kernel), None, read, rec, done).await;
 }
 
-/// Whether `re` names a question the chat holds open.
-pub(crate) fn is_open(kernel: &Kernel, agent_id: &AgentId, re: i64) -> bool {
-    crate::state::existing(kernel, agent_id)
-        .is_some_and(|s| s.asked.lock().expect("asked poisoned").contains_key(&re))
+/// What a message with an `re` is to the chat's questions ([`take`]).
+pub(crate) enum Taken {
+    /// It answers none of them: a message as any other.
+    No,
+    /// The first answer: the question is its own.
+    First(Answer),
+    /// The question has its answer.
+    Second,
+}
+
+/// The first answer to a question, from its arrival to its stored row. Dropped before the row
+/// is stored (the message was refused), the question takes an answer again.
+pub(crate) struct Answer {
+    state: Arc<BackendState>,
+    re: i64,
+    stored: bool,
+}
+
+impl Answer {
+    /// The answer's row is stored: the question closes and stays answered.
+    pub(crate) async fn stored(mut self, agent_id: &AgentId, kernel: &Arc<Kernel>) {
+        self.stored = true;
+        answered(agent_id, self.re, kernel).await;
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if !self.stored {
+            self.state
+                .taken
+                .lock()
+                .expect("taken poisoned")
+                .remove(&self.re);
+        }
+    }
+}
+
+/// Take question `re` for the message that answers it: one message only gets it.
+pub(crate) fn take(kernel: &Kernel, agent_id: &AgentId, re: i64) -> Taken {
+    let Some(state) = crate::state::existing(kernel, agent_id) else {
+        return Taken::No;
+    };
+    let mut taken = state.taken.lock().expect("taken poisoned");
+    if taken.contains(&re) {
+        return Taken::Second;
+    }
+    if !state
+        .asked
+        .lock()
+        .expect("asked poisoned")
+        .contains_key(&re)
+    {
+        return Taken::No;
+    }
+    taken.insert(re);
+    drop(taken);
+    Taken::First(Answer {
+        state,
+        re,
+        stored: false,
+    })
 }
 
 /// AT BOOT, as steps (#795): the open questions are read from the whole history, newest
@@ -311,18 +371,28 @@ where
         .expect("asked poisoned")
         .clear();
     let done: Done<R> = Box::new(move |rec, r| -> Boxed { Box::pin(next(rec, r)) });
-    page(agent_id.clone(), Arc::clone(kernel), None, Read::default(), rec, done).await;
+    page(
+        agent_id.clone(),
+        Arc::clone(kernel),
+        None,
+        Read::default(),
+        rec,
+        done,
+    )
+    .await;
 }
 
 type Boxed = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 type Done<R> = Box<dyn FnOnce(R, MemResult<()>) -> Boxed + Send>;
 
-/// What the read of the history found so far: the questions answered, the ones still open,
+/// What the read of the history found so far: the answers, the questions with one (`closed`)
+/// and the ones still open,
 /// the rows a way back set aside and the questions asked in them; `keep`: the chat's state
 /// stands, and only those questions are closed in it ([`went_back`]).
 #[derive(Default)]
 struct Read {
     answered: HashSet<i64>,
+    closed: Vec<i64>,
     open: BTreeMap<i64, Value>,
     aside: Aside,
     gone: Vec<i64>,
@@ -359,7 +429,9 @@ fn page<R: Send + 'static>(
                     if aside {
                         // set aside by a way back (#1355): closed
                         read.gone.push(re);
-                    } else if !read.answered.contains(&re) {
+                    } else if read.answered.contains(&re) {
+                        read.closed.push(re);
+                    } else {
                         read.open.insert(re, q);
                     }
                 }
@@ -376,7 +448,13 @@ fn page<R: Send + 'static>(
                 }
                 _ => {
                     let open: Vec<i64> = read.open.keys().copied().collect();
-                    *state_for(&k, &me).asked.lock().expect("asked poisoned") = read.open;
+                    let state = state_for(&k, &me);
+                    state
+                        .taken
+                        .lock()
+                        .expect("taken poisoned")
+                        .extend(read.closed);
+                    *state.asked.lock().expect("asked poisoned") = read.open;
                     for (i, re) in open.iter().enumerate() {
                         publish(&k, &me, OPENED, *re, i + 1).await;
                     }

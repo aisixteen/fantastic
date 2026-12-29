@@ -178,6 +178,16 @@ async fn rewinds(rig: &Rig) -> Result<Vec<i64>> {
 async fn back_to_first(ui: &Ui<'_>) -> Result<()> {
     let chat = ui.chat_of(CHAT);
     ui.expect("the way back at the message", 10.0, || async { chat.part("rewind")?.present().await }).await?;
+    // scrolled up until the message is in view: a redraw can cut one scroll short
+    let (dialog, first) = (chat.part("dialog")?, chat.part("rewind")?);
+    let in_view = || async {
+        let there = dialog.rect().await?.zip(first.rect().await?).is_some_and(|(d, b)| b.y >= d.y);
+        if !there {
+            chat.scroll(-4000.0).await?;
+        }
+        Ok(there)
+    };
+    ui.expect("the first message in view", 10.0, in_view).await?;
     chat.part("rewind")?.click().await?;
     ui.expect("the page asks before it goes back", 10.0, || async { chat.part("rewind-ask")?.shown().await }).await?;
     chat.part("rewind-yes")?.click().await

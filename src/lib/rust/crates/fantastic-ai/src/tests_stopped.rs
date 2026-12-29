@@ -351,6 +351,60 @@ async fn next_pass_after_stop() {
     );
 }
 
+/// A pass's end is told once its row is stored (the answer, or the error row of a failed
+/// request): a view that reads the rows on that event finds it, and no later event would
+/// tell it. The store's `appended` and the chat's status come to one watcher, in order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_end_of_a_pass_is_told_after_its_row_is_stored() {
+    for (tag, events, phase, is_end) in [
+        (
+            "end_ok",
+            vec![ScriptEvent::Token("All good.".into())],
+            "done",
+            ("role", "assistant"),
+        ),
+        (
+            "end_failed",
+            vec![ScriptEvent::Fail("provider exploded".into())],
+            "failed",
+            ("kind", "error"),
+        ),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, a) = mk_kernel(&tmp, tag).await;
+        let _s = script(&a, vec![events], Duration::ZERO);
+        let eye = add_peer(&kernel, &tmp, &a).await;
+        let mut rx = rebind_backend_inbox(&kernel, &eye);
+        for src in [a.as_str(), MEMORY] {
+            let src = AgentId::from(src);
+            let watch = kernel.watch(&src, eye.clone());
+            let refused = fantastic_kernel::test_support::as_agent(eye.clone(), watch).await;
+            assert_eq!(refused, None);
+        }
+        let say = json!({"type": "send", "text": "go", "client_id": "probe"});
+        let sent = vec![Item::new(a.clone(), say)];
+        fantastic_kernel::test_support::send_settled(&kernel, sent).await;
+        let seen = drain(&mut rx).await;
+        assert_eq!(
+            seen.last().map(|e| &e["phase"]),
+            Some(&json!(phase)),
+            "{seen:#?}"
+        );
+        assert!(settle(&kernel).await, "the agent never went quiet");
+        let rows = history_of(&kernel, &a).await.expect("history");
+        let row = rows
+            .iter()
+            .find(|r| r[is_end.0] == json!(is_end.1))
+            .unwrap_or_else(|| panic!("no row of its end: {rows:#?}"));
+        assert!(
+            seen.iter()
+                .any(|e| e["type"] == json!("appended") && e["id"] == row["id"]),
+            "{phase} was told before row {} was stored: {seen:#?}",
+            row["id"]
+        );
+    }
+}
+
 // T10
 /// The give-up (#795) is the harness stop: answers with a broken call, `1 +
 /// CALL_RETRIES` attempts, then the give-up status with the harness's reason, byte for

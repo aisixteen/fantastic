@@ -1595,29 +1595,21 @@ async fn answered(
         let evs = p.splitter.finish();
         p.publisher.push(evs, true).await;
     }
-    emit_status(
-        &run.kernel,
-        &run.state,
-        &run.self_id,
-        &run.client_id,
-        "done",
-        {
-            let mut m = Map::new();
-            m.insert("reason".to_string(), json!("ok"));
-            let context_window =
-                crate::context::resolve_context_window(&rec.meta, run.cfg.model_window);
-            m.extend(usage_detail(
-                window.map(Window::sum),
-                Counts::of(&report).map(|c| c.completion),
-                &sent,
-                &last_text,
-                rec.gen_started.elapsed().as_secs_f64(),
-                context_window,
-            ));
-            m
-        },
-    )
-    .await;
+    let said = {
+        let mut m = Map::new();
+        m.insert("reason".to_string(), json!("ok"));
+        let context_window =
+            crate::context::resolve_context_window(&rec.meta, run.cfg.model_window);
+        m.extend(usage_detail(
+            window.map(Window::sum),
+            Counts::of(&report).map(|c| c.completion),
+            &sent,
+            &last_text,
+            rec.gen_started.elapsed().as_secs_f64(),
+            context_window,
+        ));
+        m
+    };
     // THE ATTEMPTS STAY (owner, 2026-12-03): each failed answer and its re-ask were sent
     // to the model, so they are kept as rows, in the order sent and before the accepted
     // answer: the next request extends exactly what the model's cache holds (a local
@@ -1684,6 +1676,7 @@ async fn answered(
     // store took it
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
     let done = Answered {
+        said,
         last_text,
         message_id,
         cut,
@@ -1715,6 +1708,8 @@ async fn answered(
 
 /// The accepted answer, as its row write hands it on.
 struct Answered {
+    /// What its `done` status says.
+    said: Map<String, Value>,
     last_text: String,
     message_id: i64,
     /// Nothing of the pass is dispatched (our form, a call left open).
@@ -1734,8 +1729,23 @@ struct Told {
     again: Option<String>,
 }
 
-/// THE ANSWER ROW IS STORED: the pass's trace rows (steps), then the route.
-async fn stored(rec: Box<PassRec>, done: Answered) {
+/// THE ANSWER ROW IS STORED: the pass is `done`, so who hears it reads the row; then its trace
+/// rows (steps), then the route.
+async fn stored(rec: Box<PassRec>, mut done: Answered) {
+    let run = &rec.run;
+    // stopped while its rows were written: the stop says how it ended
+    if crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
+        let said = std::mem::take(&mut done.said);
+        emit_status(
+            &run.kernel,
+            &run.state,
+            &run.self_id,
+            &run.client_id,
+            "done",
+            said,
+        )
+        .await;
+    }
     // THE PASS'S TRACE ROWS (#766, 1.10), its helpers' included, once its rows are stored
     let events = crate::model_format::trace::of_pass(&rec.pass, rec.restarted.as_ref());
     let (me, k, state, cid) = (
@@ -1761,6 +1771,7 @@ async fn stored(rec: Box<PassRec>, done: Answered) {
 /// The trace rows are written: the pass ends, and its calls go out.
 async fn traced(rec: Box<PassRec>, done: Answered) {
     let Answered {
+        said: _,
         last_text,
         message_id,
         cut,
@@ -1891,12 +1902,12 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                 } else {
                     detail("error", &pe.message)
                 };
-                emit_status(&kernel, &state, &self_id, &run.client_id, "failed", d).await;
                 // A PROVIDER FAILURE NO RETRY MENDS gives up at once, its error the reason
                 let permanent = pe.permanent_code().is_some();
                 // A FAILED PASS stores its own error row (#177), as a step; a REFUSED
                 // RECORD (`ValueError`: the record cannot run) never opened a pass and
-                // stores nothing.
+                // stores nothing. The status is told once the row is stored: who hears it
+                // reads the row.
                 if pe.kind != "ValueError" {
                     let mut rows = attempts(&run);
                     // a cut answer's text is stored above: its row is the cut error alone
@@ -1912,11 +1923,17 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                                 run.self_id
                             );
                         }
+                        // stopped meanwhile: the stop says how it ended
+                        if crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
+                            let (k, st, me) = (&run.kernel, &run.state, &run.self_id);
+                            emit_status(k, st, me, &run.client_id, "failed", d).await;
+                        }
                         told(run, pe.message, permanent).await;
                     })
                     .await;
                     return;
                 }
+                emit_status(&kernel, &state, &self_id, &run.client_id, "failed", d).await;
                 return told(run, pe.message, permanent).await;
             }
             // THE SEAM'S OWN WORDS: the projection refused (an unknown strategy, a request
