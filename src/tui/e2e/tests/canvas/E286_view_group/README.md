@@ -27,5 +27,5 @@ by the frames' heads. `narrow` (390 x 844) forces col: the cells are the columns
 their heads, and a drop edits the column tree the browser keeps (no group agent): 1. tabs inside the
 column; 2. `g_c` dropped on the bottom edge goes under the tabs (the columns are one row already);
 3. as above; 4. does not apply (no group answers a pick there); 5. does not apply (the column view has no free
-canvas to drag a cell out onto; an info note says so); 6. the reload keeps the column's tabs; 7. as above. The `webkit` run is not driven here (E88
-drives WebKitGTK).
+canvas to drag a cell out onto; an info note says so); 6. the reload keeps the column's tabs; 7. as above. There is no `webkit` run:
+WebKitGTK's driver has no wheel, drag or keys (`chrome_only` in the registry).

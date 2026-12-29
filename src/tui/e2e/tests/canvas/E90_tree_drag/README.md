@@ -29,4 +29,5 @@ own tree and terminals (`_narrow` ids in narrow), the check names carrying the r
 `narrow: a1 ...`). `wide` (1400 x 900) picks spatial with the view switch; the cells are frames.
 `narrow` (390 x 844) forces col and offers no view switch: each cell is a column of one dock, so a
 hidden cell has no column, a shown one has its column again, and the tree, terminals, preview and new
-tree are read in their columns. The `webkit` run is not driven here (E88 drives WebKitGTK).
+tree are read in their columns. There is no `webkit` run: WebKitGTK's driver has
+no wheel, drag or keys (`chrome_only` in the registry).

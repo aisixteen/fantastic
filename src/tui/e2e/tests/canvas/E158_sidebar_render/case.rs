@@ -21,7 +21,7 @@ use fantastic_e2e::cdp::Page;
 use fantastic_e2e::lines::{call, ROOT};
 use fantastic_e2e::mocks::{newest_message, Plan};
 use fantastic_e2e::ui::{Ui, Q};
-use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::ui_registry::{self, Run};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::ws::{Next, WsWatcher};
 use fantastic_e2e::Result;
@@ -907,14 +907,13 @@ pub async fn case(on: On<'_>) -> Result<()> {
     std::fs::write(rig.proj.join("notes.txt"), "notes\n")?;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     let runs = ui_registry::runs_of(&cfg, &all, TEST)?;
-    let last = runs.iter().rposition(|run| cfg.driver(*run) == Driver::Chrome);
+    let last = runs.len().checked_sub(1);
     let mut started = false;
+    if let Some(why) = ui_registry::no_webkit(&all, TEST) {
+        info.insert("webkit run".into(), json!(why));
+    }
     for (i, run) in runs.into_iter().enumerate() {
         let tag = run.name();
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
-            continue;
-        }
         // the tree cell is the narrow page's only agents list; on the wide page the list read is the
         // column's, and the tree cell's (drawn first, with the same rows) stays hidden
         let shown = if run == Run::Narrow { "show" } else { "hide" };

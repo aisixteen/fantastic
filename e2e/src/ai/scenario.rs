@@ -1,5 +1,6 @@
-//! Run a SHARED scenario against the packaged kernel — the model-driven scenarios
-//! (dialog, compose, ledger, deadletter, user_actions), FROM `e2e`.
+//! Run a scenario against the packaged kernel — the model-driven ones (dialog, compose,
+//! deadletter) and the two that only E190's scripted model plays (ledger, user_actions),
+//! FROM `e2e`.
 //!
 //! A scenario is DATA (`scenario.yaml` in its test dir): a declared fixture plus a task
 //! plus what must become true. Which kernel is a PLUG (`RUNTIME`), exactly as the model
@@ -692,10 +693,13 @@ mod tests {
 
     #[test]
     fn every_committed_scenario_loads_with_its_placeholders_filled() {
-        let root = crate::e2e_root().join("tests/scenario");
+        let tests = crate::e2e_root().join("tests");
+        // E190's own scenarios have no `test.yaml`: its scripted model plays them
+        let scripted = tests.join("harness/E190_ai_drive_scripted");
         let mut found = 0;
-        for d in std::fs::read_dir(&root)
-            .unwrap()
+        for d in [tests.join("scenario"), scripted.clone()]
+            .iter()
+            .flat_map(|root| std::fs::read_dir(root).unwrap())
             .filter_map(|e| e.ok())
             .map(|e| e.path())
             .filter(|p| p.join("scenario.yaml").is_file())
@@ -707,12 +711,12 @@ mod tests {
                 "{}",
                 d.display()
             );
-            if sc.get("expect").is_some()
-                && d.join("test.yaml").is_file()
-                && std::fs::read_to_string(d.join("test.yaml"))
-                    .unwrap()
-                    .contains("runner: probe.rs")
-            {
+            let played = d.starts_with(&scripted)
+                || (d.join("test.yaml").is_file()
+                    && std::fs::read_to_string(d.join("test.yaml"))
+                        .unwrap()
+                        .contains("runner: probe.rs"));
+            if sc.get("expect").is_some() && played {
                 // a ported scenario: its bundles are all there, its checks are the three kinds
                 assert!(missing_bundles(&sc).is_empty(), "{}", d.display());
                 for c in sc["expect"].as_array().unwrap() {

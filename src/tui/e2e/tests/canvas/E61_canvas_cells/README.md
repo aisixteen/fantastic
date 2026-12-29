@@ -27,4 +27,4 @@ each cell as a frame. `narrow` (390 x 844) forces col: no sidebar, each cell a c
 second double-click is on the strip above the columns. Each run makes its own peer
 (`canvas_second`, `canvas_second_narrow`) and card, and deletes the cells it made on the main canvas
 (the peer is one: a child of the main canvas, so a column of the next run's narrow page).
-The `webkit` run is not driven here (E88 drives WebKitGTK).
+There is no `webkit` run: WebKitGTK's driver has no wheel, drag or keys (`chrome_only` in the registry).

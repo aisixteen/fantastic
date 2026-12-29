@@ -814,9 +814,13 @@ last: 1
         let mut read = 0;
         for root in crate::probe_registry::BASE_ROOTS {
             for group in sorted_dirs(&crate::repo_root().join(root)) {
-                for test in sorted_dirs(&group) {
+                // a test's folder, and the folders in it: E190 keeps two scenarios of its own there
+                for dir in sorted_dirs(&group)
+                    .into_iter()
+                    .flat_map(|test| [vec![test.clone()], sorted_dirs(&test)].concat())
+                {
                     for name in ["test.yaml", "kernel.yaml", "scenario.yaml"] {
-                        let f = test.join(name);
+                        let f = dir.join(name);
                         let Ok(text) = std::fs::read_to_string(&f) else {
                             continue;
                         };
@@ -862,10 +866,75 @@ last: 1
             .is_match(&bare)
     }
 
+    /// The braced text that starts at `open` (a `{` of `s`), its nested braces included.
+    fn braced(s: &str, open: usize) -> &str {
+        let mut depth = 0;
+        for (i, c) in s[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                return &s[open..=open + i];
+            }
+        }
+        &s[open..]
+    }
+
+    /// Does the code of `text` (its unit tests apart) write a `create` line that leaves open what
+    /// environment the new agent gets: one over every bundle, or one over a bundle that has an
+    /// environment (`exec_bridge`, `py_agent`) with every field and no forced `inherit_env`?
+    fn opens_create(text: &str) -> bool {
+        let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let bare: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        let every_bundle = regex::Regex::new(
+            r#"create_any\(|create\(&\[[^\]]*\],json!\("\*"|"what":(json!\()?"\*"|"what":\{"\*":|what\.insert\("\*""#,
+        )
+        .unwrap();
+        let with_env = regex::Regex::new(
+            r#"(exec_bridge\.tools"|py_agent\.tools"|EXEC_MODULE)(\.into\(\))?[:,](json!\()?\{"#,
+        )
+        .unwrap();
+        every_bundle.is_match(&bare)
+            || with_env.find_iter(&bare).any(|m| {
+                let fields = braced(&bare, m.end() - 1);
+                fields.contains(r#""inherit_env":"*""#)
+                    || (fields.contains(r#""*":"*""#) && !fields.contains(r#""inherit_env":"#))
+            })
+    }
+
+    /// THE CONTROL of [`opens_create`]: every form a line is written in, open and closed.
+    #[test]
+    fn an_open_create_line_is_found_in_a_source() {
+        for open in [
+            r#"own.insert(aid, lines::create_any());"#,
+            r#"lines::create(&["g*"], json!("*"))"#,
+            r#"json!({"create": {"who": ["*"], "what": "*"}})"#,
+            r#"json!({"create": {"who": ["*"], "what": {"*": {"cwd": "*"}}}})"#,
+            r#"json!({"exec_bridge.tools": {"*": "*"}})"#,
+            r#"json!({"py_agent.tools": {"can": {"files": {"call": ["read"]}}, "*": "*"}})"#,
+            r#"what.insert(EXEC_MODULE.into(), json!({"cwd": "*", "inherit_env": "*"}));"#,
+        ] {
+            assert!(opens_create(open), "{open}");
+        }
+        for closed in [
+            r#"json!({"exec_bridge.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]}})"#,
+            r#"what.insert(EXEC_MODULE.into(), json!({"*": "*", "inherit_env": ["PATH"]}));"#,
+            r#"json!({"exec_bridge.tools": {"cwd": "*", "allowed": "*"}})"#,
+            r#"json!({"file_bridge.tools": {"*": "*"}, "ai_chat.tools": {"*": "*"}})"#,
+            r#"json!({"handler_module": "exec_bridge.tools", "can": {"files": {"call": ["*"]}}})"#,
+            "fn f() {}\n\n#[cfg(test)]\nmod tests {\n    lines::create_any();\n}\n",
+        ] {
+            assert!(!opens_create(closed), "{closed}");
+        }
+    }
+
     /// THE MODEL KEY (#1286): it is in the kernel's environment, so an agent that inherits all of
     /// it hands the key to a model that drives it. A test's seeds are made by its code, not
     /// declared, so its source is read: no test that reaches a model writes the star, nor uses the
-    /// shared terminal cell that has it, and no other shared code has it.
+    /// shared terminal cell that has it, and no other shared code has it. Nor does one let its
+    /// model choose: a `create` line names its bundles and forces the field.
     #[test]
     fn no_test_with_a_model_seeds_the_whole_environment() {
         for planted in [
@@ -878,7 +947,7 @@ last: 1
         }
         let repo = crate::repo_root();
         let mut read = 0;
-        let mut bad = Vec::new();
+        let (mut bad, mut open) = (Vec::new(), Vec::new());
         for t in load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap() {
             if t.free() {
                 continue;
@@ -896,6 +965,9 @@ last: 1
             );
             for f in dirs.iter().flat_map(|d| sources(d)) {
                 let text = std::fs::read_to_string(&f).unwrap();
+                if opens_create(&text) {
+                    open.push(f.clone());
+                }
                 if inherits_all(&text) || text.contains("term_probe") {
                     bad.push(f);
                 }
@@ -907,16 +979,24 @@ last: 1
             "{read} files read: a scan that reads nothing proves nothing"
         );
         assert_eq!(bad, Vec::<PathBuf>::new());
+        assert_eq!(open, Vec::<PathBuf>::new(), "an open `create` line");
         let src = crate::crate_root().join("src");
-        let shared: Vec<String> = sources(&src)
-            .iter()
-            .filter(|f| inherits_all(&std::fs::read_to_string(f).unwrap()))
-            .map(|f| {
-                let rel = f.strip_prefix(&src).unwrap();
-                rel.to_string_lossy().replace('\\', "/")
-            })
-            .collect();
+        let shared = |found: fn(&str) -> bool| -> Vec<String> {
+            sources(&src)
+                .iter()
+                .filter(|f| found(&std::fs::read_to_string(f).unwrap()))
+                .map(|f| {
+                    let rel = f.strip_prefix(&src).unwrap();
+                    rel.to_string_lossy().replace('\\', "/")
+                })
+                .collect()
+        };
         // the terminal cell of the free browser tests, and the check of the server image
-        assert_eq!(shared, ["browser/term_probe.rs", "ci/container.rs"]);
+        assert_eq!(
+            shared(inherits_all),
+            ["browser/term_probe.rs", "ci/container.rs"]
+        );
+        // the harness's own leg, which no model drives, and the line by its name
+        assert_eq!(shared(opens_create), ["host.rs", "lines.rs"]);
     }
 }

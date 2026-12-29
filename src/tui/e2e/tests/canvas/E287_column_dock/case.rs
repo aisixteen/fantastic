@@ -19,7 +19,7 @@ use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::{Ui, Q};
-use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::ui_registry::{self, Run};
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
@@ -89,11 +89,10 @@ pub(super) async fn case(w: &mut super::World) -> Result<()> {
     rig.view = Some("col".to_string());
     std::fs::write(rig.proj.join("ticker.py"), TICKER)?;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    if let Some(why) = ui_registry::no_webkit(&all, TEST) {
+        info.insert(format!("{ID}: webkit run"), json!(why));
+    }
     for run in ui_registry::runs_of(&cfg, &all, TEST)? {
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{ID}: {} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
-            continue;
-        }
         let ids = cells_of(run);
         let mut argvs = Vec::new();
         for (i, c) in ids.iter().enumerate() {

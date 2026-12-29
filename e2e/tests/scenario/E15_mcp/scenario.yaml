@@ -1,4 +1,4 @@
-# THE SCENARIO — data, one copy. Unlike E10–E14 there is NO MODEL here: the
+# THE SCENARIO — data, one copy. Unlike E10 and E11 there is NO MODEL here: the
 # "actor" is a scripted MCP client (e2e/src/mcp) and every call it makes is
 # written below. What is measured is the PRODUCT BINARY's MCP face — `fantastic
 # mcp` hosting the rust kernel in-process over stdio — not a model's judgement.

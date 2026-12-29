@@ -5,8 +5,12 @@
 #           (the `tags:` map below lists the runs of each tag)
 #   reason: why that tag, in a line
 #   guards: the issue it guards (`#N`), or `none: <why>` where no issue names it
+#   chrome_only: on a `layout` test with no webkit run, why (decided 2026-12-29: these nine stay
+#           on Chrome); its runs are the tag's without that one
 # The guard test (`ui_registry::tests::the_checked_in_registry_names_every_ui_test`) fails on a
 # test or scenario missing here, an entry naming nothing, a bad tag or guard, or an empty run.
+# Another one (`every_layout_test_has_a_webkit_run_or_says_why`) fails on a `layout` test that opens
+# no WebKitGTK window and has no `chrome_only`.
 # The runs: each one's page size and what drives it. No variable or flag picks a run.
 runs:
   wide: {viewport: [1400, 900], driver: chrome}
@@ -25,7 +29,7 @@ tests:
   E155_store_view: {tag: independent, guards: "#505", reason: "the store view's rows, not where they sit"}
   E156_scheduler_view: {tag: independent, guards: "#507", reason: "the scheduler view's list, not where it sits"}
   E157_chat_view_renders: {tag: independent, guards: "#609", reason: "the chat view's bubbles and their history, not their size"}
-  E158_sidebar_render: {tag: layout, guards: "#608", reason: "the agents column draws only where the width leaves it room (#904)"}
+  E158_sidebar_render: {tag: layout, chrome_only: "WebKitGTK's driver has no wheel, drag or keys", guards: "#608", reason: "the agents column draws only where the width leaves it room (#904)"}
   E275_agent_page: {tag: independent, guards: "#848", reason: "an agent's own page draws at its URL"}
   E276_canvas_layout: {tag: layout, guards: "#904", reason: "the kernels | agents | canvas columns and the width each takes"}
   E277_canvas_view: {tag: layout, guards: "#905", reason: "fit, col and spatial, and the width that forces col"}
@@ -61,13 +65,13 @@ tests:
   E50_remember: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a dialog's memory across a restart"}
   E51_inventory: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model lists a large canvas by kind"}
   E52_hydrate_scale: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "how long 300 cells take to load"}
-  E53_panel_types: {tag: layout, guards: "#905", reason: "every cell kind draws, at whatever size the view gives it"}
+  E53_panel_types: {tag: layout, chrome_only: "WebKitGTK's driver has no wheel, drag or keys", guards: "#905", reason: "every cell kind draws, at whatever size the view gives it"}
   E54_media: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "media plays, across a reload"}
   E55_dev_surface: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model builds a wired dev surface"}
   E56_dev_reactive: {tag: independent, guards: "#839", reason: "a dev surface reacts to build and run events"}
   E58_prototype: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model prototypes a back end and front end"}
   E59_calc: {tag: independent, guards: "#795", reason: "a model writes a module behind a panel"}
-  E61_canvas_cells: {tag: layout, guards: "#904", reason: "cells made by a double-click where the pointer is"}
+  E61_canvas_cells: {tag: layout, chrome_only: "WebKitGTK's driver has no wheel, drag or keys", guards: "#904", reason: "cells made by a double-click where the pointer is"}
   E62_mcp_server: {tag: independent, guards: "#842", reason: "an MCP server's view lists its tools and one answers"}
   E63_prompt_file: {tag: independent, guards: "#868", reason: "the project's prompt.md reaches every AI"}
   E64_mcp_config: {tag: independent, guards: "#795", reason: "no page: the project's .mcp.json on disk"}
@@ -75,20 +79,20 @@ tests:
   E66_render_fidelity: {tag: independent, guards: "none: added with the shared terminal renderer", reason: "the WebGL renderer's pixels, Chrome only"}
   E68_html_bundle: {tag: independent, guards: "none: added with the popup and tree view", reason: "an html cell placed from the popup draws"}
   E69_column: {tag: layout, guards: "#482", reason: "the phone column against the desktop rects"}
-  E70_mobile_scroll: {tag: layout, guards: "none: added with the mobile column (E69-E71)", reason: "scrolling the phone column with a live terminal"}
+  E70_mobile_scroll: {tag: layout, chrome_only: "WebKitGTK's driver has no wheel, drag or keys", guards: "none: added with the mobile column (E69-E71)", reason: "scrolling the phone column with a live terminal"}
   E71_full_return: {tag: layout, guards: "none: added with the mobile column (E69-E71)", reason: "leaving a full view: the background, then the cells"}
   E73_cell_chrome: {tag: layout, guards: "none: added with the cell corners and hover border", reason: "the chrome at the cell's border and its corners resize"}
   E78_fit: {tag: layout, guards: "#246", reason: "a panel sizes its frame to what it draws"}
-  E79_reload_repaint: {tag: layout, guards: "none: added with the terminal redraw wait", reason: "a program repaints on a changed size"}
-  E80_terminal_zoom_click: {tag: layout, guards: "none: added with the terminal zoom click", reason: "a click lands on the cell under the pointer at every zoom"}
+  E79_reload_repaint: {tag: layout, chrome_only: "WebKitGTK's driver has no wheel, drag or keys", guards: "none: added with the terminal redraw wait", reason: "a program repaints on a changed size"}
+  E80_terminal_zoom_click: {tag: layout, chrome_only: "WebKitGTK's driver has no wheel, drag or keys", guards: "none: added with the terminal zoom click", reason: "a click lands on the cell under the pointer at every zoom"}
   E81_terminal_input_box: {tag: independent, guards: "none: added with the terminal input box", reason: "what the hidden input box holds"}
   E82_reload_backlog: {tag: independent, guards: "none: added with the re-attach ack fix", reason: "no output is left unacked across reloads"}
-  E286_view_group: {tag: layout, guards: "#1099", reason: "drop zones are where the pointer is over a cell; tabs and splits are sized by the pane"}
-  E287_column_dock: {tag: layout, guards: "#1099", reason: "the column view is a dock drawn at the pane width"}
+  E286_view_group: {tag: layout, chrome_only: "WebKitGTK's driver has no wheel, drag or keys", guards: "#1099", reason: "drop zones are where the pointer is over a cell; tabs and splits are sized by the pane"}
+  E287_column_dock: {tag: layout, chrome_only: "WebKitGTK's driver has no wheel, drag or keys", guards: "#1099", reason: "the column view is a dock drawn at the pane width"}
   E87_skins: {tag: independent, guards: "#905", reason: "the skin's tokens and the canvas state's skin"}
   E88_terminal_renderer: {tag: layout, guards: "#913", reason: "the renderer per webview; its WebKitGTK half broke when the canvas opened in fit at landscape width"}
   E89_file_tree: {tag: independent, guards: "#150", reason: "the file tree follows the disk"}
-  E90_tree_drag: {tag: layout, guards: "#608", reason: "a drag from the tree drops where the pointer is"}
+  E90_tree_drag: {tag: layout, chrome_only: "WebKitGTK's driver has no wheel, drag or keys", guards: "#608", reason: "a drag from the tree drops where the pointer is"}
   E91_system_views: {tag: independent, guards: "#842", reason: "the kiosk's system cells and the calls their controls make"}
   E93_reflect_view: {tag: independent, guards: "#483", reason: "a bundle agent's view draws its reflect"}
   S01-fit-start-click: {tag: independent, guards: "#905", reason: "its page size is fixed in its data.yaml (1400 x 900)"}
