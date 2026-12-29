@@ -777,6 +777,19 @@ async fn drive(
                 .starts_with("asks you")
             && !truthy(&got["state"]["pill_hidden"]),
     );
+    // the agent's next answer comes above the card, and its end moves it once more: the click is at a card that stands
+    until(
+        pg,
+        |g| {
+            strings(&g["agent"])
+                .iter()
+                .any(|m| m.contains("Thanks, noted."))
+        },
+        25.0,
+    )
+    .await?;
+    let stands = Ui::new(pg).until(25.0, || chat.at_rest()).await?;
+    info.insert("card_stands".into(), json!(stands));
     chat.choose("red").await?;
     // the answer is a message of the person's, and the card it answered goes: nothing of it stays
     // under the agent's next answer
