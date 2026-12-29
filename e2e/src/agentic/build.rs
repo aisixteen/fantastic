@@ -628,7 +628,11 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
     // exists) lets it build tools UNDER itself, of the two bundles a durable program needs.
     let build = lines::create(
         &["*"],
-        json!({"exec_bridge.tools": {"*": "*"}, "file_bridge.tools": {"*": "*"}}),
+        // the environment is forced: no agent a model makes holds the run's key (#1286)
+        json!({
+            "exec_bridge.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]},
+            "file_bridge.tools": {"*": "*"}
+        }),
     );
     let mut can = Map::new();
     can.insert("readings".into(), lines::all());

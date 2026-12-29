@@ -4,9 +4,9 @@
 
 use serde_json::Value;
 
-use super::{js, Ui};
+use super::Ui;
 
-/// JS (over the driver's prelude, [`js::wrap`]): from now on note, as every frame is painted, how many tabs were
+/// JS (over the driver's prelude, [`super::js::wrap`]): from now on note, as every frame is painted, how many tabs were
 /// picked so far and which is shown; the page shows ONE tab strip, and is watched once. [`TABS_NOTED`] reads the notes.
 const NOTE_TABS: &str = r#"(() => {
   const path = ['[data-part^="tab:"]'];

@@ -330,7 +330,11 @@ pub fn creator_lines(
     let mut what = Map::new();
     what.insert(CHAT_MODULE.into(), Value::Object(chat));
     what.insert(bk.handler_module.clone(), Value::Object(prov));
-    what.insert(EXEC_MODULE.into(), json!({"*": "*"}));
+    // the environment is forced: no agent a model makes holds the run's key (#1286)
+    what.insert(
+        EXEC_MODULE.into(),
+        json!({"*": "*", "inherit_env": ["PATH", "HOME"]}),
+    );
     let mut m = Map::new();
     m.insert(
         aid.into(),
