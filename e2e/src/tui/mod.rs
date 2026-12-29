@@ -22,6 +22,8 @@
 //! and a run's `replies:` are its answers, one per pass, in order. A reply is a text, or
 //! `{text, rest_after: <frame label>}`: its first line is sent, and the rest only once the
 //! script has shot that frame, so the frame shows an answer that is still being written.
+//! When a frame's check fails, the failure tells when the frame was shot and when each such
+//! rest was let go (#1424).
 //!
 //! A run may `seed:` host records before it starts (`[{path, record}]`, paths
 //! under the work dir), `remove:` paths under the work dir before it starts (a record's
@@ -38,7 +40,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// The e2e builds' OWN target dir, repo-relative: the dev binary
 /// (`src/target/debug/fantastic`, often linked as `~/.local/bin/fantastic`) keeps the
@@ -465,14 +467,18 @@ async fn mock_server(model: &str) -> crate::Result<Mock> {
     Mock::start_with(Provider::Vllm, model, opts).await
 }
 
+/// A rest let go: the label of the frame it waited for, and when.
+type LetGo = (String, SystemTime);
+
 /// Queue a run's `replies` on `mock`. For each reply with a `rest_after`, a task opens its
-/// gate once the frame of that label is in `frames`; dropping the set ends them.
+/// gate once the frame of that label is in `frames` and ends with when it did (`None`: the
+/// frame never came); dropping the set ends them.
 fn queue_replies(
     mock: &Mock,
     replies: &Value,
     frames: &Path,
     timeout: Duration,
-) -> crate::Result<tokio::task::JoinSet<()>> {
+) -> crate::Result<tokio::task::JoinSet<Option<LetGo>>> {
     let mut gates = tokio::task::JoinSet::new();
     for r in replies.as_array().into_iter().flatten() {
         let text = r
@@ -485,13 +491,56 @@ fn queue_replies(
             let (dir, label) = (frames.to_path_buf(), label.to_string());
             gates.spawn(async move {
                 let shot = || frames_by_label(&dir).contains_key(&label);
-                if crate::fswatch::until(&dir, shot, timeout.as_secs_f64()).await {
-                    gate.notify_one();
+                if !crate::fswatch::until(&dir, shot, timeout.as_secs_f64()).await {
+                    return None;
                 }
+                let at = SystemTime::now();
+                gate.notify_one();
+                Some((label, at))
             });
         }
     }
     Ok(gates)
+}
+
+/// The rests let go so far, once the run is over: the tasks still waiting have none.
+fn let_go(mut gates: tokio::task::JoinSet<Option<LetGo>>) -> Vec<LetGo> {
+    let mut all = Vec::new();
+    while let Some(ended) = gates.try_join_next() {
+        all.extend(ended.ok().flatten());
+    }
+    all
+}
+
+/// When frame `label` was shot and when each held rest of the run's `replies` was let go, in
+/// seconds from the run's start: an answer that lacks a line on its frame had ended by then,
+/// or had not (#1424).
+fn timing(
+    label: &str,
+    shot: Option<SystemTime>,
+    began: SystemTime,
+    replies: &Value,
+    gone: &[LetGo],
+) -> String {
+    let at = |t: SystemTime| match t.duration_since(began) {
+        Ok(d) => format!("at {:.3} s", d.as_secs_f64()),
+        Err(e) => format!("{:.3} s before the start", e.duration().as_secs_f64()),
+    };
+    let mut said = format!(
+        "frame {label}: shot {}",
+        shot.map_or_else(|| "at a time the file does not tell".into(), at)
+    );
+    for held in replies.as_array().into_iter().flatten() {
+        let Some(after) = held["rest_after"].as_str() else {
+            continue;
+        };
+        let when = gone.iter().find(|(l, _)| l == after).map_or_else(
+            || "never let go".into(),
+            |(_, t)| format!("let go {}", at(*t)),
+        );
+        said.push_str(&format!("; the rest held for frame {after} was {when}"));
+    }
+    said
 }
 
 fn list(v: &Value) -> Vec<String> {
@@ -778,8 +827,9 @@ async fn scenario_in(
             }
             None => None,
         };
+        let began = SystemTime::now();
         let ran = run_rig(&rig, &binary, &script, &frames_dir, &env, timeout).await;
-        drop(gates);
+        let gone = gates.map(let_go).unwrap_or_default();
         if let Some(mut h) = host {
             let _ = crate::mcp::stop_host(&mut h).await;
         }
@@ -844,8 +894,11 @@ async fn scenario_in(
                 continue;
             };
             let frame = std::fs::read_to_string(last).unwrap_or_default();
-            let got = check_frame(label, &frame, &want);
+            let mut got = check_frame(label, &frame, &want);
             if !got.is_empty() {
+                // the file is written as the frame is shot: its time is the frame's
+                let shot = std::fs::metadata(last).and_then(|m| m.modified()).ok();
+                got.push(timing(label, shot, began, &run["replies"], &gone));
                 // a failed frame is shown whole: the frames are not kept, and a wrong
                 // expectation cannot be told from a wrong screen without it
                 println!("  frame {label:?}:");
@@ -931,14 +984,54 @@ mod tests {
         std::fs::write(d.join("00_other.txt"), "x").unwrap();
         let early = tokio::time::timeout(Duration::from_millis(200), gates.join_next()).await;
         assert!(early.is_err(), "another frame opened the gate");
+        let before = SystemTime::now();
         std::fs::write(d.join("01_seen.txt"), "x").unwrap();
         let open = tokio::time::timeout(Duration::from_secs(5), gates.join_next()).await;
-        assert!(matches!(open, Ok(Some(Ok(())))), "{open:?}");
+        let (label, at) = match open {
+            Ok(Some(Ok(Some(gone)))) => gone,
+            other => panic!("the gate did not open on its frame: {other:?}"),
+        };
+        assert_eq!(label, "seen");
+        assert!(at >= before, "let go before its frame was there");
         let err = queue_replies(&m, &json!([{"rest_after": "seen"}]), &d, limit)
             .unwrap_err()
             .to_string();
         assert!(err.contains("a reply has no text"), "{err}");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[tokio::test]
+    async fn only_the_rests_let_go_are_told_once_the_run_is_over() {
+        let at = SystemTime::now();
+        let mut gates = tokio::task::JoinSet::new();
+        gates.spawn(async move { Some(("seen".to_string(), at)) });
+        gates.spawn(async { None });
+        gates.spawn(std::future::pending());
+        // the first two end as they are first run; the third waits for a frame that never comes
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(let_go(gates), vec![("seen".to_string(), at)]);
+    }
+
+    #[test]
+    fn a_failed_frame_tells_when_it_was_shot_and_when_each_rest_was_let_go() {
+        let began = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let ms = |n| began + Duration::from_millis(n);
+        let replies = json!(["whole", {"text": "a\nb", "rest_after": "first"}, {"text": "c\nd", "rest_after": "second"}]);
+        let gone = [("first".to_string(), ms(2_250))];
+        assert_eq!(
+            timing("first", Some(ms(2_000)), began, &replies, &gone),
+            "frame first: shot at 2.000 s; the rest held for frame first was let go at 2.250 s; \
+             the rest held for frame second was never let go"
+        );
+        // a run with no held answer tells the frame's time alone
+        assert_eq!(
+            timing("end", Some(ms(500)), began, &Value::Null, &[]),
+            "frame end: shot at 0.500 s"
+        );
+        let unknown = timing("end", None, began, &Value::Null, &[]);
+        assert!(unknown.contains("does not tell"), "{unknown}");
     }
 
     #[test]
