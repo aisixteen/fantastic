@@ -184,6 +184,11 @@ for v in IDLE MAX_PASSES NO_PROGRESS SEND_TIMEOUT E2E_WINDOW SHOW_SYSTEM \
     set -- --env "$v" "$@"
 done
 
+# The container has no graphics device, but this machine's /usr may name a driver that needs one:
+# the browser tests' X server crashes in it. Mesa's draws without a device.
+mesa=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+if [ -f "$mesa" ]; then set -- --env "__EGL_VENDOR_LIBRARY_FILENAMES=$mesa" "$@"; fi
+
 # ── the run ─────────────────────────────────────────────────────────────────
 # A Ctrl-C (or a TERM, or a closed terminal) asks the program to stop: it stops its tests, which
 # takes it some 12 s, and exits 130. It is killed after 30 s.

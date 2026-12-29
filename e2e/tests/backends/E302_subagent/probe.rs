@@ -120,13 +120,16 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     mock.clear().reply_all([send_text(LEAD, &json!({"type": "subagent", "id": FORKED, "fork": true})), DONE.to_string()]);
     let out = run_pass(hk, LEAD, json!({"type": "send", "client_id": "cli", "text": "fork yourself"}), 60.0).await?;
     c.need(!out.failed(), format!("fork: the lead's pass: {}", out.note(200)));
-    let reply = mock
-        .passes()
-        .into_iter()
-        .skip(from)
-        .map(|r| newest_message(&r.body_or_empty()))
-        .find(|m| m.contains("\"copied\""))
-        .unwrap_or_default();
+    // the call's reply reaches the lead in a request of its own, after the pass that made the call
+    let t0 = Instant::now();
+    let reply = loop {
+        let said = mock.passes().into_iter().skip(from).map(|r| newest_message(&r.body_or_empty())).find(|m| m.contains("\"copied\""));
+        match said {
+            Some(m) => break m,
+            None if t0.elapsed() > Duration::from_secs(30) => break String::new(),
+            None => tokio::time::sleep(Duration::from_millis(100)).await,
+        }
+    };
     let copied = reply
         .split("\"copied\":")
         .nth(1)
