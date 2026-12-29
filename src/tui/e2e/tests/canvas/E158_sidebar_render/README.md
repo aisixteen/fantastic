@@ -93,6 +93,8 @@ do not depend on the page's width.
    is refused, the chat told and the list as it was (10c); one folder of the project served, that
    folder alone is shown, open as it was (10d); `allow` widened again, the rest comes (10e); the open
    folder moved away and back with one file more shows what it holds now (10f); no reload.
+   10b fails now and then (#1424): the info's `served: late.md` holds each of its two waits, the rows
+   shown and the files agent's own listing as it ended, and the agent's `changed` events for the file.
 11. a cut name (#1364): the pointer on a file whose name the list cuts shows it whole, inside the
    page (11a); on a name that fits it shows nothing (11b); resting on a
    file in a folder shows its path (11c).

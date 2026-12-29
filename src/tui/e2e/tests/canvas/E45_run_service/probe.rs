@@ -78,7 +78,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     std::fs::create_dir(rig.proj.join("site"))?;
     std::fs::write(rig.proj.join("site").join("index.html"), "<p>E45-OK</p>")?;
     let svc = json!({"id": "svc", "handler_module": "exec_bridge.tools", "parent_id": "canvas_root",
-                     "allowed": [r"^python3 -m http\.server [0-9]+ --directory site$"], "cwd": ".", "inherit_env": ["*"]});
+                     "allowed": [r"^python3 -m http\.server [0-9]+ --directory site$"], "cwd": ".", "inherit_env": ["PATH", "HOME"]});
     rig.init_with_chat((250, 300), &json!({"svc": exec_line()}), &[], &[(FOLDER.to_string(), svc)]).await?;
 
     let res = drive(&mut rig).await;

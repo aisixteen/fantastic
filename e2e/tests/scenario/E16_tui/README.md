@@ -16,6 +16,7 @@ FANTASTIC_BIN=/path/to/fantastic FANTASTIC_TUI_RIG=/path/to/screenshot cargo run
 | `rehydrate` | the same dir skips the intro, shows the tree straight away, and the store's rows grow in the same `memory.db`; `mcp` opens in the default view (its `LINES · may reach` and verbs) |
 | `sidebar` | `v` flat (`# name` channels, `+ 2 system`), `<` the rail of tiles, `>` back, `v` the tree again |
 | `mouse` | the rig sends a real SGR mouse click on a sidebar row; the row is selected and opened (panels are boxed) |
+| `attach_far` | a kernel already runs headless on a far state folder; `fantastic` with the same `--statedir` attaches to it as a thin client, which says that the kernel runs `without a terminal view` and exits 0, never a blank screen (#210) |
 | `kernels_removed` | the kernel list's record removed (the sidebar still names it): the agent list still draws, and no kernel tile does (#871) |
 | `agents_removed` | the kernel list back, the agent list's record removed: the kernel list still draws its tiles, and no tree row does (#871) |
 

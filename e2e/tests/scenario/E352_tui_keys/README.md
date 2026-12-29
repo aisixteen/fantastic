@@ -15,4 +15,7 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id E352_tui_ke
 | `own_view` | an agent whose record holds a `view.ratatui` is drawn with it and not with the default view; one whose view does not parse shows the refusal, which names the block and what it lacks (#453) |
 | `streamed` | a chat's answer is on the screen while it is written: the first line is shot before the server sends the rest (#1026) |
 
+When a frame's check fails, the failure tells when the frame was shot and when each held rest of an
+answer (`rest_after`) was let go, in seconds from the run's start (#1424).
+
 The runs share one work directory, in this order. `scenario.yaml` is the script; the runner is `e2e/src/tui/`.

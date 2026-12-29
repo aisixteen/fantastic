@@ -37,7 +37,7 @@ fn canvas_line() -> Value {
     json!({"canvas_root": {"call": CANVAS_VERBS, "create": {"who": ["*"], "what": {
         "file_bridge.tools": {"*": "*", "can": {"files": canvas_hand()["files"]}},
         "py_agent.tools": {"*": "*"},
-        "exec_bridge.tools": {"*": "*"},
+        "exec_bridge.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]},
     }}}})
 }
 

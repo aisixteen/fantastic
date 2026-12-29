@@ -5,6 +5,10 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed, canvas (#1423): of two tabs picked right after each other the second stays. The first could show again for a moment, and after a reconnect it could stay.
+- Fixed, canvas (#134): Shift-click in the file tree marks a range of agents too. It marked only the last one clicked.
+- Internal (#1286, #837): on Linux CI runs the free end-to-end tests in the container; it holds no test's title or comments, agents a test makes for a model get no model key, and another program's tests can use a prebuilt program.
+- Internal (#1424, #351): three end-to-end checks that fail now and then record what tells the page, the kernel and the test apart; units for seven behaviours only end-to-end tests covered.
 - Fixed (#1420): on a busy disk, rows no longer wait for the kernel's next block of ids while the block on disk still covers them. They reached the disk up to several seconds late, and a kill in that time lost them. The kernel's own record is written ahead of the others.
 - Fixed, canvas (#1418): in a narrow window, a file opened right after the connection came back stays open. An older answer of the canvas could close it again at once.
 - Fixed, canvas (#1251): a terminal whose connection dropped while the page was still attaching to it shows what its program printed meanwhile. It stayed as it was until the next reconnect.

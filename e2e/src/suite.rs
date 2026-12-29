@@ -729,4 +729,194 @@ mod tests {
             "kernel.call_gate@rust.log"
         );
     }
+
+    /// What the container's copy of the yaml `f` holds (`in-container.sh`).
+    #[cfg(unix)]
+    fn containers_copy(f: &Path) -> String {
+        let out = std::process::Command::new("awk")
+            .arg("-f")
+            .arg(crate::crate_root().join("in-container.awk"))
+            .args([f, f])
+            .output()
+            .expect("awk");
+        assert!(
+            out.status.success(),
+            "{}: {}",
+            f.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// THE CONTAINER'S COPY OF A TEST'S YAML (#1286): no comment line and no title that says
+    /// what is checked; a `#` line of a block text stays.
+    #[cfg(unix)]
+    #[test]
+    fn the_containers_copy_of_a_yaml_says_nothing_of_the_check() {
+        let d = crate::oslayer::mkdtemp("e2e-unit-copy-").unwrap();
+        let f = d.join("scenario.yaml");
+        let text = r#"# what this test is about
+title: "it finds the # peer,
+  and nothing else"
+id: peer  # the short name
+  # a comment with a depth
+steps:
+  - run: |
+      # a line of the script
+      type a
+
+        # a deeper one
+      key enter
+    # a comment after the script
+    wait: 5  # behind a value
+  - >-
+    # folded
+    text
+# the check
+expect: [a]
+note: |2
+    # deep first
+  # then less
+last: 1
+"#;
+        std::fs::write(&f, text).unwrap();
+        let got = containers_copy(&f);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(
+            got,
+            r#"title: peer
+id: peer  # the short name
+steps:
+  - run: |
+      # a line of the script
+      type a
+
+        # a deeper one
+      key enter
+    wait: 5  # behind a value
+  - >-
+    # folded
+    text
+expect: [a]
+note: |2
+    # deep first
+  # then less
+last: 1
+"#
+        );
+    }
+
+    /// The same over the whole suite: every yaml's copy is the same document, the title apart,
+    /// which is the id.
+    #[cfg(unix)]
+    #[test]
+    fn the_containers_copies_are_the_same_documents() {
+        let mut read = 0;
+        for root in crate::probe_registry::BASE_ROOTS {
+            for group in sorted_dirs(&crate::repo_root().join(root)) {
+                for test in sorted_dirs(&group) {
+                    for name in ["test.yaml", "kernel.yaml", "scenario.yaml"] {
+                        let f = test.join(name);
+                        let Ok(text) = std::fs::read_to_string(&f) else {
+                            continue;
+                        };
+                        let mut want: Value = serde_yaml::from_str(&text).unwrap();
+                        if want.get("title").is_some() {
+                            want["title"] = want["id"].clone();
+                        }
+                        let copy = containers_copy(&f);
+                        let got: Value = serde_yaml::from_str(&copy)
+                            .unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+                        assert_eq!(got, want, "{}", f.display());
+                        read += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            read >= 150,
+            "{read} yamls read: a scan that reads nothing proves nothing"
+        );
+    }
+
+    /// Every `.rs` and `.yaml` file under `dir`.
+    fn sources(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(sources(&p));
+            } else if p.extension().is_some_and(|x| x == "rs" || x == "yaml") {
+                out.push(p);
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Does `text` give an agent the kernel's whole environment (`inherit_env` with the star)?
+    fn inherits_all(text: &str) -> bool {
+        let bare: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        regex::Regex::new(r#"inherit_env[^\[\]]{0,20}\[\\?"\*"#)
+            .unwrap()
+            .is_match(&bare)
+    }
+
+    /// THE MODEL KEY (#1286): it is in the kernel's environment, so an agent that inherits all of
+    /// it hands the key to a model that drives it. A test's seeds are made by its code, not
+    /// declared, so its source is read: no test that reaches a model writes the star, nor uses the
+    /// shared terminal cell that has it, and no other shared code has it.
+    #[test]
+    fn no_test_with_a_model_seeds_the_whole_environment() {
+        for planted in [
+            r#""cwd": ".", "inherit_env": ["STAR"]"#,
+            r#"("inherit_env".into(), json!(["STAR"]))"#,
+            "{cwd: \".\", inherit_env:\n  [\"STAR\"]}",
+        ] {
+            assert!(!inherits_all(planted));
+            assert!(inherits_all(&planted.replace("STAR", "*")), "{planted}");
+        }
+        let repo = crate::repo_root();
+        let mut read = 0;
+        let mut bad = Vec::new();
+        for t in load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap() {
+            if t.free() {
+                continue;
+            }
+            // its own folder, and those of the cases its one launch loops over
+            let mut dirs = vec![t.dir.clone()];
+            let cases: Vec<String> = t.cases().iter().map(|c| format!("{c}_")).collect();
+            dirs.extend(
+                sorted_dirs(t.dir.parent().unwrap())
+                    .into_iter()
+                    .filter(|d| {
+                        let name = d.file_name().unwrap().to_string_lossy();
+                        cases.iter().any(|c| name.starts_with(c.as_str()))
+                    }),
+            );
+            for f in dirs.iter().flat_map(|d| sources(d)) {
+                let text = std::fs::read_to_string(&f).unwrap();
+                if inherits_all(&text) || text.contains("term_probe") {
+                    bad.push(f);
+                }
+                read += 1;
+            }
+        }
+        assert!(
+            read >= 50,
+            "{read} files read: a scan that reads nothing proves nothing"
+        );
+        assert_eq!(bad, Vec::<PathBuf>::new());
+        let src = crate::crate_root().join("src");
+        let shared: Vec<String> = sources(&src)
+            .iter()
+            .filter(|f| inherits_all(&std::fs::read_to_string(f).unwrap()))
+            .map(|f| {
+                let rel = f.strip_prefix(&src).unwrap();
+                rel.to_string_lossy().replace('\\', "/")
+            })
+            .collect();
+        // the terminal cell of the free browser tests, and the check of the server image
+        assert_eq!(shared, ["browser/term_probe.rs", "ci/container.rs"]);
+    }
 }

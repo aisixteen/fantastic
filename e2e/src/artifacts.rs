@@ -12,7 +12,8 @@
 //! taken for a release run, nor a local build for a prebuilt one.
 //!
 //! BUILD OR USE BUILT — `E2E_ARTIFACTS=<dir>`: nothing is built; the tarball
-//! `fantastic-<runtime>-<profile>.tar.gz` there is staged as it is.
+//! `fantastic-<runtime>-<profile>.tar.gz` there is staged as it is. A product's kernel is the file
+//! there with the name of its own binary: its build command is not run.
 
 use crate::oslayer;
 use std::path::{Path, PathBuf};
@@ -39,7 +40,8 @@ pub enum Kernel {
     Packaged,
     /// A product's binary: `build` (argv, run in the repo) ONCE PER RUN by the launcher
     /// ([`build_product`]), then `bin` (repo-relative or absolute; `.exe` added on
-    /// Windows) is the kernel every probe spawns.
+    /// Windows) is the kernel every probe spawns. With `E2E_ARTIFACTS` nothing is built: the
+    /// kernel is the file of `bin`'s name in that folder, and a run without it there is refused.
     Product {
         /// The build command, e.g. `["cargo", "build", "--bin", "<product>"]`.
         build: Vec<String>,
@@ -49,14 +51,47 @@ pub enum Kernel {
 }
 
 /// The kernel binary for runtime `name` under `kernel`: base's staged artifact, or the
-/// product binary the launcher built.
+/// product binary the launcher built (or took from `E2E_ARTIFACTS`).
 ///
 /// # Errors
-/// A failed staging, or a product binary not built yet.
+/// A failed staging, or a product binary not built yet or not among the prebuilt ones.
 pub fn kernel_bin(kernel: &Kernel, repo: &Path, name: &str) -> crate::Result<PathBuf> {
     match kernel {
         Kernel::Packaged => stage(repo, name),
-        Kernel::Product { bin, .. } => product_bin(repo, bin),
+        Kernel::Product { bin, .. } => product_kernel(repo, bin, prebuilt_dir().as_deref()),
+    }
+}
+
+/// The product kernel of a run: the prebuilt one in `prebuilt`, else `bin` in `repo`.
+///
+/// # Errors
+/// As [`prebuilt_bin`] and [`product_bin`].
+pub(crate) fn product_kernel(
+    repo: &Path,
+    bin: &Path,
+    prebuilt: Option<&Path>,
+) -> crate::Result<PathBuf> {
+    match prebuilt {
+        Some(dir) => prebuilt_bin(dir, bin),
+        None => product_bin(repo, bin),
+    }
+}
+
+/// The prebuilt binary in the artifacts' directory `dir` that has the file name of `bin`.
+///
+/// # Errors
+/// No such file: the run is refused, nothing is built in its place.
+pub(crate) fn prebuilt_bin(dir: &Path, bin: &Path) -> crate::Result<PathBuf> {
+    let p = oslayer::exe(&dir.join(bin.file_name().unwrap_or_default()));
+    if p.is_file() {
+        Ok(p)
+    } else {
+        Err(format!(
+            "REFUSING TO RUN — E2E_ARTIFACTS has no {} ({})",
+            p.display(),
+            dir.display()
+        )
+        .into())
     }
 }
 

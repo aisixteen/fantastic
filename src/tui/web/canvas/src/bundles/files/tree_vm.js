@@ -261,7 +261,8 @@ export class TreeVM extends ViewModel {
     if (part === "del" && r.agent !== undefined) return this.deleteAgent(r.agent);
     if (part === "go" && r.agent !== undefined) return this.activate(r.agent);
     if (r.path !== null && part === "tw") return void this.toggle(r.path);
-    const order = this.model.rows(this.filter.value).map((x) => x.path);
+    const { rows, group } = this.views([]);
+    const order = [...rows, ...(group === null ? [] : group.rows)].map((x) => x.key);
     const c = clicked({ marks: this.marks.value, anchor: this.anchor.value }, r.key, order, mods);
     this.marks.value = c.next.marks;
     this.anchor.value = c.next.anchor;

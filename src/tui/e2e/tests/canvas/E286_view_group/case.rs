@@ -4,7 +4,8 @@
 //! kernel agent and redrawn after a reload.
 //!
 //! a) `g_b` onto the centre of `g_a`: a dock with two tabs; b) `g_c` onto the right edge: a split of three;
-//! c) the first tab picked, then the second, each pick waited until the group holds it; its ticks advance; d) `g_c` dragged out: free again; e) a reload keeps the dock;
+//! c) the first tab picked, then the second, each pick waited until the group holds it; its ticks advance, and then both picked
+//! with no wait between them: no painted frame shows the first again (#1423); d) `g_c` dragged out: free again; e) a reload keeps the dock;
 //! f) cleanup, no page error.
 //!
 //! It runs once in each Chrome run its registry tag lists (#926), each run with its own three
@@ -14,7 +15,7 @@
 //! browser keeps (`dock_vm.js` `editColumns`), not a group agent. So in narrow: a) the centre drop
 //! makes tabs inside the column; b) the edge drop is onto the BOTTOM edge (the columns are one
 //! row already, so a right-edge drop would draw nothing new) and puts `g_c` under the tabs;
-//! d) does not apply (the column view has no free canvas: its dock takes no drag out,
+//! c) has no picks without a wait (no group answers them); d) does not apply (the column view has no free canvas: its dock takes no drag out,
 //! `dock_page.js`); e) the reload keeps the tabs from the browser's storage.
 //!
 //! THE FIRST CASE of the docks group (#925) that this folder's `probe.rs` hosts: the host made the
@@ -94,11 +95,16 @@ async fn leaf_point(ui: &Ui<'_>, id: &str, fx: f64, fy: f64) -> Result<(f64, f64
     Ok((r.x + r.w * fx, r.y + r.h * fy))
 }
 
+/// The centre of tab `n` of the first tab strip.
+async fn tab_point(ui: &Ui<'_>, n: usize) -> Result<Option<(f64, f64)>> {
+    let at = ui.at(&[Q::keyed("tab")]).eval(&format!("(e) => {{ const r = e.parentNode.children[{n}].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }}")).await?;
+    Ok(at[0].as_f64().zip(at[1].as_f64()))
+}
+
 /// Tab `n` of the first tab strip, clicked; whether it is then selected.
 async fn pick_tab(pg: &Page, ui: &Ui<'_>, n: usize) -> Result<bool> {
     let tab = ui.at(&[Q::keyed("tab")]);
-    let at = tab.eval(&format!("(e) => {{ const r = e.parentNode.children[{n}].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }}")).await?;
-    if let (Some(x), Some(y)) = (at[0].as_f64(), at[1].as_f64()) {
+    if let Some((x, y)) = tab_point(ui, n).await? {
         pg.click_at(x, y).await?;
     }
     let selected = format!("(e) => e.parentNode.children[{n}].getAttribute('aria-selected')");
@@ -115,10 +121,8 @@ async fn held_tab(rig: &Rig, group: &str) -> Result<Option<u64>> {
     Ok(rig.page_call(CANVAS, group, json!({"type": "reflect"})).await?["layout"]["active"].as_u64())
 }
 
-/// The second tab picked from the first, each pick waited until the group holds it. The page draws
-/// a pick at once and tells the group, and the group's answer (its `layout` event) is drawn when it
-/// comes: a second pick made before the first one's answer is drawn over by that answer (the first
-/// tab shown again, the split with `g_c` hidden), so the next pick waits for the group.
+/// The second tab picked from the first, each pick waited until the group holds it: the page draws a
+/// pick at once and tells the group. Two picks with no wait between them are [`quick_picks`].
 async fn second_tab_held(rig: &Rig, pg: &Page, ui: &Ui<'_>, group: &str) -> Result<bool> {
     for n in 0..2 {
         if !pick_tab(pg, ui, n).await? || !ui.until(10.0, || async { Ok(held_tab(rig, group).await? == Some(n as u64)) }).await? {
@@ -126,6 +130,31 @@ async fn second_tab_held(rig: &Rig, pg: &Page, ui: &Ui<'_>, group: &str) -> Resu
         }
     }
     Ok(true)
+}
+
+/// How many times [`quick_picks`] picks the first tab, then the second.
+const PAIRS: u64 = 10;
+
+/// c3) THE FIRST TAB PICKED, THEN THE SECOND RIGHT AFTER IT (#1423), [`PAIRS`] times over with no wait: the group's
+/// `layout` event of a pick comes while a later one is made. In every painted frame after a second pick, until the
+/// next first one, the second tab is shown; it is the one shown at the end, and the one the group holds. Called with
+/// the second tab (`second`) shown and held.
+async fn quick_picks(rig: &Rig, pg: &Page, ui: &Ui<'_>, group: &str, second: &str, info: &mut Map<String, Value>, tag: &str) -> Result<bool> {
+    let (one, two) = (tab_point(ui, 0).await?.ok_or("no first tab")?, tab_point(ui, 1).await?.ok_or("no second tab")?);
+    ui.note_tabs().await?;
+    for _ in 0..PAIRS {
+        pg.click_at(one.0, one.1).await?;
+        pg.click_at(two.0, two.1).await?;
+    }
+    // the ticks drawn after the group held the last pick came behind its news of them, on the page's one socket
+    let held = ui.until(10.0, || async { Ok(held_tab(rig, group).await? == Some(1)) }).await?;
+    let ticks = ticks_on(ui, second).await?;
+    let seen = ui.tabs_noted().await?;
+    let back: Vec<_> = seen.iter().filter(|s| s.picks % 2 == 0 && s.shown != second).collect();
+    let ended = seen.last().is_some_and(|s| s.picks == 2 * PAIRS && s.shown == second);
+    let ok = held && ticks && ended && back.is_empty() && held_tab(rig, group).await? == Some(1);
+    info.insert(format!("{tag} c3_picks"), json!({"held": held, "ticks": ticks, "stepped_back": format!("{back:?}"), "last": format!("{:?}", seen.last())}));
+    Ok(ok)
 }
 
 /// The last tick on the screen of `id`, a terminal shown in a dock (0: none).
@@ -176,6 +205,7 @@ async fn wide(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     // a tick drawn after the group held the pick came down the page's socket behind the group's
     // answer: the dock is drawn from it, and stays as it is for the drag
     r.set(&format!("{tag}: c2 the terminal in it goes on ticking"), ticks_on(&ui, gb).await?);
+    r.set(&format!("{tag}: c3 two picks right after each other end on the second, the first is not drawn again"), quick_picks(rig, pg, &ui, &group, gb, info, &tag).await?);
     // d) drag g_c out of the dock onto empty canvas: it is a cell with a frame again
     let head = ui.at(&[Q::of(gc, "leaf"), Q::part("leaf-head")]);
     let h = head.rect().await?.ok_or("no leaf head")?;

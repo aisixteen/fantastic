@@ -28,6 +28,8 @@ export class DockVM extends ViewModel {
   colsOn = computed(() => this.colTree.value !== null);
 
   #watching = new Map();
+  // the read of each group on its way: {stale}, `stale` once an event of the group came after it was asked
+  #reads = new Map();
   #issued = new Set();
   #saved;
 
@@ -75,15 +77,28 @@ export class DockVM extends ViewModel {
   #follow(group) {
     this.#watching.set(
       group,
-      this.ws.watch(group, (p) => p["type"] === "layout" && this.setTree(group, normalize(p["layout"]), false)),
+      this.ws.watch(group, (p) => {
+        if (p["type"] !== "layout") return;
+        const read = this.#reads.get(group);
+        if (read !== undefined) read.stale = true;
+        this.setTree(group, normalize(p["layout"]), false);
+      }),
     );
     this.#layoutOf(group);
   }
 
+  // the group's layout now; the answer of a read an event overtook may be older than it (#1423): it is read again
   #layoutOf(group) {
+    const read = { stale: false };
+    this.#reads.set(group, read);
     void this.ws.reflect(group).then((r) => {
+      // a newer read is on its way, or the group is followed no more
+      if (this.disposed || this.#reads.get(group) !== read) return;
+      this.#reads.delete(group);
       // a cut read says nothing of the layout: the reconnect reads it again
-      if (!this.disposed && this.#watching.has(group) && !readAgain(r)) this.setTree(group, normalize(r?.layout), false);
+      if (readAgain(r)) return;
+      if (read.stale) this.#layoutOf(group);
+      else this.setTree(group, normalize(r?.layout), false);
     });
   }
 
@@ -100,6 +115,7 @@ export class DockVM extends ViewModel {
       if (cells.has(id)) continue;
       off();
       this.#watching.delete(id);
+      this.#reads.delete(id);
       book = bookWith(book, id, null);
     }
     batch(() => {
@@ -208,25 +224,74 @@ export class DockVM extends ViewModel {
 // THE VIEW GROUP'S OWN VIEW-MODEL: its `layout` (the reflect, then each `layout` event; read again on a
 // reconnect), and the edit of it, which is the group's own verb. Services: agent (the group's
 // `ctx.agent`), onReconnect (the page's).
+//
+// THE PERSON'S EDIT IS NOT DRAWN OVER BY OLDER NEWS (#1423): it shows at once, and while one is unanswered what
+// the group says is kept (`#said`), not drawn; with the last answer the newest of it is. So a refused edit, or one
+// cut off with the socket, goes back to what the group last said.
 export class GroupVM extends ViewModel {
   tree;
+
+  // the newest layout the group said
+  #said;
+  // the edits unanswered, each {heard}: the layouts the group's events said since it was sent, as text
+  #edits = new Set();
+  // the read on its way: {stale}, `stale` once an edit or an event came after it was asked
+  #read = null;
+  // a read is owed: it is asked once no edit is unanswered
+  #owed = false;
 
   constructor({ agent, reflect, onReconnect = () => () => {} }) {
     super();
     this.agent = agent;
-    this.tree = signal(normalize(reflect?.layout));
-    this.own(agent.on((p) => p["type"] === "layout" && (this.tree.value = normalize(p["layout"]))));
-    this.own(
-      onReconnect(() =>
-        agent.reflect().then((r) => {
-          if (!this.disposed && !readAgain(r)) this.tree.value = normalize(r?.layout);
-        }),
-      ),
-    );
+    this.#said = normalize(reflect?.layout);
+    this.tree = signal(this.#said);
+    this.own(agent.on((p) => p["type"] === "layout" && this.#heard(normalize(p["layout"]))));
+    this.own(onReconnect(() => this.#reread()));
   }
 
-  /** The tree edited by the person (a tab picked, a split resized): the group is told. */
-  edit(tree) {
-    void this.agent.call({ type: "layout", layout: tree });
+  /** The tree edited by the person (a tab picked, a split resized): drawn, and the group is told. */
+  async edit(tree) {
+    const mine = { heard: new Set() };
+    this.#edits.add(mine);
+    if (this.#read !== null) this.#read.stale = true;
+    this.tree.value = tree;
+    const r = await this.agent.call({ type: "layout", layout: tree });
+    this.#edits.delete(mine);
+    if (this.disposed) return;
+    // the answer carries the layout too; its event comes before it on the page's socket, so where that one was heard
+    // the events are the newer news. A refusal carries none
+    const answered = normalize(r?.["layout"]);
+    if (answered !== null && !mine.heard.has(JSON.stringify(answered))) this.#said = answered;
+    if (this.#edits.size > 0) return;
+    this.tree.value = this.#said;
+    if (this.#owed) this.#reread();
+  }
+
+  // an event of the group: its layout is `tree` now
+  #heard(tree) {
+    if (this.#read !== null) this.#read.stale = true;
+    for (const e of this.#edits) e.heard.add(JSON.stringify(tree));
+    this.#say(tree);
+  }
+
+  #say(tree) {
+    this.#said = tree;
+    if (this.#edits.size === 0) this.tree.value = tree;
+  }
+
+  // the group's layout now. An answer older than an edit or an event is read again, never drawn
+  #reread() {
+    this.#owed = this.#edits.size > 0;
+    if (this.#owed) return;
+    const read = { stale: false };
+    this.#read = read;
+    void this.agent.reflect().then((r) => {
+      if (this.disposed || this.#read !== read) return;
+      this.#read = null;
+      // a cut read says nothing of the layout: the reconnect reads it again
+      if (readAgain(r)) return;
+      if (read.stale) this.#reread();
+      else this.#say(normalize(r?.layout));
+    });
   }
 }
