@@ -1280,6 +1280,51 @@ mod tests {
         assert!(String::from_utf8_lossy(&r.body).contains("[DONE]"));
     }
 
+    /// #893: a fold's ask is a pass of the scenario, answered by its script, even when the
+    /// conversation before it holds a summary task's words; a summary task alone is answered by
+    /// the mock and takes no scripted reply. The asks are the product's own texts: a head
+    /// reworded there fails here.
+    #[tokio::test]
+    async fn a_fold_ask_takes_the_scripts_reply_and_a_summary_task_takes_none() {
+        let task = include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/refusals.txt")
+            .lines()
+            .find(|l| l.starts_with(SUMMARY_TASK_HEAD))
+            .expect("the product's summary task opens with the head the mock looks for");
+        let titled =
+            include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/fold_head_titled.txt");
+        let body =
+            include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/fold_head_body.txt");
+        let m = Mock::vllm("m").await.unwrap();
+        m.reply(&["TITLE AND BODY", "BODY ALONE"]);
+        for asked in [vec![task], vec![task, titled], vec![task, body]] {
+            let messages: Vec<Value> = asked
+                .iter()
+                .map(|t| json!({"role": "user", "content": t}))
+                .collect();
+            call(
+                &m,
+                "POST",
+                "/v1/chat/completions",
+                &[],
+                &json!({"messages": messages}),
+            )
+            .await;
+        }
+        let got: Vec<(Kind, String)> = m
+            .requests()
+            .into_iter()
+            .map(|r| (r.kind, r.reply.unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Kind::Task, TASK_SUMMARY.to_string()),
+                (Kind::Pass, "TITLE AND BODY".to_string()),
+                (Kind::Pass, "BODY ALONE".to_string()),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn the_responder_goes_before_the_queue() {
         let m = Mock::start(Provider::Responses, "r").await.unwrap();
