@@ -91,9 +91,8 @@ pub async fn cargo(args: &[&str]) -> crate::Result<()> {
 /// binary (macOS kills it): `dst` is removed first.
 ///
 /// ONE COPY FOR ALL TESTS OF A `runs` FOLDER: the program is some 300 MB, and a copy for each test
-/// was 8 GB written as a run starts; a store's sync in a test then waited seconds behind it. The
-/// first test makes the copy, every test gets a hard link to it. Outside a `runs` folder, or where a
-/// link is refused, `dst` is a copy of its own.
+/// was 8 GB written as a run starts. The first test makes the copy, every test gets a hard link to
+/// it. Outside a `runs` folder, or where a link is refused, `dst` is a copy of its own.
 ///
 /// # Errors
 /// The copy failed.
