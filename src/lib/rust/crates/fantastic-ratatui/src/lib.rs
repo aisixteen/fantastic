@@ -183,6 +183,12 @@ impl ViewState {
         self.select_at(id, at, len);
     }
 
+    /// Put the selection of the table or list `id` on row `at` of `len`, so it is on screen.
+    pub fn select(&mut self, id: &str, at: usize, len: usize) {
+        self.line.remove(id);
+        self.select_at(id, at, len);
+    }
+
     /// The selected line of list `id` among all its drawn lines.
     fn drawn_line(&self, id: &str) -> Option<usize> {
         let (heights, at) = (self.heights.get(id)?, self.selected(id)?);

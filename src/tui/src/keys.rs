@@ -55,7 +55,7 @@ pub const DETACH: &[Binding] = &[
     },
 ];
 
-/// THE TABLE. `ui::help` renders it verbatim, after [`QUIT`] or [`DETACH`].
+/// THE TABLE. `ui::help` renders it verbatim, after [`QUIT`] or [`DETACH`] ([`bindings`]).
 pub const TABLE: &[Binding] = &[
     Binding {
         scope: "any",
@@ -239,6 +239,25 @@ pub const TABLE: &[Binding] = &[
     },
 ];
 
+/// Every binding as the help shows it, `(scope, keys, does)`: the way out of a terminal attached
+/// to the kernel (`remote`) or of its own, [`TABLE`], and what the resource file words.
+pub fn bindings(remote: bool) -> Vec<(&'static str, &'static str, String)> {
+    let quit = if remote { DETACH } else { QUIT };
+    let words = [
+        ("questions", "Ctrl-N", crate::text("asks.help", &[])),
+        (
+            "questions",
+            "1-9 / Enter / n / Esc",
+            crate::text("asks.help_keys", &[]),
+        ),
+    ];
+    quit.iter()
+        .chain(TABLE)
+        .map(|b| (b.scope, b.keys, b.does.to_string()))
+        .chain(words)
+        .collect()
+}
+
 pub fn handle(app: &mut App, e: Event) {
     match e {
         Event::Key(k) if k.kind == KeyEventKind::Press => key(app, k),
@@ -293,6 +312,8 @@ fn paste(app: &mut App, s: &str) {
             t.paste(s, &mut out);
         }
         app.out_extend(out);
+    } else if app.asks_typing() {
+        app.ask_paste(s);
     } else if panel_typing(app) || app.filtering {
         let into = if panel_typing(app) {
             panel_key
@@ -363,6 +384,17 @@ fn key(app: &mut App, k: KeyEvent) {
         return;
     }
 
+    // ── the next open question, from every focus (#1260); then the question's own keys ──
+    if k.code == KeyCode::Char('n') && k.modifiers.contains(KeyModifiers::CONTROL) {
+        app.ask_next();
+        app.dirty = true;
+        return;
+    }
+    if app.asks_typing() {
+        crate::asks::key(app, k);
+        return;
+    }
+
     // ── a panel's open text field takes every key (no shortcut swallows a
     // character of what is typed) ─────────────────────────────────────────
     if panel_typing(app) {
@@ -405,7 +437,7 @@ fn key(app: &mut App, k: KeyEvent) {
     }
 
     // a pane that left the tree (its agent deleted) holds no focus: the ring's home takes it
-    if app.focus != Focus::Term && !focus_ring(app).contains(&app.focus) {
+    if !matches!(app.focus, Focus::Term | Focus::Asks) && !focus_ring(app).contains(&app.focus) {
         app.focus = next_focus(app, true);
     }
     match app.focus {
@@ -415,6 +447,7 @@ fn key(app: &mut App, k: KeyEvent) {
             }
         }
         Focus::Panel => panel_key(app, k),
+        Focus::Asks => crate::asks::key(app, k),
         Focus::Composer => composer_key(app, k),
         Focus::Term => term_key(app, k),
     }
@@ -443,7 +476,13 @@ pub fn next_focus(app: &App, forward: bool) -> Focus {
     if app.focus == Focus::Term {
         return home;
     }
-    let Some(i) = ring.iter().position(|f| *f == app.focus) else {
+    // the questions are part of the selected chat's pane
+    let at = if app.focus == Focus::Asks {
+        Focus::Panel
+    } else {
+        app.focus
+    };
+    let Some(i) = ring.iter().position(|f| *f == at) else {
         return home;
     };
     let n = ring.len();
@@ -538,6 +577,7 @@ fn quit_gesture(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool {
     if k.code == KeyCode::Char('q')
         && app.focus != Focus::Composer
         && !app.filtering
+        && !app.asks_typing()
         && !panel_typing(app)
     {
         app.q_streak = q_hold_streak(app.q_streak, app.last_q, now);
@@ -758,10 +798,7 @@ pub fn composer_hint(app: &App) -> String {
         // pass that holds the backend's lock, linked to it but not steering it.
         return "a pass is running — this will be QUEUED behind it, not an interrupt.".into();
     }
-    match app.composer.re {
-        Some(r) => format!("answering row {r}"),
-        None => "Enter sends · / for a verb · @ for an agent".into(),
-    }
+    "Enter sends · / for a verb · @ for an agent".into()
 }
 
 impl App {
@@ -1406,24 +1443,20 @@ mod tests {
         assert!(composer_hint(&app).contains("nothing can be sent"));
         app.link = Link::Up;
         assert!(composer_hint(&app).starts_with("Enter sends"));
-        app.composer.re = Some(425);
-        assert_eq!(composer_hint(&app), "answering row 425");
         let to = app.selected().cloned().unwrap();
         let task = |verb: &str| {
             serde_json::from_value(serde_json::json!({"id": 1, "agent": to, "verb": verb})).unwrap()
         };
         app.tasks = vec![task("read_loop")];
-        assert_eq!(
-            composer_hint(&app),
-            "answering row 425",
+        assert!(
+            composer_hint(&app).starts_with("Enter sends"),
             "no work of its own"
         );
         app.tasks = vec![task("send")];
         assert!(composer_hint(&app).contains("QUEUED behind it"));
         app.composer.insert_str("/q later");
-        assert_eq!(
-            composer_hint(&app),
-            "answering row 425",
+        assert!(
+            composer_hint(&app).starts_with("Enter sends"),
             "the person said so themselves"
         );
         app.composer.mode = Mode::Locked;

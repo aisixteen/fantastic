@@ -286,6 +286,45 @@ name a verb
 @@ composer.no_pair
 {tok} is not key=value
 
+@@ asks.place
+{i} of {n}
+
+@@ asks.field
+type an answer
+
+@@ asks.here
+{i} of {n} questions here
+
+@@ asks.enter
+Ctrl-N answer
+
+@@ asks.pick
+1-9 pick · Enter type an answer · n next · Esc back to the input
+
+@@ asks.type
+Enter type an answer · n next · Esc back to the input
+
+@@ asks.typing
+Enter send · Esc leave the field
+
+@@ asks.left
+{n} more here, {all} in all · n next · Esc back to the input
+
+@@ asks.closed
+this question is closed: nothing is sent · Esc leave the field
+
+@@ asks.kept
+the question was closed before your answer: nothing was sent, your line is in the history (↑)
+
+@@ asks.none
+no agent asks you anything.
+
+@@ asks.help
+the next question an agent asks you: this chat's, then the chat that waits longest
+
+@@ asks.help_keys
+in a question: pick an answer / type one / the next question / back to the input
+
 @@ readme.no_store
 the root names no `store_id`: the readme has no bridge
 

@@ -34,6 +34,8 @@ pub struct TreeRow {
     pub presence: Presence,
     /// The jobs and monitors a chat's own calls run (#1290): "1 job · 1 monitor"; "" for none.
     pub runs: String,
+    /// How many questions the chat asks the person (#1260).
+    pub asks: usize,
 }
 
 /// What the tree needs in order to be flattened. Everything is borrowed; the pane
@@ -50,6 +52,8 @@ pub struct Src<'a> {
     pub term: Option<&'a str>,
     /// What each chat's own calls run (#1290).
     pub runs: &'a crate::runs::Runs,
+    /// The questions the chats ask the person (#1260).
+    pub asks: &'a crate::asks::Asks,
 }
 
 /// Flatten the tree into the lines to draw.
@@ -118,6 +122,7 @@ pub fn flatten(src: &Src<'_>) -> Vec<TreeRow> {
             collapsed,
             presence: crate::presence::of(&node.id, src.tasks, src.done.contains(&node.id)),
             runs: src.runs.count(&node.id),
+            asks: src.asks.count(&node.id),
         });
     }
     out
@@ -219,6 +224,10 @@ pub fn render(
         let mut badge = String::new();
         if r.presence == Presence::Working {
             badge.push(theme::RUNNING);
+        }
+        if r.asks > 0 {
+            let gap = if badge.is_empty() { "" } else { " " };
+            badge += &format!("{gap}? {}", r.asks);
         }
         let text = format!(
             "{}{arrow} {node} {}{}{}",
@@ -336,6 +345,7 @@ mod tests {
         done: HashSet<AgentId>,
         ratatui: HashSet<AgentId>,
         runs: crate::runs::Runs,
+        asks: crate::asks::Asks,
     }
     impl Bag {
         fn new() -> Self {
@@ -344,6 +354,7 @@ mod tests {
                 done: HashSet::new(),
                 ratatui: HashSet::new(),
                 runs: crate::runs::Runs::default(),
+                asks: crate::asks::Asks::default(),
             }
         }
     }
@@ -363,6 +374,7 @@ mod tests {
             ratatui: &b.ratatui,
             term: Some("term"),
             runs: &b.runs,
+            asks: &b.asks,
         })
     }
 
@@ -514,6 +526,7 @@ mod tests {
             ratatui: &b.ratatui,
             term: Some("term"),
             runs: &b.runs,
+            asks: &b.asks,
         });
         assert!(rows.is_empty());
     }
