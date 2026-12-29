@@ -6,7 +6,7 @@
 import { effect, untracked } from "../../client/vm.js";
 import { DockVM, GroupVM } from "./dock_vm.js";
 import { createDnd } from "./dock_dnd.js";
-import { columnLeaf, isGroup } from "./dock_state.js";
+import { columnLeaf, isGroup, ofCells } from "./dock_state.js";
 import { mountDock } from "./dock_view.js";
 
 /** The strip at the canvas's top the view switch sits in. */
@@ -63,7 +63,7 @@ export function createDocking(o) {
   const service = (ctx) => {
     const group = new GroupVM({ agent: ctx.agent, reflect: ctx.reflect, onReconnect: ctx.page.onReconnect });
     const backend = backendOf(group.tree, (t) => group.edit(t), (id, el) => ctx.page.mount(id, el), (d) => void vm.out(d));
-    const unmount = mountDock({ host: ctx.body, root: ctx.root, backend, dnd, id: ctx.id });
+    const unmount = mountDock({ host: ctx.body, root: ctx.root, backend: ofCells(backend, o.cells), dnd, id: ctx.id });
     return () => {
       unmount();
       group.dispose();

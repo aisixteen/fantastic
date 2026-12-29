@@ -57,6 +57,11 @@ export function swept(book, cells) {
   return out;
 }
 
+/** What a group's view asks of its page, where a layout that names no cell of `cells()` is not drawn: such a group
+ *  is on its way out, its last name kept only for its canvas to delete it (`track` in dock_vm.js), and a
+ *  deleted agent has no view to ask for. */
+export const ofCells = (backend, cells) => ({ ...backend, onLayout: (f) => backend.onLayout((t) => members(t).some((id) => cells().has(id)) && f(t)) });
+
 const area = (r) => r.width * r.height;
 const inside = (r, p) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
 

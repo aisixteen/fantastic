@@ -155,3 +155,33 @@ test("a split draws a handle between its parts; no layout draws nothing; unmount
   w.off();
   assert.equal(part(w.host, "dock").length, 0);
 });
+
+// both members deleted right after each other: the canvas's page writes the group's layout twice, first with
+// one name, then with the other (`track`), and the group goes on that; each write comes back as its event
+test("a group whose cells are all deleted mounts none of them again while it goes", async () => {
+  const { createDocking } = await import("../src/bundles/canvas/dock_page.js");
+  let cells = new Map(["a", "b", "g1"].map((id) => [id, { id }]));
+  const nothing = () => {};
+  const page = createDocking({
+    ws: { watch: () => nothing, reflect: async () => ({}), call: async () => ({}) },
+    canvas: "c", store: null, el: new El("main"), cells: () => cells, ask: async () => ({}), toast: nothing,
+    embed: () => nothing, land: nothing, redraw: nothing, tell: nothing, group: async () => null,
+  });
+  const mounts = [];
+  let said = nothing;
+  const off = page.service({
+    id: "g1", root: new El("root"), body: new El("div"), reflect: { layout: tabsOf(["a", "b"], 0) },
+    agent: { on: (f) => ((said = f), nothing), call: async () => ({}) },
+    page: { mount: (id) => (mounts.push(id), nothing), onReconnect: () => nothing },
+  });
+  assert.deepEqual(mounts, ["a", "b"]);
+  cells = new Map([["g1", { id: "g1" }]]);
+  said({ type: "layout", layout: leaf("b") });
+  said({ type: "layout", layout: leaf("a") });
+  assert.deepEqual(mounts, ["a", "b"], "no deleted agent is asked for its view");
+  // a member still there is drawn as before
+  cells = new Map(["a", "d", "g1"].map((id) => [id, { id }]));
+  said({ type: "layout", layout: tabsOf(["a", "d"], 0) });
+  assert.deepEqual(mounts, ["a", "b", "d"]);
+  off();
+});
