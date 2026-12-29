@@ -738,6 +738,27 @@ mod tests {
         )
     }
 
+    /// One whole request: its head, and the body its `content-length` names, which may come in
+    /// pieces of their own.
+    async fn request(s: &mut tokio::net::TcpStream) -> String {
+        let (mut got, mut buf) = (Vec::new(), [0u8; 8192]);
+        loop {
+            let n = s.read(&mut buf).await.unwrap();
+            got.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&got).into_owned();
+            let whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                let named = head.lines().find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("content-length").then_some(v)
+                });
+                body.len() >= named.map_or(0, |v| v.trim().parse().unwrap())
+            });
+            if n == 0 || whole {
+                return text;
+            }
+        }
+    }
+
     async fn serve(answers: Vec<String>) -> (u16, tokio::task::JoinHandle<Vec<String>>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
@@ -745,9 +766,7 @@ mod tests {
             let mut seen = Vec::new();
             for a in answers {
                 let (mut s, _) = l.accept().await.unwrap();
-                let mut buf = [0u8; 8192];
-                let n = s.read(&mut buf).await.unwrap();
-                seen.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                seen.push(request(&mut s).await);
                 if !a.is_empty() {
                     s.write_all(a.as_bytes()).await.unwrap();
                 }
