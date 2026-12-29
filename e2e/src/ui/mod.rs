@@ -19,6 +19,7 @@
 
 pub mod bus;
 pub mod chat;
+pub mod dock;
 pub mod files;
 pub mod js;
 pub mod markdown;
