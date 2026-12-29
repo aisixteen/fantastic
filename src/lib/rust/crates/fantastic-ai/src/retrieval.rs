@@ -707,6 +707,7 @@ async fn new_thread(
                         if let Err(e) = r {
                             return settle.with(Err::<Value, _>(e));
                         }
+                        crate::pause::changed_outside_a_pass(&me3, &k3).await;
                         let st = crate::state::state_for(&k3, &me3);
                         *st.projection.lock().expect("projection poisoned") = None;
                         *st.compaction_mark.lock().expect("mark poisoned") = None;
@@ -878,7 +879,9 @@ pub(crate) async fn context_fold(
                             Err(e) => return ended(settle, Err(crate::assembly::BlockFail::Store(e))),
                         };
                         // A WAY BACK (#1355) closes the questions asked in the rows it set aside
+                        let (k5, me5) = (Arc::clone(&k4), me4.clone());
                         crate::asked::went_back(&me4, &k4, settle, move |settle, read| async move {
+                            crate::pause::changed_outside_a_pass(&me5, &k5).await;
                             ended(settle, read.map(|()| reply).map_err(crate::assembly::BlockFail::Store));
                         })
                         .await;

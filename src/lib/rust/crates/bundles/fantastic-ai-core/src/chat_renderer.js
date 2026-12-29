@@ -831,8 +831,13 @@ export class ChatVM extends ViewModel {
   // this session's answered cards, kept over a redraw; the ones answered here
   #shown = {};
   #answered = [];
-  // the last call heard to end, by its send id: a status read before its end says it still runs
+  // the last call heard to end, by its send id: a status read may say it still runs (the read was
+  // answered before the end, or the chat still stores its last rows); quiet: no other call was heard since
   #ended = "";
+  #quiet = false;
+  // the status reads in the order they were asked, and the newest one answered: answers may come out of order
+  #reads = 0;
+  #read = 0;
   #heldRe = {};
   // the view's own errors and warnings, in no stored row: a redraw keeps them until the person sends again
   #told = [];
@@ -1007,13 +1012,21 @@ export class ChatVM extends ViewModel {
   // runs), undefined when the read said nothing
   #followStatus() {
     if (this.disposed) return Promise.resolve();
+    const my = ++this.#reads;
     return this.#call({ type: "status", client_id: this.me }).then(
       (snap) => {
         if (this.disposed || !snap || typeof snap !== "object" || typeof snap.error === "string") return;
+        // a read asked later is answered: this one says what was before it
+        if (my < this.#read) return;
+        this.#read = my;
         const m = this.model;
-        const cur = snap.current && typeof snap.current === "object" ? snap.current : null;
-        // answered after that call's end was told: its end asked for another read
-        if (cur && this.#ended !== "" && str(cur, "send_id") === this.#ended) return;
+        let cur = snap.current && typeof snap.current === "object" ? snap.current : null;
+        // that call's end was told: it runs no more, whatever this answer says. Another one heard
+        // since asked for a read of its own
+        if (cur && this.#ended !== "" && str(cur, "send_id") === this.#ended) {
+          if (!this.#quiet) return;
+          cur = null;
+        }
         m.running = cur !== null;
         this.#runs(cur ? cur.started_at : 0);
         if (!m.inflight && cur && cur.is_mine === true) m.inflight = { sendId: str(cur, "send_id") };
@@ -1094,7 +1107,10 @@ export class ChatVM extends ViewModel {
         else if (ph !== "retrying") this.#pass = sid;
         else this.st.cmRetry(m, det);
         // another agent's reply refused while a pass runs (`error`) ends no pass
-        if (endsCall(ph) && sid && str(det, "reason") !== "error") this.#ended = sid;
+        if (endsCall(ph) && sid && str(det, "reason") !== "error") {
+          this.#ended = sid;
+          this.#quiet = true;
+        } else if (!endsCall(ph)) this.#quiet = false;
         if (!endsCall(ph)) this.#runs(det.started_at);
         else if (str(det, "reason") !== "error") this.#runs(0);
         if (!this.#mine(p)) {

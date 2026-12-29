@@ -303,6 +303,8 @@ async fn drive(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String
     let tag = run.name();
     let mut made = first(rig, fake, r, info, reveal_log, cfg, run).await?;
     let peer = made.peer.clone();
+    // the page says the peer is made before the disk holds its record
+    fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), || rig.host_record(&peer).is_some(), 30.0).await;
     // the peer is a canvas of its own: its own record, its own state
     let g1 = rig.canvas_state(ROOT).await?["canvas"].clone();
     let g2 = rig.canvas_state(&peer).await?["canvas"].clone();

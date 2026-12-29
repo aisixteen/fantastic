@@ -43,7 +43,8 @@
 //!
 //! SO IS A SCHEDULE WHOSE LAST MESSAGE IS STILL UNREAD (#1441): the ack of a chat's `send` says
 //! the message is stored, not read. While the target holds the same message of this scheduler
-//! unread (a long step, a pause, a restart), a due slot sends nothing and runs no check.
+//! unread (a long step, a pause, a restart), a due slot sends nothing and runs no check. While
+//! the target is still booting it cannot say, and the slot waits for its answer.
 //! `tick_now` is a person's or an agent's own order and always fires.
 //!
 //! There is no `shutdown` VERB: the tick loop is a kernel task, stopped by deleting
@@ -152,17 +153,21 @@ fn in_flight(kernel: &Kernel, agent: &AgentId, schedule: &str) -> bool {
         .is_some_and(|s| s.contains(schedule))
 }
 
+/// How long until a target that is still booting is asked again ([`unread`]).
+const ASK_AGAIN: f64 = 0.1;
+
 /// Does the target of `sch` still hold, unread, the message this scheduler sent it for `sch`?
-fn unread(kernel: &Kernel, agent: &AgentId, sch: &Value) -> bool {
+/// `None`: it is still booting and cannot say yet.
+fn unread(kernel: &Kernel, agent: &AgentId, sch: &Value) -> Option<bool> {
     let Some(target) = kernel.resolve_target(&sched_target(sch)) else {
-        return false;
+        return Some(false);
     };
     let Some(bundle) = target
         .handler_module
         .as_deref()
         .and_then(|module| kernel.bundles.get(module))
     else {
-        return false;
+        return Some(false);
     };
     bundle.unread(&target.id, agent, &sch["payload"], kernel)
 }
@@ -664,6 +669,12 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
                     delay = Some(delay.map_or(next_run - now, |d: f64| d.min(next_run - now)));
                     continue;
                 }
+                let Some(unread) = unread(&kernel, &agent_id, sch) else {
+                    // after a restart the target has not read yet what it holds: the schedule
+                    // stays due, so a daily one loses no run
+                    delay = Some(delay.map_or(ASK_AGAIN, |d: f64| d.min(ASK_AGAIN)));
+                    continue;
+                };
                 // Persist BEFORE the fire: run_count/next_run are bumped and saved
                 // first, so a crash inside the fire window does not re-fire the same
                 // tick on reboot (at-most-once restart semantics).
@@ -677,9 +688,7 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
                 // DUE WHILE ITS LAST RUN STILL WORKS (team #447): the slot is skipped, nothing
                 // is sent and it counts as no run; the next slot looks again
                 // ... and so is one whose last message the target has not read (#1441)
-                if in_flight(&kernel, &agent_id, sch["id"].as_str().unwrap_or_default())
-                    || unread(&kernel, &agent_id, sch)
-                {
+                if in_flight(&kernel, &agent_id, sch["id"].as_str().unwrap_or_default()) || unread {
                     skipped = true;
                     continue;
                 }

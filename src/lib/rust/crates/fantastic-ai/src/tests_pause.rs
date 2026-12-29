@@ -613,6 +613,40 @@ async fn a_boot_keeps_the_stored_pause_and_holds_what_arrives() {
         .expect("the held message never reached the model");
 }
 
+/// #1424: a fold or a clear another agent asks for ends in no pass, so the chat says its state once
+/// the row is stored: a view reads the shorter conversation then. A paused chat says `paused`.
+#[tokio::test]
+async fn a_fold_or_a_clear_outside_a_pass_is_told_once_it_is_stored() {
+    for (n, paused) in [(0, false), (1, true)] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, id) = setup(&tmp, &format!("told{n}")).await;
+        let served = served_for(&id);
+        send(
+            &kernel,
+            &id,
+            json!({"type": "send", "client_id": "cli", "text": "fold me"}),
+        )
+        .await;
+        await_request(&served, "fold me").await.expect("its pass");
+        crate::tests::settle(&kernel).await;
+        if paused {
+            send(&kernel, &id, json!({"type": "pause"})).await;
+        }
+        let mut rx = kernel.ensure_inbox(&id);
+        for verb in ["context_fold", "context_clear"] {
+            let _ = phases(&mut rx);
+            let mut call = json!({"type": verb});
+            if verb == "context_fold" {
+                call["summary"] = json!("what it was");
+            }
+            let r = send(&kernel, &id, call).await;
+            assert!(r.get("error").is_none(), "{verb}: {r}");
+            let says = if paused { "paused" } else { "idle" };
+            assert_eq!(phases(&mut rx), [says], "{verb}");
+        }
+    }
+}
+
 /// #1441: a chat says of a `send` whether it still holds it unread: asked by its sender, about the
 /// same text, from the moment it is stored until a pass's request took it.
 #[tokio::test]
@@ -622,7 +656,9 @@ async fn a_message_is_unread_until_a_pass_asks_with_it() {
     let served = served_for(&id);
     let job = json!({"type": "send", "client_id": "job", "text": "line one\nline two"});
     let (me, other) = (AgentId::from("kernel_state"), AgentId::from("other"));
-    let unread = |from: &AgentId, p: &Value| crate::chat::unread(&id, from, p, &kernel);
+    let unread = |from: &AgentId, p: &Value| {
+        crate::chat::unread(&id, from, p, &kernel).expect("it has booted")
+    };
     assert!(!unread(&me, &job), "nothing was sent yet");
     send(&kernel, &id, json!({"type": "pause"})).await;
     let r =

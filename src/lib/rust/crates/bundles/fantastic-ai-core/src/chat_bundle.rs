@@ -73,7 +73,13 @@ impl Handler for AiChatBundle {
     }
 
     /// A message the chat stored and no pass has read yet.
-    fn unread(&self, agent_id: &AgentId, from: &AgentId, payload: &Value, kernel: &Kernel) -> bool {
+    fn unread(
+        &self,
+        agent_id: &AgentId,
+        from: &AgentId,
+        payload: &Value,
+        kernel: &Kernel,
+    ) -> Option<bool> {
         chat::unread(agent_id, from, payload, kernel)
     }
 

@@ -101,6 +101,18 @@ async fn announce(agent_id: &AgentId, kernel: &Arc<Kernel>, phase: &str) {
     .await;
 }
 
+/// THE CONVERSATION CHANGED OUTSIDE A PASS (another agent's `context_fold` or `context_clear`):
+/// the chat says the state it is in, `paused` or `idle`, once what it stored can be read. A pass
+/// tells its end; without this no view hears of the change until the next pass.
+pub(crate) async fn changed_outside_a_pass(agent_id: &AgentId, kernel: &Arc<Kernel>) {
+    let phase = if held(kernel, agent_id) {
+        "paused"
+    } else {
+        "idle"
+    };
+    announce(agent_id, kernel, phase).await;
+}
+
 /// Whether the chat is paused now, as its state holds it, never creating the state:
 /// `false` for an agent with no state on this kernel yet. A follower that starts after
 /// the chat said `paused` at its boot reads it here (#709).

@@ -169,7 +169,13 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError>;
 
     /// Is this message still unread (see [`Handler::unread`])?
-    fn unread(&self, agent_id: &AgentId, from: &AgentId, payload: &Value, kernel: &Kernel) -> bool;
+    fn unread(
+        &self,
+        agent_id: &AgentId,
+        from: &AgentId,
+        payload: &Value,
+        kernel: &Kernel,
+    ) -> Option<bool>;
 
     /// Cancel hook (see [`Handler::on_cancel`]).
     async fn on_cancel(
@@ -275,7 +281,13 @@ impl<T: Handler> Bundle for T {
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         Handler::on_delete(self, agent_id, kernel).await
     }
-    fn unread(&self, agent_id: &AgentId, from: &AgentId, payload: &Value, kernel: &Kernel) -> bool {
+    fn unread(
+        &self,
+        agent_id: &AgentId,
+        from: &AgentId,
+        payload: &Value,
+        kernel: &Kernel,
+    ) -> Option<bool> {
         Handler::unread(self, agent_id, from, payload, kernel)
     }
     async fn on_cancel(
@@ -481,15 +493,16 @@ pub trait Handler: Send + Sync + 'static {
     /// Does `agent_id` still hold, unread, the message `payload` that `from` sent it? Asked by
     /// the sender about its own message before it sends the same one again: a scheduler skips a
     /// slot whose last message was not read yet. Only a bundle whose agents take a message in
-    /// now and read it later (a chat) says yes. Default: no.
+    /// now and read it later (a chat) says yes. `None`: not known yet, its boot has not read
+    /// what it holds; ask again in a moment. Default: no.
     fn unread(
         &self,
         _agent_id: &AgentId,
         _from: &AgentId,
         _payload: &Value,
         _kernel: &Kernel,
-    ) -> bool {
-        false
+    ) -> Option<bool> {
+        Some(false)
     }
 
     /// Cancel hook — the SIGTERM half of the `cancel` system verb (the abort is

@@ -198,7 +198,7 @@ pub async fn resolve(
                 return Err(format!("not an executable: {}", p.display()).into());
             }
             let dst = into.join(p.file_name().ok_or("a binary has a name")?);
-            std::fs::copy(&p, &dst)?;
+            crate::browser::builds::private_copy(&p, &dst)?;
             out.push(dst);
         }
         let rig = out.pop().expect("two paths");
