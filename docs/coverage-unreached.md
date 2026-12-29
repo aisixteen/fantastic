@@ -6,52 +6,42 @@ Kinds: **public functions** are `pub fn` items never called by a unit test; **ve
 
 ## fantastic-ai
 
-Public functions (15)
+Public functions (9)
 
-- `on_cancel` at `src/lib/rust/crates/fantastic-ai/src/chat.rs:110`
-- `on_delete` at `src/lib/rust/crates/fantastic-ai/src/chat.rs:101`
-- `provider` at `src/lib/rust/crates/fantastic-ai/src/declared.rs:455`
-- `required_meta` at `src/lib/rust/crates/fantastic-ai/src/helpers.rs:22`
-- `priced_into` at `src/lib/rust/crates/fantastic-ai/src/prices.rs:177`
-- `read_reason` at `src/lib/rust/crates/fantastic-ai/src/provider.rs:54`
-- `id` at `src/lib/rust/crates/fantastic-ai/src/record.rs:42`
-- `effort_of` at `src/lib/rust/crates/fantastic-ai/src/record.rs:270`
-- `positive_seconds_of` at `src/lib/rust/crates/fantastic-ai/src/record.rs:357`
-- `positive_seconds` at `src/lib/rust/crates/fantastic-ai/src/record.rs:367`
-- `at_most` at `src/lib/rust/crates/fantastic-ai/src/record.rs:262`
-- `reflect_verb` at `src/lib/rust/crates/fantastic-ai/src/remote_provider.rs:172`
-- `reply_with` at `src/lib/rust/crates/fantastic-ai/src/steps.rs:260`
-- `decode_openai_delta` at `src/lib/rust/crates/fantastic-ai/src/think.rs:391`
-- `forget` at `src/lib/rust/crates/fantastic-ai/src/usage.rs:279`
+- `on_cancel` at `src/lib/rust/crates/fantastic-ai/src/chat.rs:138`
+- `prompt_bound` at `src/lib/rust/crates/fantastic-ai/src/context.rs:135`
+- `name` at `src/lib/rust/crates/fantastic-ai/src/record.rs:274`
+- `positive_seconds` at `src/lib/rust/crates/fantastic-ai/src/record.rs:395`
+- `positive_seconds_of` at `src/lib/rust/crates/fantastic-ai/src/record.rs:385`
+- `knobs_of` at `src/lib/rust/crates/fantastic-ai/src/record.rs:361`
+- `reflect_verb` at `src/lib/rust/crates/fantastic-ai/src/remote_provider.rs:219`
+- `reply_with` at `src/lib/rust/crates/fantastic-ai/src/steps.rs:419`
+- `path` at `src/lib/rust/crates/fantastic-ai/src/usage_file.rs:123`
 
-Verb handlers (7)
+Verb handlers (0)
 
-- `src/lib/rust/crates/fantastic-ai/src/declared.rs:458` `Call::Reflect(a) => P::Reflect(a),`
-- `src/lib/rust/crates/fantastic-ai/src/declared.rs:459` `Call::Boot(a) => P::Boot(a),`
-- `src/lib/rust/crates/fantastic-ai/src/declared.rs:460` `Call::Complete(a) => P::Complete(a),`
-- `src/lib/rust/crates/fantastic-ai/src/declared.rs:461` `Call::Capabilities(a) => P::Capabilities(a),`
-- `src/lib/rust/crates/fantastic-ai/src/declared.rs:462` `Call::Models(a) => P::Models(a),`
-- `src/lib/rust/crates/fantastic-ai/src/declared.rs:463` `Call::SetDefaultModel(a) => P::SetDefaultModel(a),`
-- `src/lib/rust/crates/fantastic-ai/src/declared.rs:464` `Call::UsageVerb(a) => return Err(a),`
+Error paths (78), by file and line
 
-Error paths (69), by file and line
-
-- `src/lib/rust/crates/fantastic-ai/src/agent_loop.rs`: 557, 1435, 1447
-- `src/lib/rust/crates/fantastic-ai/src/dialect/mod.rs`: 304, 305, 484, 490, 862
-- `src/lib/rust/crates/fantastic-ai/src/embed.rs`: 125, 159
-- `src/lib/rust/crates/fantastic-ai/src/fork.rs`: 213, 221, 279, 294, 339, 383, 413
-- `src/lib/rust/crates/fantastic-ai/src/grammar.rs`: 188, 302, 317
-- `src/lib/rust/crates/fantastic-ai/src/helpers.rs`: 29
-- `src/lib/rust/crates/fantastic-ai/src/images.rs`: 297, 453, 484, 508, 524
-- `src/lib/rust/crates/fantastic-ai/src/line_summary.rs`: 235, 245
+- `src/lib/rust/crates/fantastic-ai/src/agent_loop.rs`: 1962, 1998
+- `src/lib/rust/crates/fantastic-ai/src/dialect/xml.rs`: 367, 578, 693, 770
+- `src/lib/rust/crates/fantastic-ai/src/embed.rs`: 130, 168
+- `src/lib/rust/crates/fantastic-ai/src/fork.rs`: 273, 310, 389, 398, 411, 507, 538
+- `src/lib/rust/crates/fantastic-ai/src/grammar.rs`: 248, 401, 419
+- `src/lib/rust/crates/fantastic-ai/src/images.rs`: 321, 495, 538, 563, 586
+- `src/lib/rust/crates/fantastic-ai/src/life.rs`: 323
+- `src/lib/rust/crates/fantastic-ai/src/line_summary.rs`: 230, 244
 - `src/lib/rust/crates/fantastic-ai/src/model_format/map.rs`: 237
-- `src/lib/rust/crates/fantastic-ai/src/pause.rs`: 148, 192
-- `src/lib/rust/crates/fantastic-ai/src/projection.rs`: 165, 274, 376, 377
-- `src/lib/rust/crates/fantastic-ai/src/prompt_file.rs`: 166
-- `src/lib/rust/crates/fantastic-ai/src/remote_provider.rs`: 105, 106, 364, 439, 442, 508, 535, 564, 703, 708, 718, 720, 953, 1029, 1058, 1059
-- `src/lib/rust/crates/fantastic-ai/src/retrieval.rs`: 81, 371, 526, 664, 677, 858, 864, 892, 1031, 1437
-- `src/lib/rust/crates/fantastic-ai/src/route.rs`: 871, 1272, 1274
-- `src/lib/rust/crates/fantastic-ai/src/verbs.rs`: 237, 308, 757, 859
+- `src/lib/rust/crates/fantastic-ai/src/model_format/pass.rs`: 547, 558, 579, 597, 835
+- `src/lib/rust/crates/fantastic-ai/src/pause.rs`: 175, 236
+- `src/lib/rust/crates/fantastic-ai/src/projection.rs`: 189, 339, 465, 466
+- `src/lib/rust/crates/fantastic-ai/src/prompt_file.rs`: 185
+- `src/lib/rust/crates/fantastic-ai/src/remote_provider.rs`: 129, 131, 608, 610, 713, 749, 976, 981, 996, 1002, 1286, 1372, 1414, 1415
+- `src/lib/rust/crates/fantastic-ai/src/retrieval.rs`: 89, 466, 842, 852, 867, 878, 1110, 1121, 1156, 1302, 1824
+- `src/lib/rust/crates/fantastic-ai/src/route.rs`: 603, 629, 1006, 1463, 1468
+- `src/lib/rust/crates/fantastic-ai/src/steps.rs`: 157, 225
+- `src/lib/rust/crates/fantastic-ai/src/strategies/fold.rs`: 695, 762
+- `src/lib/rust/crates/fantastic-ai/src/usage_file.rs`: 134
+- `src/lib/rust/crates/fantastic-ai/src/verbs.rs`: 381, 931, 1051, 1372
 
 ## fantastic-ai-core
 
@@ -69,12 +59,12 @@ Public functions (0)
 
 Verb handlers (1)
 
-- `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/lib.rs:1757` `Call::Boot(_) => settle.reply(verbs::boot(agent_id, kernel).await),`
+- `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/lib.rs:1902` `Call::Boot(_) => settle.reply(verbs::boot(agent_id, kernel).await),`
 
-Error paths (4), by file and line
+Error paths (2), by file and line
 
-- `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/lib.rs`: 988
-- `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/server.rs`: 104, 186, 341
+- `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/lib.rs`: 1554
+- `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/server.rs`: 353
 
 ## fantastic-bridge
 
@@ -82,26 +72,9 @@ Public functions (0)
 
 Verb handlers (0)
 
-Error paths (21), by file and line
-
-- `src/lib/rust/crates/bundles/fantastic-bridge/src/lib.rs`: 353, 758, 884, 959, 1129, 1171, 1209, 1570
-- `src/lib/rust/crates/bundles/fantastic-bridge/src/transport/relay.rs`: 108, 243, 344, 367, 370, 371, 380, 384, 411, 416, 606, 607
-- `src/lib/rust/crates/bundles/fantastic-bridge/src/transport/ws.rs`: 153
-
-## fantastic-bundle
-
-Public functions (4)
-
-- `is_absolute` at `src/lib/rust/crates/fantastic-bundle/src/realpath.rs:38`
-- `as_posix` at `src/lib/rust/crates/fantastic-bundle/src/realpath.rs:30`
-- `py_type_name` at `src/lib/rust/crates/fantastic-bundle/src/repr.rs:95`
-- `is_alnum` at `src/lib/rust/crates/fantastic-bundle/src/unicode.rs:42`
-
-Verb handlers (0)
-
 Error paths (1), by file and line
 
-- `src/lib/rust/crates/fantastic-bundle/src/path.rs`: 216
+- `src/lib/rust/crates/bundles/fantastic-bridge/src/lib.rs`: 892
 
 ## fantastic-cli
 
@@ -109,19 +82,9 @@ Public functions (0)
 
 Verb handlers (0)
 
-Error paths (2), by file and line
+Error paths (1), by file and line
 
-- `src/lib/rust/crates/fantastic-cli/src/main.rs`: 471, 662
-
-## fantastic-core
-
-Public functions (0)
-
-Verb handlers (0)
-
-Error paths (2), by file and line
-
-- `src/lib/rust/crates/bundles/fantastic-core/src/folders.rs`: 72, 76
+- `src/lib/rust/crates/fantastic-cli/src/main.rs`: 675
 
 ## fantastic-credential-store
 
@@ -129,101 +92,38 @@ Public functions (0)
 
 Verb handlers (0)
 
-Error paths (10), by file and line
+Error paths (9), by file and line
 
-- `src/lib/rust/crates/bundles/fantastic-credential-store/src/lib.rs`: 348, 529, 540, 660, 668, 697, 956
+- `src/lib/rust/crates/bundles/fantastic-credential-store/src/lib.rs`: 367, 547, 555, 673, 724, 980
 - `src/lib/rust/crates/bundles/fantastic-credential-store/src/sys/keychain.rs`: 42, 48
 - `src/lib/rust/crates/bundles/fantastic-credential-store/src/sys/unix.rs`: 11
 
 ## fantastic-exec
 
-Public functions (74)
+Public functions (13)
 
-- `settle_run` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:123`
-- `go` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:427`
-- `id` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:440`
-- `send_exit` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:154`
-- `disarm` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:455`
-- `alive` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:213`
-- `pump` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:488`
-- `mail_exit` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:144`
-- `run_reply_of` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:105`
-- `interrupt` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:587`
-- `kill` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:580`
-- `has_other_running_job` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:223`
-- `exit_code` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:572`
-- `lock` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:195`
-- `jobs` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:202`
-- `teardown` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:593`
-- `has_running_job` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:218`
-- `filed` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:422`
-- `hand_off` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:402`
-- `snap` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:234`
-- `of` at `src/lib/rust/crates/fantastic-exec/src/lib.rs:95`
-- `child_env` at `src/lib/rust/crates/fantastic-exec/src/lib.rs:130`
-- `ext` at `src/lib/rust/crates/fantastic-exec/src/lib.rs:77`
-- `as_str` at `src/lib/rust/crates/fantastic-exec/src/lib.rs:48`
-- `no_such_job` at `src/lib/rust/crates/fantastic-exec/src/lib.rs:111`
-- `find` at `src/lib/rust/crates/fantastic-exec/src/lib.rs:101`
-- `rand_hex8` at `src/lib/rust/crates/fantastic-exec/src/lib.rs:120`
-- `declare` at `src/lib/rust/crates/fantastic-exec/src/mail.rs:29`
-- `declared` at `src/lib/rust/crates/fantastic-exec/src/mail.rs:18`
-- `forget` at `src/lib/rust/crates/fantastic-exec/src/mail.rs:23`
-- `feed_line` at `src/lib/rust/crates/fantastic-exec/src/monitor.rs:114`
-- `monitors_reply` at `src/lib/rust/crates/fantastic-exec/src/monitor.rs:508`
-- `job_ended` at `src/lib/rust/crates/fantastic-exec/src/monitor.rs:144`
-- `unmonitor_reply` at `src/lib/rust/crates/fantastic-exec/src/monitor.rs:534`
-- `feed_text` at `src/lib/rust/crates/fantastic-exec/src/monitor.rs:124`
-- `monitor_reply` at `src/lib/rust/crates/fantastic-exec/src/monitor.rs:410`
-- `write_reply` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:246`
-- `paste_image_reply` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:378`
-- `ring_text` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:86`
-- `master` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:98`
-- `paste_image_text` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:370`
-- `ack_reply` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:296`
-- `output_reply` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:319`
-- `new` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:61`
-- `pump` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:107`
-- `resize_reply` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:279`
-- `dims` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:91`
-- `drain_verdict` at `src/lib/rust/crates/fantastic-exec/src/relay.rs:191`
-- `release_owner_inbox` at `src/lib/rust/crates/fantastic-exec/src/relay.rs:472`
-- `serve` at `src/lib/rust/crates/fantastic-exec/src/relay.rs:236`
-- `kill_session` at `src/lib/rust/crates/fantastic-exec/src/spawn.rs:71`
-- `spawn_job` at `src/lib/rust/crates/fantastic-exec/src/spawn.rs:94`
+- `send_exit` at `src/lib/rust/crates/fantastic-exec/src/jobs.rs:162`
+- `feed_text` at `src/lib/rust/crates/fantastic-exec/src/monitor.rs:125`
+- `pump` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:116`
+- `ring_text` at `src/lib/rust/crates/fantastic-exec/src/pty.rs:92`
+- `serve` at `src/lib/rust/crates/fantastic-exec/src/relay.rs:250`
+- `release_owner_inbox` at `src/lib/rust/crates/fantastic-exec/src/relay.rs:457`
+- `drain_verdict` at `src/lib/rust/crates/fantastic-exec/src/relay.rs:197`
 - `spawn_pty` at `src/lib/rust/crates/fantastic-exec/src/spawn.rs:107`
-- `read` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:309`
-- `is_executable` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:107`
-- `not_found` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:102`
-- `ctrl_number` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:54`
-- `interrupt` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:230`
-- `ctrl_pair` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:43`
-- `mkdtemp` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:381`
-- `kill_session` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:217`
-- `exit_code` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:235`
-- `exe_names` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:97`
-- `write` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:320`
-- `names_a_file` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:92`
-- `cwd_failed` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:246`
-- `resize` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:331`
-- `process_table` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:81`
-- `spawn` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:122`
-- `open_pty` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:261`
-- `ctrl_stream` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:59`
-- `tail_reply` at `src/lib/rust/crates/fantastic-exec/src/tail.rs:65`
-- `line_ring_add` at `src/lib/rust/crates/fantastic-exec/src/tail.rs:20`
-- `grep_reply` at `src/lib/rust/crates/fantastic-exec/src/tail.rs:92`
+- `left_running` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:259`
+- `kill_rest` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:265`
+- `held` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:401`
+- `process_table` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:82`
+- `cwd_failed` at `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs:326`
 
 Verb handlers (0)
 
-Error paths (37), by file and line
+Error paths (19), by file and line
 
-- `src/lib/rust/crates/fantastic-exec/src/jobs.rs`: 310, 329, 562
-- `src/lib/rust/crates/fantastic-exec/src/monitor.rs`: 232, 323, 334, 371, 372, 444, 526
-- `src/lib/rust/crates/fantastic-exec/src/pty.rs`: 226, 229, 237, 256, 274, 282, 289, 299, 373, 381, 412, 421
-- `src/lib/rust/crates/fantastic-exec/src/spawn.rs`: 44, 60, 128
-- `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs`: 171, 177, 182, 283, 314, 325, 340, 353, 363, 374, 388
-- `src/lib/rust/crates/fantastic-exec/src/tail.rs`: 97
+- `src/lib/rust/crates/fantastic-exec/src/jobs.rs`: 359
+- `src/lib/rust/crates/fantastic-exec/src/monitor.rs`: 263, 401, 417, 468, 469
+- `src/lib/rust/crates/fantastic-exec/src/pty.rs`: 359, 482
+- `src/lib/rust/crates/fantastic-exec/src/sys/unix.rs`: 179, 185, 190, 363, 394, 417, 432, 445, 455, 466, 480
 
 ## fantastic-exec-bridge
 
@@ -233,7 +133,7 @@ Verb handlers (0)
 
 Error paths (5), by file and line
 
-- `src/lib/rust/crates/bundles/fantastic-exec-bridge/src/lib.rs`: 698, 700, 759, 1008
+- `src/lib/rust/crates/bundles/fantastic-exec-bridge/src/lib.rs`: 748, 750, 796, 1068
 - `src/lib/rust/crates/bundles/fantastic-exec-bridge/src/mail.rs`: 32
 
 ## fantastic-file
@@ -242,89 +142,71 @@ Public functions (0)
 
 Verb handlers (0)
 
-Error paths (27), by file and line
+Error paths (10), by file and line
 
-- `src/lib/rust/crates/bundles/fantastic-file/src/lib.rs`: 403, 423, 465, 491, 533, 949, 1036, 1048, 1071, 1083, 1087, 1101
-- `src/lib/rust/crates/bundles/fantastic-file/src/text.rs`: 233, 297, 333, 337, 341, 584, 611, 725
-- `src/lib/rust/crates/bundles/fantastic-file/src/views.rs`: 91, 273, 304, 407, 693, 786, 865
+- `src/lib/rust/crates/bundles/fantastic-file/src/lib.rs`: 1215, 1241, 1265, 1277, 1295
+- `src/lib/rust/crates/bundles/fantastic-file/src/text.rs`: 243, 398, 497, 767
+- `src/lib/rust/crates/bundles/fantastic-file/src/watch.rs`: 355
 
 ## fantastic-fs
 
-Public functions (12)
+Public functions (1)
 
-- `remove` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:515`
-- `is_symlink` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:167`
-- `file_name` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:575`
-- `write_chunk` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:225`
-- `is_file` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:569`
-- `mkdir` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:439`
-- `read_bytes` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:187`
-- `read_text` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:177`
-- `read_chunk` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:198`
-- `list_dir` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:423`
-- `is_dir` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:561`
-- `exists` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:553`
+- `read_pieces` at `src/lib/rust/crates/fantastic-fs/src/lib.rs:231`
 
 Verb handlers (0)
 
-Error paths (4), by file and line
+Error paths (5), by file and line
 
-- `src/lib/rust/crates/fantastic-fs/src/lib.rs`: 293, 451, 456, 469
+- `src/lib/rust/crates/fantastic-fs/src/lib.rs`: 248, 249, 361, 528, 533
 
 ## fantastic-io-bridge
 
-Public functions (9)
-
-- `hand_in` at `src/lib/rust/crates/fantastic-io-bridge/src/inbound.rs:34`
-- `is_ack` at `src/lib/rust/crates/fantastic-io-bridge/src/inbound.rs:82`
-- `settle_payload` at `src/lib/rust/crates/fantastic-io-bridge/src/inbound.rs:90`
-- `ack_value` at `src/lib/rust/crates/fantastic-io-bridge/src/inbound.rs:71`
-- `state_subscribe` at `src/lib/rust/crates/fantastic-io-bridge/src/leg.rs:160`
-- `emit` at `src/lib/rust/crates/fantastic-io-bridge/src/leg.rs:135`
-- `watch` at `src/lib/rust/crates/fantastic-io-bridge/src/leg.rs:149`
-- `call` at `src/lib/rust/crates/fantastic-io-bridge/src/leg.rs:82`
-- `get_ref` at `src/lib/rust/crates/fantastic-io-bridge/src/ws_deflate/stream.rs:238`
+Public functions (0)
 
 Verb handlers (0)
 
-Error paths (14), by file and line
+Error paths (2), by file and line
 
-- `src/lib/rust/crates/fantastic-io-bridge/src/codec.rs`: 138
-- `src/lib/rust/crates/fantastic-io-bridge/src/inbound.rs`: 84
-- `src/lib/rust/crates/fantastic-io-bridge/src/leg.rs`: 105
-- `src/lib/rust/crates/fantastic-io-bridge/src/ws_deflate/codec.rs`: 163, 189, 202
-- `src/lib/rust/crates/fantastic-io-bridge/src/ws_deflate/negotiate.rs`: 84, 265, 271, 277, 454
-- `src/lib/rust/crates/fantastic-io-bridge/src/ws_deflate/stream.rs`: 56, 249, 372
+- `src/lib/rust/crates/fantastic-io-bridge/src/ws_deflate/codec.rs`: 163, 202
 
 ## fantastic-kernel
 
-Public functions (0)
+Public functions (14)
 
-Verb handlers (1)
+- `store_takes_rows` at `src/lib/rust/crates/fantastic-kernel/src/executions.rs:581`
+- `as_result` at `src/lib/rust/crates/fantastic-kernel/src/inbox.rs:91`
+- `is_result` at `src/lib/rust/crates/fantastic-kernel/src/inbox.rs:98`
+- `from_page` at `src/lib/rust/crates/fantastic-kernel/src/inquiry.rs:423`
+- `answering_page` at `src/lib/rust/crates/fantastic-kernel/src/inquiry.rs:441`
+- `bookkeeping_for` at `src/lib/rust/crates/fantastic-kernel/src/kernel.rs:703`
+- `deleted` at `src/lib/rust/crates/fantastic-kernel/src/lifecycle.rs:993`
+- `persist` at `src/lib/rust/crates/fantastic-kernel/src/persistence.rs:602`
+- `restored_at` at `src/lib/rust/crates/fantastic-kernel/src/rows.rs:394`
+- `restored_bound` at `src/lib/rust/crates/fantastic-kernel/src/rows.rs:385`
+- `secret_paths` at `src/lib/rust/crates/fantastic-kernel/src/send.rs:610`
+- `spawn_finishing_task` at `src/lib/rust/crates/fantastic-kernel/src/tasks.rs:688`
+- `object_from_text` at `src/lib/rust/crates/fantastic-kernel/src/typing.rs:219`
+- `read_map` at `src/lib/rust/crates/fantastic-kernel/src/typing.rs:314`
 
-- `src/lib/rust/crates/fantastic-kernel/src/verbs.rs:1118` `"number" => v.as_number().is_some_and(within),`
+Verb handlers (0)
 
-Error paths (83), by file and line
+Error paths (28), by file and line
 
-- `src/lib/rust/crates/fantastic-kernel/src/authz/glue.rs`: 135, 159
-- `src/lib/rust/crates/fantastic-kernel/src/bootstrap.rs`: 217
-- `src/lib/rust/crates/fantastic-kernel/src/bundle.rs`: 112, 659, 663, 672
-- `src/lib/rust/crates/fantastic-kernel/src/docs.rs`: 150, 164
-- `src/lib/rust/crates/fantastic-kernel/src/executions.rs`: 120, 289, 504, 617, 767, 792, 1041, 1050, 1181
-- `src/lib/rust/crates/fantastic-kernel/src/inquiry.rs`: 210, 248, 296
-- `src/lib/rust/crates/fantastic-kernel/src/kernel.rs`: 365, 378, 383, 683, 1269, 1367
-- `src/lib/rust/crates/fantastic-kernel/src/ledger.rs`: 363
-- `src/lib/rust/crates/fantastic-kernel/src/lifecycle.rs`: 269, 363, 413, 594, 680
-- `src/lib/rust/crates/fantastic-kernel/src/lock.rs`: 111, 116, 117, 121, 141, 142, 205, 223
-- `src/lib/rust/crates/fantastic-kernel/src/peers.rs`: 419
-- `src/lib/rust/crates/fantastic-kernel/src/persistence.rs`: 383, 580
-- `src/lib/rust/crates/fantastic-kernel/src/persistence/blob.rs`: 79, 87, 114, 128, 132, 153, 154, 158, 184, 211, 228, 229
-- `src/lib/rust/crates/fantastic-kernel/src/send.rs`: 543, 1130, 1143, 1414, 1416, 1524, 1525, 1831
-- `src/lib/rust/crates/fantastic-kernel/src/send/deliver.rs`: 215, 387, 388
-- `src/lib/rust/crates/fantastic-kernel/src/send/kernel_verbs.rs`: 46
-- `src/lib/rust/crates/fantastic-kernel/src/texts.rs`: 37, 79
-- `src/lib/rust/crates/fantastic-kernel/src/verbs.rs`: 627, 1424, 1871
-- `src/lib/rust/crates/fantastic-kernel/src/yaml_io/read.rs`: 132, 331, 336, 429, 553, 560, 897, 960, 1088, 1091
+- `src/lib/rust/crates/fantastic-kernel/src/authz/glue.rs`: 165
+- `src/lib/rust/crates/fantastic-kernel/src/docs.rs`: 155
+- `src/lib/rust/crates/fantastic-kernel/src/executions.rs`: 289, 695
+- `src/lib/rust/crates/fantastic-kernel/src/kernel.rs`: 408, 823, 1454
+- `src/lib/rust/crates/fantastic-kernel/src/lifecycle.rs`: 579, 625, 763
+- `src/lib/rust/crates/fantastic-kernel/src/lock.rs`: 127, 150, 151, 232
+- `src/lib/rust/crates/fantastic-kernel/src/peers.rs`: 430
+- `src/lib/rust/crates/fantastic-kernel/src/persistence.rs`: 892, 893
+- `src/lib/rust/crates/fantastic-kernel/src/rows.rs`: 495, 770
+- `src/lib/rust/crates/fantastic-kernel/src/send.rs`: 1846
+- `src/lib/rust/crates/fantastic-kernel/src/send/deliver.rs`: 567
+- `src/lib/rust/crates/fantastic-kernel/src/send/kernel_verbs.rs`: 427
+- `src/lib/rust/crates/fantastic-kernel/src/verbs.rs`: 697, 1523
+- `src/lib/rust/crates/fantastic-kernel/src/yaml_io/read.rs`: 132, 331, 336, 429
 
 ## fantastic-mail
 
@@ -332,47 +214,22 @@ Public functions (0)
 
 Verb handlers (0)
 
-Error paths (14), by file and line
+Error paths (1), by file and line
 
-- `src/lib/rust/crates/bundles/fantastic-mail/src/imap.rs`: 211, 224, 234, 276, 313
-- `src/lib/rust/crates/bundles/fantastic-mail/src/lib.rs`: 134, 173, 174, 267, 348, 357, 368, 374, 385
-
-## fantastic-mcp-client
-
-Public functions (0)
-
-Verb handlers (0)
-
-Error paths (9), by file and line
-
-- `src/lib/rust/crates/bundles/fantastic-mcp-client/src/lib.rs`: 377, 586
-- `src/lib/rust/crates/bundles/fantastic-mcp-client/src/wire.rs`: 117, 172, 267, 273, 276, 381, 561
+- `src/lib/rust/crates/bundles/fantastic-mail/src/lib.rs`: 207
 
 ## fantastic-memory-rows
 
-Public functions (5)
+Public functions (2)
 
-- `row_refs` at `src/lib/rust/crates/fantastic-memory-rows/src/lib.rs:30`
-- `may_copy` at `src/lib/rust/crates/fantastic-memory-rows/src/lib.rs:146`
-- `stage_rows` at `src/lib/rust/crates/fantastic-memory-rows/src/lib.rs:38`
-- `stage_tables` at `src/lib/rust/crates/fantastic-memory-rows/src/lib.rs:81`
-- `as_id` at `src/lib/rust/crates/fantastic-memory-rows/src/lib.rs:22`
+- `may_copy` at `src/lib/rust/crates/fantastic-memory-rows/src/lib.rs:198`
+- `may_write` at `src/lib/rust/crates/fantastic-memory-rows/src/lib.rs:224`
 
 Verb handlers (0)
 
-Error paths (9), by file and line
+Error paths (4), by file and line
 
-- `src/lib/rust/crates/fantastic-memory-rows/src/lib.rs`: 49, 86, 90, 112, 124, 130, 151, 154, 157
-
-## fantastic-openai-backend
-
-Public functions (0)
-
-Verb handlers (0)
-
-Error paths (3), by file and line
-
-- `src/lib/rust/crates/bundles/fantastic-openai-backend/src/lib.rs`: 214, 236, 486
+- `src/lib/rust/crates/fantastic-memory-rows/src/lib.rs`: 203, 206, 209, 226
 
 ## fantastic-py-agent
 
@@ -382,39 +239,19 @@ Verb handlers (0)
 
 Error paths (7), by file and line
 
-- `src/lib/rust/crates/bundles/fantastic-py-agent/src/lib.rs`: 82, 83, 150, 155, 292, 376, 613
-
-## fantastic-ram-store
-
-Public functions (0)
-
-Verb handlers (0)
-
-Error paths (9), by file and line
-
-- `src/lib/rust/crates/bundles/fantastic-ram-store/src/lib.rs`: 316, 325, 384, 390, 440, 521, 565, 598, 621
+- `src/lib/rust/crates/bundles/fantastic-py-agent/src/lib.rs`: 520, 1059
+- `src/lib/rust/crates/bundles/fantastic-py-agent/src/redraw.rs`: 185, 194
+- `src/lib/rust/crates/bundles/fantastic-py-agent/src/starter.rs`: 113, 125, 165
 
 ## fantastic-ratatui
 
-Public functions (3)
+Public functions (1)
 
-- `render_lines` at `src/lib/rust/crates/fantastic-ratatui/src/lib.rs:37`
-- `fill_client` at `src/lib/rust/crates/fantastic-ratatui/src/path.rs:57`
-- `payload` at `src/lib/rust/crates/fantastic-ratatui/src/types.rs:25`
+- `select` at `src/lib/rust/crates/fantastic-ratatui/src/lib.rs:187`
 
 Verb handlers (0)
 
 Error paths (0), by file and line
-
-## fantastic-responses-backend
-
-Public functions (0)
-
-Verb handlers (0)
-
-Error paths (3), by file and line
-
-- `src/lib/rust/crates/bundles/fantastic-responses-backend/src/lib.rs`: 677, 711, 870
 
 ## fantastic-scenario-probes
 
@@ -424,7 +261,7 @@ Verb handlers (0)
 
 Error paths (5), by file and line
 
-- `src/lib/rust/crates/bundles/fantastic-scenario-probes/src/lib.rs`: 392, 393, 398, 438, 439
+- `src/lib/rust/crates/bundles/fantastic-scenario-probes/src/lib.rs`: 405, 406, 411, 454, 455
 
 ## fantastic-scheduler
 
@@ -432,9 +269,9 @@ Public functions (0)
 
 Verb handlers (0)
 
-Error paths (6), by file and line
+Error paths (2), by file and line
 
-- `src/lib/rust/crates/bundles/fantastic-scheduler/src/lib.rs`: 370, 371, 376, 938, 957, 975
+- `src/lib/rust/crates/bundles/fantastic-scheduler/src/lib.rs`: 451, 640
 
 ## fantastic-sqlite-store
 
@@ -442,19 +279,9 @@ Public functions (0)
 
 Verb handlers (0)
 
-Error paths (23), by file and line
+Error paths (4), by file and line
 
-- `src/lib/rust/crates/bundles/fantastic-sqlite-store/src/lib.rs`: 433, 442, 483, 568, 597, 602, 608, 695, 720, 725, 726, 740, 759, 765, 795, 814, 1024, 1057, 1060, 1076, 1106, 1142, 1162
-
-## fantastic-static-loader
-
-Public functions (0)
-
-Verb handlers (0)
-
-Error paths (1), by file and line
-
-- `src/lib/rust/crates/bundles/fantastic-static-loader/src/lib.rs`: 110
+- `src/lib/rust/crates/bundles/fantastic-sqlite-store/src/lib.rs`: 786, 807, 1118, 1250
 
 ## fantastic-stdio-backend
 
@@ -462,26 +289,9 @@ Public functions (0)
 
 Verb handlers (0)
 
-Error paths (4), by file and line
+Error paths (3), by file and line
 
-- `src/lib/rust/crates/bundles/fantastic-stdio-backend/src/engine.rs`: 157, 174
-- `src/lib/rust/crates/bundles/fantastic-stdio-backend/src/lib.rs`: 286, 339
-
-## fantastic-user-home-store
-
-Public functions (3)
-
-- `home_dir_from_env` at `src/lib/rust/crates/bundles/fantastic-user-home-store/src/lib.rs:102`
-- `home` at `src/lib/rust/crates/bundles/fantastic-user-home-store/src/secrets.rs:96`
-- `describe` at `src/lib/rust/crates/bundles/fantastic-user-home-store/src/secrets.rs:117`
-
-Verb handlers (0)
-
-Error paths (8), by file and line
-
-- `src/lib/rust/crates/bundles/fantastic-user-home-store/src/lib.rs`: 108, 233, 237, 242, 298
-- `src/lib/rust/crates/bundles/fantastic-user-home-store/src/secrets.rs`: 82
-- `src/lib/rust/crates/bundles/fantastic-user-home-store/src/user_store.rs`: 285, 361
+- `src/lib/rust/crates/bundles/fantastic-stdio-backend/src/lib.rs`: 335, 337, 395
 
 ## fantastic-vllm-backend
 
@@ -489,26 +299,10 @@ Public functions (0)
 
 Verb handlers (0)
 
-Error paths (6), by file and line
+Error paths (2), by file and line
 
-- `src/lib/rust/crates/bundles/fantastic-vllm-backend/src/lib.rs`: 703, 760, 941, 1013
-- `src/lib/rust/crates/bundles/fantastic-vllm-backend/src/server.rs`: 342, 392
-
-## fantastic-web
-
-Public functions (1)
-
-- `new` at `src/lib/rust/crates/bundles/fantastic-web/src/lib.rs:108`
-
-Verb handlers (1)
-
-- `src/lib/rust/crates/bundles/fantastic-web/src/request.rs:246` `"https" => Some(443),`
-
-Error paths (13), by file and line
-
-- `src/lib/rust/crates/bundles/fantastic-web/src/handlers.rs`: 183
-- `src/lib/rust/crates/bundles/fantastic-web/src/lib.rs`: 304, 471, 615, 658
-- `src/lib/rust/crates/bundles/fantastic-web/src/request.rs`: 317, 320, 525, 550, 572, 606, 704, 829
+- `src/lib/rust/crates/bundles/fantastic-vllm-backend/src/lib.rs`: 752
+- `src/lib/rust/crates/bundles/fantastic-vllm-backend/src/server.rs`: 400
 
 ## fantastic-agents
 
@@ -516,104 +310,11 @@ Public functions (0)
 
 Verb handlers (0)
 
-Error paths (2), by file and line
+Error paths (1), by file and line
 
-- `src/tui/bundles/fantastic-agents/src/lib.rs`: 63, 130
+- `src/tui/bundles/fantastic-agents/src/lib.rs`: 87
 
 ## fantastic-canvas
-
-Public functions (4)
-
-- `hex8` at `src/tui/bundles/fantastic-canvas/src/lib.rs:112`
-- `canvases` at `src/tui/bundles/fantastic-canvas/src/tree.rs:33`
-- `new_canvas` at `src/tui/bundles/fantastic-canvas/src/tree.rs:57`
-- `child_canvas_lines` at `src/tui/bundles/fantastic-canvas/src/tree.rs:22`
-
-Verb handlers (1)
-
-- `src/tui/bundles/fantastic-canvas/src/page.rs:145` `"show" => p.hidden = false,`
-
-Error paths (35), by file and line
-
-- `src/tui/bundles/fantastic-canvas/src/lib.rs`: 139, 158, 177, 178, 210, 220, 246, 264, 368, 374, 396, 435, 440, 460, 469, 476, 521, 526, 544, 549, 578, 611, 633, 649, 672, 694, 732, 852
-- `src/tui/bundles/fantastic-canvas/src/state.rs`: 373
-- `src/tui/bundles/fantastic-canvas/src/tree.rs`: 63, 67, 78, 79, 98, 111
-
-## fantastic-home
-
-Public functions (2)
-
-- `event` at `src/tui/crates/fantastic-home/src/intent.rs:67`
-- `config` at `src/tui/crates/fantastic-home/src/viewmodel.rs:316`
-
-Verb handlers (0)
-
-Error paths (2), by file and line
-
-- `src/tui/crates/fantastic-home/src/menu.rs`: 241, 247
-
-## fantastic-tui
-
-Public functions (29)
-
-- `toggle_term` at `src/tui/src/app.rs:330`
-- `quit_or_detach` at `src/tui/src/app.rs:431`
-- `pump` at `src/tui/src/app.rs:941`
-- `leave` at `src/tui/src/app.rs:422`
-- `note` at `src/tui/src/app.rs:401`
-- `on_tick` at `src/tui/src/app.rs:835`
-- `is_term` at `src/tui/src/app.rs:65`
-- `animating` at `src/tui/src/app.rs:442`
-- `submit` at `src/tui/src/app.rs:949`
-- `enter` at `src/tui/src/app.rs:411`
-- `prepare_run` at `src/tui/src/kern/terminal.rs:148`
-- `open` at `src/tui/src/kern/terminal.rs:251`
-- `canvas_cell` at `src/tui/src/kern/terminal.rs:214`
-- `set_canvas` at `src/tui/src/kern/user_store.rs:12`
-- `agent_options` at `src/tui/src/keys.rs:610`
-- `verb_options` at `src/tui/src/keys.rs:619`
-- `set_keys` at `src/tui/src/panel/setup.rs:108`
-- `detach` at `src/tui/src/share.rs:101`
-- `attach` at `src/tui/src/share.rs:221`
-- `restore` at `src/tui/src/tty.rs:109`
-- `open` at `src/tui/src/tty.rs:81`
-- `say` at `src/tui/src/tty.rs:126`
-- `draw_box` at `src/tui/src/ui/chrome.rs:72`
-- `right` at `src/tui/src/ui/composer.rs:193`
-- `kill_line` at `src/tui/src/ui/composer.rs:207`
-- `home` at `src/tui/src/ui/composer.rs:199`
-- `palette_move` at `src/tui/src/ui/composer.rs:120`
-- `key` at `src/tui/src/ui/left/sidebar.rs:116`
-- `for_view` at `src/tui/src/vm.rs:66`
-
-Verb handlers (0)
-
-Error paths (96), by file and line
-
-- `src/tui/src/app.rs`: 801, 967
-- `src/tui/src/boot/seed.rs`: 59, 81, 99, 155, 194, 206, 228, 296
-- `src/tui/src/kern/host.rs`: 359, 370, 400, 420, 422, 452, 488, 517, 534
-- `src/tui/src/kern/mcp_config.rs`: 28, 31, 35
-- `src/tui/src/kern/orient.rs`: 83, 105
-- `src/tui/src/kern/prompt.rs`: 41
-- `src/tui/src/kern/runner.rs`: 137, 308, 324
-- `src/tui/src/kern/terminal.rs`: 48, 151, 163, 191, 195, 196, 216, 220, 230, 231, 236, 237, 254, 261, 270, 281, 285, 291, 292, 297, 298, 312, 313, 315, 316, 340
-- `src/tui/src/kern/user_store.rs`: 15, 18, 19
-- `src/tui/src/kern/web.rs`: 147
-- `src/tui/src/lib.rs`: 121, 132
-- `src/tui/src/local.rs`: 130, 136, 186
-- `src/tui/src/mcp.rs`: 67, 89, 155, 208, 209, 213, 218, 226, 336, 344, 401, 404
-- `src/tui/src/panel/generic.rs`: 101
-- `src/tui/src/panel/setup.rs`: 129, 566
-- `src/tui/src/recipe.rs`: 144, 168
-- `src/tui/src/run.rs`: 136
-- `src/tui/src/send.rs`: 99, 169, 175, 178
-- `src/tui/src/share.rs`: 68, 167, 231, 238, 272, 277
-- `src/tui/src/sys/unix.rs`: 28, 48
-- `src/tui/src/tty.rs`: 47
-- `src/tui/src/vm.rs`: 149, 158
-
-## fantastic-user
 
 Public functions (0)
 
@@ -621,19 +322,49 @@ Verb handlers (0)
 
 Error paths (2), by file and line
 
-- `src/tui/bundles/fantastic-user/src/lib.rs`: 28, 54
+- `src/tui/bundles/fantastic-canvas/src/lib.rs`: 510
+- `src/tui/bundles/fantastic-canvas/src/tree.rs`: 65
+
+## fantastic-tui
+
+Public functions (4)
+
+- `bindings` at `src/tui/src/keys.rs:244`
+- `restore` at `src/tui/src/tty.rs:115`
+- `open` at `src/tui/src/tty.rs:83`
+- `say` at `src/tui/src/tty.rs:132`
+
+Verb handlers (0)
+
+Error paths (19), by file and line
+
+- `src/tui/src/boot/seed.rs`: 65, 418
+- `src/tui/src/kern/host.rs`: 484, 594, 626, 666
+- `src/tui/src/kern/runner.rs`: 334
+- `src/tui/src/kern/web.rs`: 104
+- `src/tui/src/local.rs`: 133, 139
+- `src/tui/src/mcp.rs`: 244, 250, 251
+- `src/tui/src/run.rs`: 159
+- `src/tui/src/share.rs`: 76, 319, 365
+- `src/tui/src/sys/unix.rs`: 26
+- `src/tui/src/vm.rs`: 223
+
+## fantastic-tui-channel
+
+Public functions (0)
+
+Verb handlers (0)
+
+Error paths (1), by file and line
+
+- `src/tui/bundles/fantastic-tui-channel/src/lib.rs`: 51
 
 ## fantastic-web-mcp
 
 Public functions (0)
 
-Verb handlers (3)
+Verb handlers (0)
 
-- `src/tui/bundles/fantastic-web-mcp/src/lib.rs:444` `"initialize" => Ok(self.initialize()),`
-- `src/tui/bundles/fantastic-web-mcp/src/lib.rs:445` `"ping" => Ok(json!({})),`
-- `src/tui/bundles/fantastic-web-mcp/src/lib.rs:482` `"reflect" => reflect_items(&args),`
+Error paths (1), by file and line
 
-Error paths (10), by file and line
-
-- `src/tui/bundles/fantastic-web-mcp/src/lib.rs`: 215, 237, 272, 289, 331, 354, 448, 453, 484, 488
-
+- `src/tui/bundles/fantastic-web-mcp/src/lib.rs`: 310

@@ -151,7 +151,7 @@ async fn on_canvas(wd: &Session, want: &str) -> Result<()> {
     until(
         "the canvas page loads",
         || async {
-            let v = wd.js(PAGE_LOADED_JS, &[]).await?;
+            let v = wd.read(PAGE_LOADED_JS).await?;
             Ok(crate::value::truthy(&v).then_some(()))
         },
         30.0,
@@ -186,10 +186,15 @@ async fn webdriver(run: &Run) -> Result<()> {
         "--port".to_string(),
         DRIVER_PORT.to_string(),
     ];
-    let envs = vec![(
-        "FANTASTIC_HOME".to_string(),
-        run.home_dir.display().to_string(),
-    )];
+    let envs = vec![
+        (
+            "FANTASTIC_HOME".to_string(),
+            run.home_dir.display().to_string(),
+        ),
+        // as the WebKitGTK window's: GTK's accessibility bridge crashes the app when its bus goes,
+        // and a display started for the run has none that stays
+        ("NO_AT_BRIDGE".to_string(), "1".to_string()),
+    ];
     let mut driver = Driver::spawn(&argv, DRIVER_PORT, &envs, &[], &log, 30.0).await?;
     let mut wd = Session::new(DRIVER_PORT);
     let res = sessions(run, &mut wd).await;
@@ -235,7 +240,7 @@ async fn sessions(run: &Run, wd: &mut Session) -> Result<()> {
     Run::canvas_answers(&p).await?;
 
     say("2. the shell's flag");
-    let flag = wd.js(SHELL_JS, &[]).await?;
+    let flag = wd.read(SHELL_JS).await?;
     need(
         flag == json!({"name": "tauri", "os": os, "webview": webview, "backdrop": "web", "frozen": true}),
         format!("the flag: {flag}"),
@@ -267,7 +272,7 @@ async fn sessions(run: &Run, wd: &mut Session) -> Result<()> {
     )
     .await?;
     say(&format!("   the window: {rect}"));
-    let flag = wd.js(SHELL_JS, &[]).await?;
+    let flag = wd.read(SHELL_JS).await?;
     need(
         flag.is_object() && flag["frozen"] == true,
         format!("the fullscreen flag: {flag}"),

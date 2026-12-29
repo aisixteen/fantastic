@@ -2809,8 +2809,11 @@ async fn a_shell_line_as_command_runs_and_is_matched_as_sh_c() {
 async fn a_program_with_a_space_in_its_path_is_no_line() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let prog = tmp.path().join("my echo");
-    std::os::unix::fs::symlink("/bin/echo", &prog).unwrap();
+    // the space is in the folder's name: an `echo` that is one of many programs in one file goes
+    // by the name it is called with
+    let bin = tmp.path().join("my bin");
+    std::os::unix::fs::symlink("/bin", &bin).unwrap();
+    let prog = bin.join("echo");
     let r = started(
         &kernel,
         &a,
