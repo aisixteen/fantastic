@@ -15,7 +15,7 @@ never touches it.
 |---|---|
 | `first-load` | the host tree is the blueprint's (`canvas_root` under the root, `canvas_page` and `canvas_ws` under `web`, `static_files` under `files`); there is no page store (`.fantastic/web`) and no page loader; no cells |
 | `spawn-terminal` | a double click creates an exec agent under the canvas (the cell IS the agent, never beside the canvas under the root); `echo hi-$((6*7))` prints `hi-42` |
-| `page-reload` | the page leaves and comes back with the host up: the same agent, its shell state intact (`export FC_MARK=7`, confirmed before leaving → `mark-77` after) |
+| `page-reload` | the page leaves and comes back with the host up: the same agent, its shell state intact (`export FC_MARK=7`, confirmed before leaving → `mark-77` after). If the confirmation is not drawn in time, the failure tells the end of the terminal's text and the exec agent's own last lines (#1424) |
 | `move` | a drag moves the cell: the canvas state's `x`/`y` change; nothing is duplicated |
 | `restart` | the host stops (lock released) and restarts; a different `--port` is refused first (creation-only, exit 2); the canvas state holds the one cell under `canvas_root`; the shell comes back STOPPED and ▶ starts it (`again-42`); the position is kept; the headless stdout is the message stream (`[<id>] <agent> <kind>` lines, no escapes) |
 | `lost-backend` | the agent's folder is removed while the host is down: the canvas drops its entry at boot; nothing is respawned, no frame |

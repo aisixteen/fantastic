@@ -614,6 +614,50 @@ pub async fn type_term(page: &Page, text: &str) -> crate::Result<()> {
     ui.terminal(&id).type_raw(text).await
 }
 
+/// What the exec agent `id` itself holds of its terminal: its last lines, as printed. Read with
+/// `tail`, never `output`: a re-attaching page's `output` clears what the page has not taken yet.
+/// What cannot be read is said, never an error: this is told beside a failure.
+async fn terminal_record(port: u16, id: &str) -> String {
+    let status = match page_call(port, CANVAS, id, json!({"type": "status"}), 10.0).await {
+        Ok(v) => v,
+        Err(e) => return format!("status of {id}: {e}"),
+    };
+    let Some(job) = terminal_job(&status) else {
+        return format!("{id} holds no terminal job: {status}");
+    };
+    let ask = json!({"type": "tail", "job_id": job, "lines": 20});
+    match page_call(port, CANVAS, id, ask, 10.0).await {
+        Ok(v) => said_of_job(&v),
+        Err(e) => format!("tail of {id}, job {job}: {e}"),
+    }
+}
+
+/// The newest terminal job in an exec agent's `status`, running or ended.
+fn terminal_job(status: &Value) -> Option<i64> {
+    status["jobs"]
+        .as_array()?
+        .iter()
+        .filter(|j| j["pty"] == true)
+        .filter_map(|j| j["job_id"].as_i64())
+        .max()
+}
+
+/// A job's `tail` in one line: its state, how many lines it printed, the last of them. An answer
+/// with no lines (a refusal) is told as it came.
+fn said_of_job(tail: &Value) -> String {
+    let Some(lines) = tail["lines"].as_array() else {
+        return tail.to_string();
+    };
+    let text: Vec<&str> = lines.iter().filter_map(|l| l["line"].as_str()).collect();
+    format!(
+        "job {} is {}, {} lines printed, the last {:?}",
+        tail["job_id"],
+        tail["status"].as_str().unwrap_or("?"),
+        tail["printed"],
+        tail_of(&text.join("\n"), 1000)
+    )
+}
+
 /// Right-click a cell's head, then pick `intent` (`hide` | `delete`) from the menu it opens.
 pub async fn head_menu(
     page: &Page,
@@ -823,7 +867,18 @@ pub async fn step(
             })
             .await?
         {
-            bad.push(format!("the shell never answered {w:?} before the reload"));
+            // #1424: whether the keys reached the shell, and whether only the page misses its answer
+            let ui = Ui::new(page);
+            let shows = ui.terminals_text().await?;
+            let id = ui.canvas().terminals().await?.into_iter().next();
+            let holds = match id {
+                Some(id) => terminal_record(host.port, &id).await,
+                None => "no terminal on the page to ask".into(),
+            };
+            bad.push(format!(
+                "the shell never answered {w:?} before the reload; the page shows {:?}; the exec agent: {holds}",
+                tail_of(shows.trim_end(), 400)
+            ));
         }
     }
     if crate::value::truthy(&run["reload_page"]) {
@@ -1382,6 +1437,26 @@ mod tests {
                 && host_record(&d, "zz").is_none()
         );
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_terminals_record_is_its_newest_terminal_jobs_last_lines() {
+        let status = json!({"jobs": [
+            {"job_id": 4, "status": "exited", "pty": true},
+            {"job_id": 9, "status": "running", "pty": true},
+            {"job_id": 12, "status": "running", "pty": false}]});
+        assert_eq!(terminal_job(&status), Some(9), "a pipe job is no terminal");
+        assert_eq!(terminal_job(&json!({"jobs": []})), None);
+        assert_eq!(terminal_job(&json!({"error": "no"})), None);
+        let tail = json!({"job_id": 9, "status": "running", "printed": 2, "dropped": 0, "lines": [
+            {"n": 1, "stream": "pty", "line": "$ echo set-$FC_MARK"},
+            {"n": 2, "stream": "pty", "line": "set-7"}]});
+        assert_eq!(
+            said_of_job(&tail),
+            r#"job 9 is running, 2 lines printed, the last "$ echo set-$FC_MARK\nset-7""#
+        );
+        let refused = said_of_job(&json!({"error": "no such job"}));
+        assert!(refused.contains("no such job"), "{refused}");
     }
 
     #[test]
