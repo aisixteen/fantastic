@@ -384,12 +384,10 @@ async fn the_end_of_a_pass_is_told_after_its_row_is_stored() {
         let say = json!({"type": "send", "text": "go", "client_id": "probe"});
         let sent = vec![Item::new(a.clone(), say)];
         fantastic_kernel::test_support::send_settled(&kernel, sent).await;
-        let seen = drain(&mut rx).await;
-        assert_eq!(
-            seen.last().map(|e| &e["phase"]),
-            Some(&json!(phase)),
-            "{seen:#?}"
-        );
+        let mut seen = drain(&mut rx).await;
+        // what the chat writes after its end (its trace row) may be here too
+        let end = seen.iter().position(|e| e["phase"] == json!(phase));
+        seen.truncate(end.unwrap_or_else(|| panic!("no {phase}: {seen:#?}")));
         assert!(settle(&kernel).await, "the agent never went quiet");
         let rows = history_of(&kernel, &a).await.expect("history");
         let row = rows

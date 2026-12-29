@@ -565,6 +565,25 @@ pub(crate) fn unread_count(kernel: &Kernel, self_id: &AgentId) -> usize {
     n
 }
 
+/// Is the message `text` of the agent `from` stored and unread? On the unread list, or taken by
+/// a pass whose first request has not gone out. A stored message of another agent opens with
+/// its sender's line; the text is what follows it.
+pub(crate) fn unread_from(kernel: &Kernel, self_id: &AgentId, from: &AgentId, text: &str) -> bool {
+    let state = state_for(kernel, self_id);
+    let life = state.life.lock().expect("life poisoned");
+    let same = |a: &Arrival| {
+        a.origin == from.as_str()
+            && a.text
+                .split_once('\n')
+                .is_some_and(|(_, said)| said == text)
+    };
+    let taken = state.current_meta.lock().expect("current poisoned");
+    life.unread.iter().any(same)
+        || taken
+            .as_ref()
+            .is_some_and(|c| c.request == 0 && c.tail.iter().any(same))
+}
+
 /// The rows on the unread list.
 pub(crate) fn unread_ids(kernel: &Kernel, self_id: &AgentId) -> Vec<i64> {
     let state = state_for(kernel, self_id);

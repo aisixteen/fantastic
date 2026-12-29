@@ -28,9 +28,14 @@
 //!      settled; a check `sch`'s line does not cover is in `history` with no result; a schedule
 //!      paused while its 3 s check (a command on the exec agent `chk`) runs does not fire when
 //!      the check says yes, and fires once it is resumed.
+//!   7. A JOB WHOSE LAST MESSAGE IS UNREAD (#1441): a 1 s schedule of `send` to the paused chat
+//!      `lead` sends one message and no second, before the restart and after it; resumed, the
+//!      chat's one request holds the message once, and the schedule sends again.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
-use fantastic_e2e::lines::call;
+use fantastic_e2e::fixtures::provider;
+use fantastic_e2e::lines::{all, call};
+use fantastic_e2e::mocks::Mock;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{now_ts, same, short, truthy};
 use fantastic_e2e::verdict::{Checks, Outcome};
@@ -44,6 +49,10 @@ pub const PROBE: Probe = Probe { id: "scheduler_restart", endpoints: &[], roster
 
 /// The fields of a schedule that must survive a restart unchanged.
 const KEPT: [&str; 6] = ["id", "target", "payload", "interval_seconds", "paused", "fire_timeout"];
+
+/// The model the chat of 7 asks, and the job's message.
+const MODEL: &str = "mock-lead";
+const BRIEF: &str = "JOB-BRIEF: look at the coverage";
 
 /// How many schedules are made at the same moment.
 const AT_ONCE: usize = 24;
@@ -113,13 +122,27 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let spec = ensure_runtime(&ctx.repo, &name)?;
     let work = oslayer::mkdtemp("e2e-sched-")?;
     let mut c = Checks::new();
-    let out = steps(&spec, &work, &mut c).await;
+    let model = Mock::vllm(MODEL).await?;
+    let out = steps(&spec, &work, &model, &mut c).await;
+    model.stop();
     let _ = std::fs::remove_dir_all(&work);
     out?;
     Ok(c.outcome(&ctx.runtime))
 }
 
-async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &std::path::Path, c: &mut Checks) -> Result<()> {
+/// Wait until schedule `sid` moved over `n` more slots; its row then.
+async fn slots(hk: &HostKernel, sid: &str, n: f64) -> Result<Value> {
+    let next = |s: &Map<String, Value>| s.get(sid).and_then(|s| s["next_run"].as_f64()).unwrap_or(0.0);
+    let from = next(&schedules(hk).await?);
+    let row = poll(30.0, || async move {
+        let s = schedules(hk).await?;
+        Ok((next(&s) >= from + n).then(|| s.get(sid).cloned().unwrap_or(json!({}))))
+    })
+    .await?;
+    Ok(row.unwrap_or(json!({"error": "its next_run stood still"})))
+}
+
+async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &std::path::Path, model: &Mock, c: &mut Checks) -> Result<()> {
     let mut hk = HostKernel::boot(spec, work).await?;
     let r = hk.create(json!({"parent_id": "rest", "handler_module": "slow_probe.tools", "id": "tgt"})).await?;
     c.need(r["id"] == "tgt", format!("create tgt: {}", short(&r, 200)));
@@ -131,10 +154,28 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &std::path::Path, c
                        "cwd": run_dir.to_string_lossy(), "env": child_env(), "allowed": [".*"]}))
         .await?;
     c.need(r["id"] == "chk", format!("create chk: {}", short(&r, 200)));
-    // the lines name `tgt` and `chk`, so `sch` is created after them
+    // the chat a job writes to (7), its provider and its memory, which is on disk: the pause and
+    // the message are read back after the restart
+    let r = hk
+        .create(json!({"parent_id": "rest", "handler_module": "sqlite_store.tools", "id": "notes", "path": "notes.sqlite3"}))
+        .await?;
+    c.need(r["id"] == "notes", format!("create notes: {}", short(&r, 200)));
+    let r = hk
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": "ai", "endpoint": model.url(),
+                       "model": MODEL, "context_window": 262_144, "max_tokens": 8192, "kv_overflow": "evict", "memory_store_id": "notes",
+                       "can": {"notes": all()}}))
+        .await?;
+    c.need(r["id"] == "ai", format!("create ai: {}", short(&r, 200)));
+    let r = hk
+        .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": "lead", "provider_id": "ai",
+                       "model": MODEL, "context_window": 262_144, "memory_store_id": "notes",
+                       "can": {"notes": all(), "ai": provider()}}))
+        .await?;
+    c.need(r["id"] == "lead", format!("create lead: {}", short(&r, 200)));
+    // the lines name `tgt`, `chk` and `lead`, so `sch` is created after them
     let r = hk
         .create(json!({"parent_id": "rest", "handler_module": "scheduler.tools", "id": "sch",
-                       "can": {"tgt": call(&["work", "sleep"]), "chk": call(&["run"])}}))
+                       "can": {"tgt": call(&["work", "sleep"]), "chk": call(&["run"]), "lead": call(&["send"])}}))
         .await?;
     c.need(r["id"] == "sch", format!("create sch: {}", short(&r, 200)));
     let trec = hk.send("tgt", json!({"type": "reflect"})).await?;
@@ -216,6 +257,17 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &std::path::Path, c
         c.need(back.is_empty(), format!("round {round}: no removed schedule is back: {back:?}"));
     }
 
+    // 7 · a paused chat reads nothing: one message, and none after it
+    let r = hk.send("lead", json!({"type": "pause"})).await?;
+    c.need(r["paused"] == true, format!("pause the chat: {}", short(&r, 200)));
+    let brief_id = schedule(&hk, c, "a message to the paused chat, every 1 s",
+                            json!({"target": "lead", "payload": {"type": "send", "client_id": "sch", "text": BRIEF}, "interval_seconds": 1})).await?;
+    let brief = brief_id.as_str();
+    let row = slots(&hk, brief, 3.5).await?;
+    let h = history(&hk, brief).await?;
+    c.need(row["run_count"] == 1 && h.len() == 1 && h[0]["result"]["held"] == 1,
+           format!("4 slots, one message: the chat has not read it: {} · {}", short(&row, 300), short(&Value::Array(h), 300)));
+
     // 5 · restart
     let paused = schedule(&hk, c, "paused, every 1 s",
                           json!({"target": "tgt", "payload": {"type": "work"}, "interval_seconds": 1})).await?;
@@ -264,6 +316,20 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &std::path::Path, c
            format!("the paused schedule stays paused and never fired: {}", short(&pr, 200)));
     let rf = hk.send("sch", json!({"type": "reflect"})).await?;
     c.need(rf["running"] == true, format!("the fire loop runs after the boot: {}", short(&rf, 200)));
+
+    // 7 · after the restart too, until the chat reads it
+    let row = slots(&hk, brief, 2.5).await?;
+    c.need(row["run_count"] == 1 && model.passes().is_empty(),
+           format!("after the restart it still sends nothing: {}, requests {}", short(&row, 300), model.passes().len()));
+    let r = hk.send("lead", json!({"type": "resume"})).await?;
+    let again = poll(30.0, || async move {
+        Ok(schedules(hkr).await?.get(brief).is_some_and(|s| s["run_count"].as_i64().unwrap_or(0) >= 2).then_some(()))
+    }).await?;
+    let held = model.passes().first().and_then(|q| q.body.clone()).map_or(0, |b| b["messages"].to_string().matches(BRIEF).count());
+    c.need(r["resumed"] == true && again.is_some() && held == 1,
+           format!("resumed, the chat's first request holds the message once ({held}) and the schedule sends again: {}", again.is_some()));
+    let r = hk.send("sch", json!({"type": "unschedule", "schedule_id": brief})).await?;
+    c.need(r["removed"] == true, format!("unschedule the message: {}", short(&r, 200)));
 
     // 6 · due while its last run still works: the slot is skipped
     let slow_id = schedule(&hk, c, "sleep 3, every 1 s",

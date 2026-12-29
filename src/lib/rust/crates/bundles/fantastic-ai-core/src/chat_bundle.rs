@@ -72,6 +72,11 @@ impl Handler for AiChatBundle {
         Ok(())
     }
 
+    /// A message the chat stored and no pass has read yet.
+    fn unread(&self, agent_id: &AgentId, from: &AgentId, payload: &Value, kernel: &Kernel) -> bool {
+        chat::unread(agent_id, from, payload, kernel)
+    }
+
     /// A cancel of one of this chat's tasks: a pass is none, and the cancel of its
     /// request ends it through the request's settle.
     async fn on_cancel(
