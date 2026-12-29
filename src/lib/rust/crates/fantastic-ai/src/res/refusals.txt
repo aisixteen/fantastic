@@ -356,7 +356,7 @@ the file is not an object
 user said: {u}
 
 @@ fold.failed
-fold: the summary of rows {from}…{to} was {how} its {budget}-token budget after {retries} re-summarises — nothing folded
+{strategy}: the summary of rows {from}…{to} was {how} its {budget}-token budget after {retries} re-summarises — nothing folded
 
 @@ fold.cut_off_at
 cut off at

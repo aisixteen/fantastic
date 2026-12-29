@@ -31,6 +31,7 @@ use crate::folds::{
 };
 use crate::memory::MemoryStoreError;
 use crate::model_format::pass::{Pass, Pending};
+use crate::provider::ProviderError;
 use crate::row::{values, AsRow};
 use fantastic_bundle::{py_split_whitespace, py_splitlines, py_strip};
 use serde_json::{json, Value};
@@ -41,8 +42,8 @@ use std::sync::OnceLock;
 // `crate::strategies::fold::…` path keeps working.
 pub use crate::constants::{FOLD_RUN, INDEX_USER_CHARS, KEEP_TAIL, MAX_TITLE};
 
-/// WHAT A FOLD'S SUMMARY IS ASKED WITH (#1401): the chat's own request, with one ask at
-/// its end, and the chat's settings for it.
+/// WHAT A COMPACTION'S SUMMARY IS ASKED WITH (#1401, #1319): the chat's own request, with
+/// one ask at its end, and the chat's settings for it. `fold` and `compact` ask alike.
 #[derive(Clone, Copy)]
 pub(crate) struct Asking<'a> {
     /// The messages the chat's request opens with before its body: the system block, then
@@ -54,6 +55,8 @@ pub(crate) struct Asking<'a> {
     pub(crate) tokens: i64,
     /// Re-summarises after the first answer: the record's `summary_retries`.
     pub(crate) retries: usize,
+    /// The most images the chat's model takes in one request ([`crate::images::most`]).
+    pub(crate) images: Option<i64>,
 }
 
 impl Asking<'static> {
@@ -65,6 +68,7 @@ impl Asking<'static> {
             marks: None,
             tokens: crate::constants::SUMMARY_BUDGET,
             retries: crate::constants::SUMMARY_RETRIES as usize,
+            images: None,
         }
     }
 }
@@ -80,6 +84,7 @@ impl<'a> Asking<'a> {
                 .map(|(_, primer)| primer),
             tokens: crate::context::summary_tokens(meta),
             retries: crate::context::summary_retries(meta),
+            images: crate::images::most(meta),
         }
     }
 }
@@ -465,7 +470,7 @@ pub fn summary_title(text: &str) -> String {
 
 /// The body of a summary written without a title line: its non-empty lines —
 /// `None` when it is no summary (empty, or still opening a think block).
-fn body_only(text: &str) -> Option<String> {
+pub(super) fn body_only(text: &str) -> Option<String> {
     let lines: Vec<&str> = py_splitlines(text)
         .into_iter()
         .map(py_strip)
@@ -477,21 +482,234 @@ fn body_only(text: &str) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// `(title, body, degraded)`. THE CHAT ITSELF IS ASKED (#1401): the request is the chat's
-/// own (`asking.head`, then `body`, every message as its pass sends it, cache marks
-/// included), with ONE ask at its end that names the stretch by the first words of its
-/// first and last message; nothing of the conversation is retold or cut. A request the
-/// provider's window cannot hold loses messages from its END, never one of the stretch
-/// ([`Pass::side_room`]); a stretch that is itself over the window is asked as it is, and
-/// a provider that refuses it leaves the fold degraded, as any summary that failed. The ask and its answer are no rows and are never read as calls
+/// The texts a summary is asked with: the ask, the re-ask after one over its budget, the
+/// re-ask after one cut off at it.
+pub(crate) struct Words {
+    ask: &'static str,
+    over: &'static str,
+    cut: &'static str,
+}
+
+/// A summary with its title line.
+pub(crate) const TITLED: Words = Words {
+    ask: FOLD_PROMPT,
+    over: RESUMMARIZE,
+    cut: RESUMMARIZE_CUT,
+};
+
+/// A summary whose title is written already.
+const UNTITLED: Words = Words {
+    ask: FOLD_BODY_PROMPT,
+    over: RESUMMARIZE_BODY,
+    cut: RESUMMARIZE_BODY_CUT,
+};
+
+/// The part of a request a summary is about.
+pub(crate) struct Stretch {
+    /// Its first and its last message in the request.
+    pub(crate) first: usize,
+    pub(crate) last: usize,
+    /// The first and the last stored row it covers, for the failure's text.
+    pub(crate) rows: (i64, i64),
+    /// The strategy that asks, for the failure's text.
+    pub(crate) by: &'static str,
+}
+
+/// Why a summary was not written.
+#[derive(Debug)]
+pub(crate) enum Unwritten {
+    /// The request for it failed.
+    Failed(Box<ProviderError>),
+    /// Over its budget, or cut off at it, after every re-summarise; and why the last
+    /// re-ask failed, when it did.
+    Unfit(FoldSummaryError, Option<Box<ProviderError>>),
+    /// Its task answer has not come yet (#795).
+    Pending,
+}
+
+impl From<Pending> for Unwritten {
+    fn from(_: Pending) -> Self {
+        Self::Pending
+    }
+}
+
+/// The ask for a summary of `request[first..=last]`, `after` messages before it.
+fn ask_of(
+    pass: &Pass,
+    asking: &Asking<'_>,
+    words: &Words,
+    request: &[Value],
+    (first, last): (usize, usize),
+    after: usize,
+) -> Value {
+    let text = filled(
+        words.ask.trim_end(),
+        &[
+            ("budget", asking.tokens.to_string().as_str()),
+            ("from", opening(pass, &request[first]).as_str()),
+            ("to", opening(pass, &request[last]).as_str()),
+            ("after", after.to_string().as_str()),
+        ],
+    );
+    json!({"role": "user", "content": text})
+}
+
+/// Where a stretch of `request` that begins at `first` has to end for the request, the ask
+/// and the answer's room to fit the provider's window: at `most` or as far before it as
+/// needed, never before `least`. At `most` where the window is not known.
+pub(crate) fn askable(
+    pass: &Pass,
+    asking: &Asking<'_>,
+    words: &Words,
+    request: &[Value],
+    first: usize,
+    (least, most): (usize, usize),
+) -> usize {
+    let Some(room) = pass.side_room(asking.tokens) else {
+        return most;
+    };
+    let mut end = most;
+    let mut used = pass.tokens_all(&request[..end]);
+    while end > least {
+        let ask = ask_of(pass, asking, words, request, (first, end - 1), 0);
+        if used + pass.tokens(&ask) <= room {
+            break;
+        }
+        end -= 1;
+        used -= pass.tokens(&request[end]);
+    }
+    end
+}
+
+/// THE ONE WAY A COMPACTION ASKS FOR A SUMMARY (#1401, #1319). THE CHAT ITSELF IS ASKED:
+/// `request` is the chat's own (every message as its pass sends it, cache marks included),
+/// with ONE ask at its end that names the stretch by the first words of its first and last
+/// message; nothing of the conversation is retold or cut. A request the provider's window
+/// cannot hold ([`Pass::side_room`]), or with more images than the model takes, loses
+/// messages from its END, never one of the stretch; a stretch that is itself over the
+/// window is asked as it is, and one with too many images shows its older ones as
+/// placeholders. The ask and its answer are no rows and are never read as calls
 /// ([`Pass::aside`]).
 ///
 /// The model is told the budget (`asking.tokens`);
 /// the call's `max_tokens` is the budget plus the room for thinking
 /// ([`Pass::side_bound`]: a reasoning model's thought counts against it). An answer OVER the budget, or CUT OFF by
 /// it, is asked again IN THE SAME REQUEST, after that answer, telling the model the
-/// numbers — up to `asking.retries` times; then [`FoldSummaryError`], never a truncated
-/// summary and never a silent unfolded span.
+/// numbers — up to `asking.retries` times; then [`Unwritten::Unfit`], never a truncated
+/// summary.
+///
+/// The text may be empty: the model answered nothing.
+///
+/// # Errors
+/// [`Unwritten`].
+pub(crate) fn ask_summary(
+    pass: &Pass,
+    asking: &Asking<'_>,
+    words: &Words,
+    request: &[Value],
+    stretch: &Stretch,
+) -> Result<String, Unwritten> {
+    let budget = asking.tokens;
+    let (first, last) = (stretch.first, stretch.last);
+    let asked = |after: usize| ask_of(pass, asking, words, request, (first, last), after);
+    // WHAT THE WINDOW HOLDS: the request loses its newest messages, after the stretch,
+    // until the ask and the answer's room fit; the count is fixed here, so every
+    // re-summarise extends the same request
+    let mut keep = request.len();
+    if let Some(room) = pass.side_room(budget) {
+        let ask_tokens = pass.tokens(&asked(keep - 1 - last));
+        let mut used = pass.tokens_all(request) + ask_tokens;
+        while keep > last + 1 && used > room {
+            keep -= 1;
+            used -= pass.tokens(&request[keep]);
+        }
+    }
+    let too_many = |ms: &[Value]| asking.images.is_some_and(|n| crate::images::count(ms) > n);
+    while keep > last + 1 && too_many(&request[..keep]) {
+        keep -= 1;
+    }
+    let mut sent: Vec<Value> = request[..keep].to_vec();
+    if too_many(&sent) {
+        crate::machine::anchor_old_images(&mut sent);
+    }
+    if let Some(primer) = asking.marks {
+        crate::caching::mark(&mut sent, primer);
+    }
+    let ask = |said: &[Value]| -> Result<Result<(String, bool), ProviderError>, Pending> {
+        let all: Vec<Value> = sent.iter().chain(said).cloned().collect();
+        let bound = pass.side_bound(&all, budget);
+        Ok(pass.aside(&sent, said, Some(bound))?.map(|done| {
+            let cut = done.report.stop_reason.as_deref() == Some("max_tokens");
+            (py_strip(&done.text).to_string(), cut)
+        }))
+    };
+    let says = |role: &str, text: &str| json!({"role": role, "content": text});
+    let mut said = vec![asked(keep - 1 - last)];
+    let (mut text, mut cut) = ask(&said)?.map_err(|e| Unwritten::Failed(Box::new(e)))?;
+    if text.is_empty() {
+        return Ok(text);
+    }
+    said.push(says("assistant", &text));
+    let mut got = estimate_one(&json!({"role": "user", "content": text}));
+    let mut retries = 0usize;
+    let mut failed: Option<Box<ProviderError>> = None;
+    // ONLY A SUMMARY THAT IS TOO LONG OR CUT OFF IS ASKED AGAIN (#1401): one that leaves
+    // out a name is taken
+    while cut || got > budget {
+        if retries == asking.retries {
+            let why = crate::REFUSALS.render(
+                "fold.failed",
+                &[
+                    ("strategy", stretch.by),
+                    ("from", &stretch.rows.0.to_string()),
+                    ("to", &stretch.rows.1.to_string()),
+                    (
+                        "how",
+                        &if cut {
+                            crate::REFUSALS.text("fold.cut_off_at").to_string()
+                        } else {
+                            format!("~{got} tokens, over")
+                        },
+                    ),
+                    ("budget", &budget.to_string()),
+                    ("retries", &asking.retries.to_string()),
+                ],
+            );
+            return Err(Unwritten::Unfit(FoldSummaryError(why), failed));
+        }
+        retries += 1;
+        let tell = if cut {
+            words.cut.replace("{budget}", &budget.to_string())
+        } else {
+            words
+                .over
+                .replace("{got}", &got.to_string())
+                .replace("{budget}", &budget.to_string())
+        };
+        // THE RE-ASK FOLLOWS THE ANSWER IT IS ABOUT, in the same request
+        said.push(says("user", tell.trim_end()));
+        // a failed re-ask reads as an empty text
+        let (again, again_cut);
+        ((again, again_cut), failed) = match ask(&said)? {
+            Ok(answer) => (answer, None),
+            Err(e) => (Default::default(), Some(Box::new(e))),
+        };
+        cut = again_cut;
+        if again.is_empty() {
+            // an ask that got no text is not left standing: the next one takes its place
+            said.pop();
+        } else {
+            said.push(says("assistant", &again));
+            text = again;
+        }
+        got = estimate_one(&json!({"role": "user", "content": text}));
+    }
+    Ok(text)
+}
+
+/// `(title, body, degraded)` of a fold, asked as every compaction's summary is
+/// ([`ask_summary`]) over the chat's request: `asking.head`, then `body`. A request that
+/// failed, or an answer that says nothing, leaves the fold degraded.
 ///
 /// `line`: the stretch's latest `line_summary` (#709). Given, it IS the title and
 /// the summariser writes only the body ([`FOLD_BODY_PROMPT`]); absent, the summariser
@@ -512,12 +730,7 @@ pub(crate) fn summarize<R: AsRow>(
         let t = titles_of(rows, chain);
         Ok((line.map_or_else(|| cut_title(&t), str::to_string), t, true))
     };
-    let (prompt, resummarize, resummarize_cut) = if line.is_some() {
-        (FOLD_BODY_PROMPT, RESUMMARIZE_BODY, RESUMMARIZE_BODY_CUT)
-    } else {
-        (FOLD_PROMPT, RESUMMARIZE, RESUMMARIZE_CUT)
-    };
-    let budget = asking.tokens;
+    let words = if line.is_some() { &UNTITLED } else { &TITLED };
     let ids: BTreeSet<i64> = chain
         .iter()
         .filter_map(|&i| row_id(rows[i].stored()))
@@ -535,105 +748,21 @@ pub(crate) fn summarize<R: AsRow>(
     ) else {
         return degraded();
     };
-    let (from, to) = (
-        opening(pass, &request[first]),
-        opening(pass, &request[last]),
-    );
-    let budget_text = budget.to_string();
-    let asked = |after: usize| {
-        let after = after.to_string();
-        let text = filled(
-            prompt.trim_end(),
-            &[
-                ("budget", budget_text.as_str()),
-                ("from", from.as_str()),
-                ("to", to.as_str()),
-                ("after", after.as_str()),
-            ],
-        );
-        json!({"role": "user", "content": text})
+    let stretch = Stretch {
+        first,
+        last,
+        rows: (
+            ids.first().copied().unwrap_or(0),
+            ids.last().copied().unwrap_or(0),
+        ),
+        by: "fold",
     };
-    // WHAT THE WINDOW HOLDS: the request loses its newest messages, after the stretch,
-    // until the ask and the answer's room fit; the count is fixed here, so every
-    // re-summarise extends the same request
-    let mut keep = request.len();
-    if let Some(room) = pass.side_room(budget) {
-        let ask_tokens = pass.tokens(&asked(keep - 1 - last));
-        let mut used = pass.tokens_all(&request) + ask_tokens;
-        while keep > last + 1 && used > room {
-            keep -= 1;
-            used -= pass.tokens(&request[keep]);
-        }
-    }
-    let mut sent: Vec<Value> = request[..keep].to_vec();
-    if let Some(primer) = asking.marks {
-        crate::caching::mark(&mut sent, primer);
-    }
-    let ask = |said: &[Value]| -> Result<(String, bool), Pending> {
-        let all: Vec<Value> = sent.iter().chain(said).cloned().collect();
-        let bound = pass.side_bound(&all, budget);
-        // a failed request reads as an empty text, as every summary's
-        let (text, cut) = pass
-            .aside(&sent, said, Some(bound))?
-            .map(|done| {
-                let cut = done.report.stop_reason.as_deref() == Some("max_tokens");
-                (done.text, cut)
-            })
-            .unwrap_or_default();
-        Ok((py_strip(&text).to_string(), cut))
+    let text = match ask_summary(pass, asking, words, &request, &stretch) {
+        Ok(text) => text,
+        Err(Unwritten::Failed(_)) => return degraded(),
+        Err(Unwritten::Unfit(e, _)) => return Err(FoldFail::Summary(e)),
+        Err(Unwritten::Pending) => return Err(FoldFail::Pending),
     };
-    let says = |role: &str, text: &str| json!({"role": role, "content": text});
-    let mut said = vec![asked(keep - 1 - last)];
-    let (mut text, mut cut) = ask(&said)?;
-    if text.is_empty() {
-        return degraded();
-    }
-    said.push(says("assistant", &text));
-    let mut got = estimate_one(&json!({"role": "user", "content": text}));
-    let mut retries = 0usize;
-    // ONLY A SUMMARY THAT IS TOO LONG OR CUT OFF IS ASKED AGAIN (#1401): one that leaves
-    // out a name is taken, the mechanical index beside it still names it
-    while cut || got > budget {
-        if retries == asking.retries {
-            return Err(FoldFail::Summary(FoldSummaryError(crate::REFUSALS.render(
-                "fold.failed",
-                &[
-                    ("from", &ids.first().copied().unwrap_or(0).to_string()),
-                    ("to", &ids.last().copied().unwrap_or(0).to_string()),
-                    (
-                        "how",
-                        &if cut {
-                            crate::REFUSALS.text("fold.cut_off_at").to_string()
-                        } else {
-                            format!("~{got} tokens, over")
-                        },
-                    ),
-                    ("budget", &budget.to_string()),
-                    ("retries", &asking.retries.to_string()),
-                ],
-            ))));
-        }
-        retries += 1;
-        let tell = if cut {
-            resummarize_cut.replace("{budget}", &budget.to_string())
-        } else {
-            resummarize
-                .replace("{got}", &got.to_string())
-                .replace("{budget}", &budget.to_string())
-        };
-        // THE RE-ASK FOLLOWS THE ANSWER IT IS ABOUT, in the same request
-        said.push(says("user", tell.trim_end()));
-        let (again, again_cut) = ask(&said)?;
-        cut = again_cut;
-        if again.is_empty() {
-            // an ask that got no text is not left standing: the next one takes its place
-            said.pop();
-        } else {
-            said.push(says("assistant", &again));
-            text = again;
-        }
-        got = estimate_one(&json!({"role": "user", "content": text}));
-    }
     match line {
         Some(title) => match body_only(&text) {
             None => degraded(),
@@ -903,7 +1032,7 @@ pub fn fold(body: &[Value], ctx: &ProjectionCtx<'_>) -> Result<Projection, FoldF
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::{Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream};
+    use crate::provider::{Provider, ProviderEvent, ProviderReport, ProviderStream};
     use async_trait::async_trait;
     use std::sync::{Arc, Mutex};
 

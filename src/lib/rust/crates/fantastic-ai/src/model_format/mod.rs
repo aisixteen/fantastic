@@ -53,6 +53,7 @@ mod tests_texts;
 mod tests_trace;
 
 /// The id of the dialect of a model no declaration names: our own form.
+#[cfg(test)]
 pub(crate) const DEFAULT: &str = crate::dialect::DEFAULT_ID;
 
 /// The dialect the chat `me` reads and writes, by its record and the model last named to it.

@@ -1440,7 +1440,7 @@ async fn task_rows_carry_mode() {
     assert_eq!(task[0]["cache_read"], json!(100));
     assert!(rows.iter().any(|r| r["mode"] == json!("pass")), "{rows:?}");
 
-    // outside a pass: the fold summarizer on a verb's pass
+    // outside a pass: a summary on a verb's pass
     let before = traces(&kernel, &a).await;
     p.push(vec![Step::says("SUMMARY").reports(rep(
         40,
@@ -1449,14 +1449,12 @@ async fn task_rows_carry_mode() {
         Some(2),
     ))]);
     let state = crate::state::state_for(&kernel, &a);
-    let msgs = vec![json!({"role": "user", "id": 1, "content": "go"})];
     let summary = as_agent(a.clone(), async {
         let pass = Pass::new(Arc::clone(&p) as Arc<dyn Provider>, &a, &state, &kernel).await;
         crate::model_format::pass::settled(&pass, Some(&kernel), |p| {
-            crate::strategies::summarize(p, &msgs, None)
+            crate::strategies::summarize_reply(p, "go")
         })
         .await
-        .0
     })
     .await;
     assert_eq!(summary, "SUMMARY");

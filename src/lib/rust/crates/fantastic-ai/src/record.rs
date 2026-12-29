@@ -102,10 +102,10 @@ pub struct AiRecord {
     /// Tokens of the window held back for the model's reply.
     #[schemars(range(min = 0), default = "default_output_reserve")]
     pub output_reserve: Option<i64>,
-    /// Tokens a fold's summary may take; the summary is asked for in that many and one over it is asked again.
+    /// Tokens a compaction's summary (`compact`, `fold`) may take; the summary is asked for in that many and one over it is asked again.
     #[schemars(range(min = 64), default = "default_summary_tokens")]
     pub summary_tokens: Option<i64>,
-    /// How many times a fold's summary that is over `summary_tokens` is asked again, shorter, before the pass fails; 0 = never.
+    /// How many times a compaction's summary that is over `summary_tokens` is asked again, shorter, before the pass fails; 0 = never.
     #[schemars(range(min = 0), default = "default_summary_retries")]
     pub summary_retries: Option<i64>,
     /// Percent of the budget (the window minus `output_reserve`) at which the conversation is compacted; a compaction brings it down to about three quarters of that.

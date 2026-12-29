@@ -13,11 +13,10 @@ pub mod fold;
 pub mod strip;
 
 use crate::constants::NOTICE_ENVELOPE_RESERVE;
-use crate::model_format::map::{told, Shown};
 use crate::model_format::pass::{Pass, Pending};
 use crate::provider::ProviderError;
-use fantastic_bundle::py_strip;
 use fantastic_kernel::{AgentId, Kernel};
+use fold::Unwritten;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -69,7 +68,7 @@ pub struct ProjectionCtx<'a> {
     /// `fold_threshold`. The fold strategy folds by tokens only past it, so a projection
     /// that fired for its images alone folds nothing.
     pub fold_over: i64,
-    /// What `fold` asks a summary with: the chat's own request and its settings.
+    /// What a summary is asked with: the chat's own request and its settings.
     pub(crate) asking: fold::Asking<'a>,
 }
 
@@ -100,92 +99,43 @@ pub fn recent_split(body: &[Value], recent_n: usize) -> (Vec<Value>, Vec<Value>)
     (body[..start].to_vec(), body[start..].to_vec())
 }
 
-/// THE ONE SUMMARIZER.
+/// A LARGE REPLY'S OWN SUMMARY, asked before the reply's first send ([`crate::agent_loop`]):
+/// `text`, its ask and its body, in a plain text completion of its own. No chat request
+/// holds the reply yet; a compaction's summary is asked in the chat's ([`fold::ask_summary`]).
 ///
-/// A plain text completion (no tools; providers stream raw text) over the span
-/// rendered as `role: content` lines, wrapped in the summarizer system block.
-/// Every side call in this crate goes through it, `fold` included. It is a TASK
-/// PASS (#766): the messages are rendered for the pass's model type, and the
-/// answer is plain text, never parsed.
-///
-/// `max_tokens` bounds the output (a fold summary's budget); the second value
-/// says whether the provider stopped AT that bound (`stop_reason ==
-/// "max_tokens"`), so a cut-off summary is never kept as if it were whole.
-///
-/// NO INPUT CUT. A REASONING MODEL THINKS OUT LOUD HERE TOO: unstripped,
-/// model-written folds carry titles beginning `<think>The user wants me to
-/// summarize…`. Side calls strip like the main pass.
-///
-/// The answer is READ FROM THE PASS'S BOOK (#795): [`Pending`] when it has not come yet. A
-/// failed request reads as an empty text; [`summary_of`] keeps why.
-pub(crate) fn summarize(
-    pass: &Pass,
-    msgs: &[Value],
-    max_tokens: Option<i64>,
-) -> Result<(String, bool), Pending> {
-    Ok(summary_of(pass, msgs, max_tokens)?.unwrap_or_default())
-}
-
-/// [`summarize`], a failed request as the inner error.
-fn summary_of(
-    pass: &Pass,
-    msgs: &[Value],
-    max_tokens: Option<i64>,
-) -> Result<Result<(String, bool), ProviderError>, Pending> {
-    let rendered: String = msgs
-        .iter()
-        .map(|m| {
-            let role = match m.get("role") {
-                Some(r) => crate::helpers::shown(r),
-                None => "?".to_string(),
-            };
-            // a message in flight shows its pieces: their internal text (a folded block's
-            // marker with the summary the model kept), which the task pass maps for its type
-            let content = if m.get("pieces").is_some() {
-                crate::model_format::map::row(
-                    crate::model_format::of(crate::model_format::DEFAULT),
-                    &pass.own,
-                    &crate::model_format::map::pieces_of(m),
-                )
-            } else {
-                m.get("content")
-                    .map_or_else(String::new, crate::helpers::shown)
-            };
-            let content = neutral_calls(&content);
-            if Shown::of(m).holds_replies(&pass.own) {
-                format!("{role}: {}", told(pass.decl, &content))
-            } else {
-                format!("{role}: {content}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let prompt = vec![
+/// It is a TASK PASS (#766): the answer is plain text, never parsed, its thinking
+/// stripped. It is READ FROM THE PASS'S BOOK (#795): [`Pending`] when it has not come yet. A
+/// failed request reads as an empty text.
+pub(crate) fn summarize_reply(pass: &Pass, text: &str) -> Result<String, Pending> {
+    let prompt = [
         json!({"role": "system", "content":
             crate::REFUSALS.text("strategies.summarize")}),
-        json!({"role": "user", "content": rendered}),
+        json!({"role": "user", "content": format!("user: {}", neutral_calls(text))}),
     ];
-    Ok(pass.task(&prompt, max_tokens)?.map(|done| {
-        let cut = done.report.stop_reason.as_deref() == Some("max_tokens");
-        (done.text, cut)
-    }))
+    Ok(pass
+        .task(&prompt, None)?
+        .map(|done| done.text)
+        .unwrap_or_default())
 }
 
 /// `compact` (DEFAULT): keep the recent messages verbatim + an LLM summary of
-/// the overflow. The summary rides the artifact; the seam wraps it.
+/// the overflow, asked in the chat's own request ([`covered`]). The summary rides the
+/// artifact; the seam wraps it.
 ///
-/// `earlier`: the notice rows an earlier compaction stored. The new notice replaces them, so
-/// their summary goes into the new one: it is summarised with the overflow (#868).
+/// `earlier`: the notice rows an earlier compaction stored, the end of `asking.head`. The new
+/// notice replaces them, so their summary goes into the new one: it is summarised with the
+/// overflow (#868).
 ///
-/// The inner `Err`: the summary's request failed, or its answer says nothing. The pass fails
-/// with it, so no view that lost its earlier rows is stored (#1319).
+/// [`Unwritten`]: the summary's request failed, its answer says nothing, or it never fits its
+/// budget. The pass fails with it, so no view that lost its earlier rows is stored (#1319).
 pub(crate) fn compact(
     body: &[Value],
     earlier: &[Value],
     recent: usize,
     budget: i64,
     pass: &Pass,
-) -> Result<Result<Projection, ProviderError>, Pending> {
+    asking: &fold::Asking<'_>,
+) -> Result<Projection, Unwritten> {
     let size = |m: &Value| pass.tokens(m);
     let shaped = |body: Vec<Value>, summary: Option<String>| Projection {
         body,
@@ -193,11 +143,11 @@ pub(crate) fn compact(
         ..Projection::default()
     };
     let Some(first) = body.first() else {
-        return Ok(Ok(shaped(Vec::new(), None)));
+        return Ok(shaped(Vec::new(), None));
     };
     let (overflow, recent_messages) = recent_split(body, recent);
     if overflow.is_empty() && earlier.is_empty() && body.iter().map(size).sum::<i64>() <= budget {
-        return Ok(Ok(shaped(body.to_vec(), None)));
+        return Ok(shaped(body.to_vec(), None));
     }
     // PIN THE GOAL. The first message is the task framing, and it is the OLDEST — so it is
     // the first thing the overflow split takes. A summary is a lossy retelling; the one
@@ -219,18 +169,9 @@ pub(crate) fn compact(
     let summary = loop {
         // nothing but the goal stands before the kept rows, and it stays: nothing is dropped
         if from <= 1 && earlier.is_empty() {
-            return Ok(Ok(shaped(body.to_vec(), None)));
+            return Ok(shaped(body.to_vec(), None));
         }
-        let covered: Vec<Value> = earlier.iter().chain(&body[..from]).cloned().collect();
-        let summary = match summary_of(pass, &covered, None)? {
-            Ok((s, _cut)) => py_strip(&s).to_string(),
-            Err(e) => return Ok(Err(e)),
-        };
-        if summary.is_empty() {
-            return Ok(Err(ProviderError::raised(
-                crate::REFUSALS.text("strategies.no_summary"),
-            )));
-        }
+        let summary = covered(pass, asking, body, earlier, from)?;
         let fits_from = kept_from(size(&json!({"role": "user", "content": summary})));
         if fits_from <= from {
             break summary;
@@ -242,7 +183,70 @@ pub(crate) fn compact(
     if from > 0 {
         kept.insert(0, first.clone());
     }
-    Ok(Ok(shaped(kept, Some(summary))))
+    Ok(shaped(kept, Some(summary)))
+}
+
+/// THE SUMMARY OF `earlier` AND `body[..from]`, asked at the end of the chat's own request
+/// ([`fold::ask_summary`]).
+///
+/// ROWS THE WINDOW CANNOT HOLD BESIDE THE ASK (a smaller window, many large arrivals at
+/// once) are summarised IN PARTS, oldest first: as many as fit, then the rest in the request
+/// the chat would send after that compaction (its notice, the goal, the rows not yet
+/// covered), and so on. A single message over the window is asked as it is: the provider's
+/// refusal is the pass's error.
+fn covered(
+    pass: &Pass,
+    asking: &fold::Asking<'_>,
+    body: &[Value],
+    earlier: &[Value],
+    from: usize,
+) -> Result<String, Unwritten> {
+    let system = &asking.head[..asking.head.len() - earlier.len()];
+    let mut notice = earlier.to_vec();
+    // the rows before it are in `notice`
+    let mut at = 0usize;
+    loop {
+        let goal = &body[..at.min(1)];
+        let request: Vec<Value> = [system, &notice, goal, &body[at..]].concat();
+        // where `body[at]` stands; a part takes at least one row that is not the goal
+        let opens = system.len() + notice.len() + goal.len();
+        let least = (at + 1).max(2).min(from);
+        let end = fold::askable(
+            pass,
+            asking,
+            &fold::TITLED,
+            &request,
+            system.len(),
+            (opens + least - at, opens + from - at),
+        );
+        let to = at + end - opens;
+        let part = if to > at { &body[at..to] } else { earlier };
+        let id = |m: Option<&Value>| m.and_then(crate::folds::row_id).unwrap_or(0);
+        let stretch = fold::Stretch {
+            first: system.len(),
+            last: end - 1,
+            rows: (id(part.first()), id(part.last())),
+            by: "compact",
+        };
+        let text = fold::ask_summary(pass, asking, &fold::TITLED, &request, &stretch)?;
+        if fold::body_only(&text).is_none() {
+            return Err(Unwritten::Failed(Box::new(ProviderError::raised(
+                crate::REFUSALS.text("strategies.no_summary"),
+            ))));
+        }
+        if to == from {
+            return Ok(text);
+        }
+        notice = vec![crate::machine::context_notice(
+            "compact",
+            Some(&text),
+            false,
+            to - 1,
+            0,
+            0,
+        )];
+        at = to;
+    }
 }
 
 /// `truncate`: keep the first (task-framing) message + the recent messages, drop the
@@ -292,7 +296,7 @@ pub fn is_known_strategy(name: &str) -> bool {
 }
 
 /// `text` with every call of ours written as a neutral line (`[call send → notes: read]`):
-/// a summary excerpt carries no call syntax of any form, so a task pass never mixes forms
+/// a reply put to its summary carries no call syntax of any form, so a task pass never mixes forms
 /// (owner, 2026-12-03).
 fn neutral_calls(text: &str) -> String {
     let g = crate::grammar::Grammar::shipped();

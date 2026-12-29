@@ -76,6 +76,21 @@ impl From<MemoryStoreError> for ProjectFail {
     }
 }
 
+impl From<crate::strategies::fold::Unwritten> for ProjectFail {
+    fn from(e: crate::strategies::fold::Unwritten) -> Self {
+        use crate::strategies::fold::Unwritten;
+        match e {
+            // the last re-ask failed: its failure is the pass's, as the first one's
+            Unwritten::Failed(e) | Unwritten::Unfit(_, Some(e)) => Self::Provider(*e),
+            // told as an empty summary is: an error row of the chat
+            Unwritten::Unfit(e, None) => {
+                Self::Provider(crate::provider::ProviderError::raised(e.0))
+            }
+            Unwritten::Pending => Self::Pending,
+        }
+    }
+}
+
 impl From<crate::strategies::fold::FoldFail> for ProjectFail {
     fn from(e: crate::strategies::fold::FoldFail) -> Self {
         match e {
@@ -356,16 +371,8 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
     // A NEW IMAGE PAST THE MODEL'S LIMIT IS A COMPACTION (#868, owner 2026-12-07): the images
     // the request would carry are counted; over the limit, the compaction runs as for a full
     // window and the older image rows become placeholders in it
-    let max_images = if crate::images::can(&meta, crate::images::NEEDS) {
-        crate::images::limits(&meta).max_images
-    } else {
-        None
-    };
-    let image_count: i64 = messages
-        .iter()
-        .filter_map(|m| m.get("images").and_then(Value::as_array))
-        .map(|a| a.len() as i64)
-        .sum();
+    let max_images = crate::images::most(&meta);
+    let image_count = crate::images::count(&messages);
     let images_over = max_images.is_some_and(|n| image_count > n);
     // THE CHAT'S OWN THRESHOLD (`fold_threshold`), read at every pass
     let marks = cfg_marks(&meta);
@@ -518,7 +525,7 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         "truncate" => truncate(&body, low, &size),
         "strip" => strip(&body, &pctx),
         "fold" => fold(&body, &pctx)?,
-        _ => compact(&body, &earlier, recent, low, pass)?.map_err(ProjectFail::Provider)?,
+        _ => compact(&body, &earlier, recent, low, pass, &pctx.asking)?,
     };
     // A STRATEGY THAT CHANGED NOTHING is no compaction (`strip` and `fold` act above the
     // trigger): the request goes as it is, with no notice and no view row. A summary is a

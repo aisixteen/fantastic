@@ -1771,6 +1771,24 @@ fn called_rows(n: i64) -> Vec<(i64, String)> {
         .collect()
 }
 
+/// The summary a compaction asks of `messages[first..]`, the chat's request.
+async fn summary_over(pass: &super::pass::Pass, messages: &[Value], first: usize) -> String {
+    use crate::strategies::fold::{ask_summary, Asking, Stretch, Unwritten, TITLED};
+    let stretch = Stretch {
+        first,
+        last: messages.len() - 1,
+        rows: (1, 1),
+        by: "compact",
+    };
+    crate::model_format::pass::settled(pass, None, |p| {
+        match ask_summary(p, &Asking::defaults(), &TITLED, messages, &stretch) {
+            Err(Unwritten::Pending) => Err(super::pass::Pending),
+            other => Ok(other.expect("a summary")),
+        }
+    })
+    .await
+}
+
 // K34
 /// A fold summary inside a pass is a task pass: it inserts, drops and evicts nothing,
 /// and the pass after it renders what it would have with no task pass.
@@ -1786,11 +1804,7 @@ async fn task_pass_leaves_cache() {
     let a = pass_view(&pass, &first);
     assert!(a.cold && a.rows == rows.len());
     let before = state.render_cache.stats();
-    let span: Vec<Value> = first[1..first.len() - 1].to_vec();
-    let (summary, _) = crate::model_format::pass::settled(&pass, None, |p| {
-        crate::strategies::summarize(p, &span, None)
-    })
-    .await;
+    let summary = summary_over(&pass, &first, 1).await;
     assert_eq!(summary, "TITLE\n\nthe summary");
     assert_eq!(provider.asked().len(), 1, "one task request");
     assert_eq!(
@@ -1812,11 +1826,11 @@ async fn task_pass_leaves_cache() {
     assert_eq!(b.messages, c.messages);
 }
 
-/// A SUMMARY PROMPT IS IN THE CHAT'S DIALECT (#1322): the calls of its rows are words, the
-/// replies are written as every request of the chat writes them, a proposed action as a value;
-/// what a person typed stays as it is.
+/// A SUMMARY'S REQUEST IS IN THE CHAT'S DIALECT (#1322, #1319): its calls, its replies and a
+/// proposed action are written as every request of the chat writes them; what a person typed
+/// stays as it is.
 #[tokio::test]
-async fn a_summary_prompt_holds_its_replies_in_the_chats_dialect() {
+async fn a_summarys_request_is_in_the_chats_dialect() {
     let call = crate::dialect::render_one(
         crate::grammar::Grammar::shipped(),
         &crate::dialect::Call {
@@ -1839,24 +1853,23 @@ async fn a_summary_prompt_holds_its_replies_in_the_chats_dialect() {
         let provider = Canned::new("the summary");
         let state = crate::state::BackendState::new();
         let pass = super::pass::Pass::typed_for_test(provider.clone(), state, id, Some("m"));
-        crate::model_format::pass::settled(&pass, None, |p| {
-            crate::strategies::summarize(p, &rows, None)
-        })
-        .await;
+        summary_over(&pass, &rows, 0).await;
+        let sent = provider.asked().remove(0);
+        let own = super::map::messages(pass.decl, &pass.own, &rows);
+        assert_eq!(&sent[..rows.len()], own.as_slice(), "{id}: the chat's own");
+        assert_eq!(sent.len(), rows.len() + 1, "{id}: one ask");
         let d = crate::dialect::by_id(id);
-        let reply = |v: &Value| match id {
+        let reply = match id {
             super::DEFAULT => v.to_string(),
-            _ => d.write(crate::dialect::Say::Reply(v)).unwrap(),
+            _ => d.write(crate::dialect::Say::Reply(&v)).unwrap(),
         };
-        assert_eq!(
-            provider.asked()[0][1]["content"],
-            format!(
-                "assistant: [call send → files: read]\nuser: {tag}\n{}\n{words}{}\nuser: {tag}\n{v}",
-                reply(&v),
-                reply(&act)
-            ),
+        let content = |i: usize| sent[i]["content"].as_str().unwrap();
+        assert_eq!(content(0), d.render_text(&call).unwrap(), "{id}");
+        assert!(
+            content(1).starts_with(&format!("{tag}\n{reply}\n{}", words.trim_end())),
             "{id}"
         );
+        assert_eq!(content(2), format!("{tag}\n{v}"), "{id}");
     }
 }
 

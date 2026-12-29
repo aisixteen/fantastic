@@ -20,10 +20,10 @@ Which of our own call forms a model with no native dialect is written in (#944).
 Tokens of the window held back for the model's reply.
 
 @@ record.AiRecord.summary_tokens
-Tokens a fold's summary may take; the summary is asked for in that many and one over it is asked again.
+Tokens a compaction's summary (`compact`, `fold`) may take; the summary is asked for in that many and one over it is asked again.
 
 @@ record.AiRecord.summary_retries
-How many times a fold's summary that is over `summary_tokens` is asked again, shorter, before the pass fails; 0 = never.
+How many times a compaction's summary that is over `summary_tokens` is asked again, shorter, before the pass fails; 0 = never.
 
 @@ record.AiRecord.fold_threshold
 Percent of the budget (the window minus `output_reserve`) at which the conversation is compacted; a compaction brings it down to about three quarters of that.
@@ -152,10 +152,10 @@ Tokens the model sees per pass.
 Tokens of the window held back for the model's reply.
 
 @@ record.ChatRecord.summary_tokens
-Tokens a fold's summary may take; the summary is asked for in that many and one over it is asked again.
+Tokens a compaction's summary (`compact`, `fold`) may take; the summary is asked for in that many and one over it is asked again.
 
 @@ record.ChatRecord.summary_retries
-How many times a fold's summary that is over `summary_tokens` is asked again, shorter, before the pass fails; 0 = never.
+How many times a compaction's summary that is over `summary_tokens` is asked again, shorter, before the pass fails; 0 = never.
 
 @@ record.ChatRecord.fold_threshold
 Percent of the budget (the window minus `output_reserve`) at which the conversation is compacted; a compaction brings it down to about three quarters of that.

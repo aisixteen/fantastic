@@ -60,9 +60,9 @@ pub fn budget(meta: &Map<String, Value>, model_window: i64) -> i64 {
     (resolve_context_window(meta, model_window) - output_reserve(meta)).max(BUDGET_FLOOR)
 }
 
-/// A fold summary's budget, in tokens: the record's `summary_tokens` (its declared
+/// A compaction summary's budget, in tokens: the record's `summary_tokens` (its declared
 /// minimum and default are the record's, see [`crate::record::AiRecord`]). Read at every
-/// fold, so an edit applies to a living chat.
+/// compaction, so an edit applies to a living chat.
 pub fn summary_tokens(meta: &Map<String, Value>) -> i64 {
     crate::record::ai::RECORD
         .get(meta, "summary_tokens")
@@ -70,7 +70,7 @@ pub fn summary_tokens(meta: &Map<String, Value>) -> i64 {
         .expect("summary_tokens declares its default")
 }
 
-/// How many times a fold summary over its budget is asked again: the record's
+/// How many times a compaction's summary over its budget is asked again: the record's
 /// `summary_retries` (its declared range and default are the record's).
 pub fn summary_retries(meta: &Map<String, Value>) -> usize {
     crate::record::ai::RECORD
