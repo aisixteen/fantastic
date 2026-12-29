@@ -260,7 +260,8 @@ your user, until the container is removed. Proxy variables are not passed. `HOME
 
 - **The model key** is in the program's environment, and so in each kernel's. An agent that a
   model drives is seeded with the names it needs (`inherit_env: ["PATH", "HOME"]`), never with
-  `["*"]`: a unit in `src/suite.rs` reads the sources for it.
+  `["*"]`. One that a model makes gets the same two: the model's `create` line names its bundles
+  and forces the field. A unit in `src/suite.rs` reads the sources for both.
 - **A model server** has to be reachable from the container, whose `127.0.0.1` is its own: a
   server that listens only on this machine's loopback is not reached.
 - **`VLLM_API_KEY_FILE`** names a file the container does not have: use `VLLM_API_KEY`.

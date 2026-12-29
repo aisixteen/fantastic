@@ -5,11 +5,12 @@
 //! an agent at runtime, create it under itself, and call its verb as a new tool.
 //!
 //! THE FIXTURE. Nothing that computes a digest: the AI holds `reflect` on the root, a
-//! `create` line on ITSELF (every bundle: the agent the model makes has no id yet), a file
-//! agent `bundles` serving the kernel's `.fantastic/bundles/` folder (where the model
-//! writes its program), and the human (`user`). No exec, no `*` on the root. The task is
-//! the plain need — a verb that computes a SHA-256 hex digest, which no agent has — and a
-//! token minted at test time, so the digest cannot be known without running code.
+//! `create` line on ITSELF ([`own_line`]: any id, as the agent the model makes has none
+//! yet, of the one bundle a program lives in), a file agent `bundles` serving the kernel's
+//! `.fantastic/bundles/` folder (where the model writes its program), and the human
+//! (`user`). No exec, no `*` on the root. The task is the plain need — a verb that computes
+//! a SHA-256 hex digest, which no agent has — and a token minted at test time, so the
+//! digest cannot be known without running code.
 //!
 //! THE ROUTE the twin scripts: write a Python program (`agent.py` and the reference
 //! helper) into a folder through `bundles`, `create_agent` of a `py_agent` UNDER itself
@@ -537,6 +538,16 @@ fn rows_of_value(v: &Value) -> Vec<Value> {
     v["rows"].as_array().cloned().unwrap_or_default()
 }
 
+/// The AI's `create` line on itself: a py_agent of any id (the agent the model will make has no
+/// name yet, O15), every field its own but the environment. That is forced: the program gets
+/// `PATH` and `HOME`, never the run's key, whatever the model names (#1286).
+fn own_line() -> Value {
+    lines::create(
+        &["*"],
+        json!({"py_agent.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]}}),
+    )
+}
+
 // ───────────────────────────── E160: the model's run ─────────────────────────────
 
 /// What a played E160 left.
@@ -629,10 +640,9 @@ async fn e160_steps(
         },
     )
     .await?;
-    // its `create` line on ITSELF names an id that exists only now: every bundle, as
-    // the agent the model will make has no name yet (O15)
+    // its `create` line on ITSELF names an id that exists only now
     let mut own = Map::new();
-    own.insert(AID.into(), lines::create_any());
+    own.insert(AID.into(), own_line());
     add_lines(k, AID, &own).await?;
     // SIBLINGS: the human's own line on the AI
     let mut human = Map::new();
@@ -870,12 +880,8 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     can.insert(lines::ROOT.into(), lines::call(&["reflect"]));
     can.insert(BUNDLES.into(), lines::all());
     can.insert(PROV.into(), provider());
-    // its `create` line on ITSELF: a py_agent, every field (the agent has no id yet);
-    // written once the AI exists
-    let own = (
-        AID,
-        lines::create(&["*"], json!({"py_agent.tools": {"*": "*"}})),
-    );
+    // its `create` line on ITSELF, the one E160's AI holds; written once the AI exists
+    let own = (AID, own_line());
     let files = program_files(env)?;
     let py = crate::pyexec::python()?.display().to_string();
     let script: Vec<String> = vec![
@@ -1211,6 +1217,15 @@ mod tests {
         assert!(!stars(
             &json!({"create": {"who": ["x"], "what": {"b": {"*": "*"}}}})
         ));
+    }
+
+    /// The line names one bundle, and with it the environment of the agent the model makes.
+    #[test]
+    fn the_ais_line_forces_the_new_agents_environment() {
+        assert_eq!(
+            own_line()["create"]["what"],
+            json!({"py_agent.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]}})
+        );
     }
 
     #[test]

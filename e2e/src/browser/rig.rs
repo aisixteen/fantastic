@@ -195,12 +195,21 @@ pub const CANVAS_VERBS: [&str; 10] = [
 /// The lines a canvas probe's AI holds on the canvas and its work folder: the canvas verbs above
 /// with the creates it allows, and the folder's bridge. None on an agent seeded beside the AI:
 /// a probe names those in its own `lines`.
+///
+/// The creates are the cells these probes ask for: a panel (`py_agent`), a program or a terminal
+/// (`exec_bridge`), a file view or the bridge its files are written through (`file_bridge`). The
+/// line forces the environment of the two that have one: `PATH` and `HOME`, so no agent the
+/// model makes holds the run's key (#1286).
 #[must_use]
 pub fn canvas_hand() -> Map<String, Value> {
     let mut m = Map::new();
     m.insert(
         CANVAS.to_string(),
-        json!({"call": CANVAS_VERBS, "create": {"who": ["*"], "what": "*"}}),
+        json!({"call": CANVAS_VERBS, "create": {"who": ["*"], "what": {
+            "file_bridge.tools": {"*": "*"},
+            "py_agent.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]},
+            "exec_bridge.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]},
+        }}}),
     );
     // the project's files as the main canvas holds them (its blueprint line): a child gets
     // no more than its parent holds
@@ -1931,6 +1940,15 @@ mod tests {
             "the line on the exec the probe hands the AI"
         );
         assert_eq!(chat["can"]["canvas_root"]["call"], json!(CANVAS_VERBS));
+        // what the AI may make, and the environment of what it makes (#1286)
+        assert_eq!(
+            chat["can"]["canvas_root"]["create"]["what"],
+            json!({
+                "file_bridge.tools": {"*": "*"},
+                "py_agent.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]},
+                "exec_bridge.tools": {"*": "*", "inherit_env": ["PATH", "HOME"]},
+            })
+        );
         assert!(
             chat["can"].get("exec").is_none(),
             "no line on an agent the probe did not hand it"
