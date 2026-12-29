@@ -235,9 +235,9 @@ pub(crate) struct Known {
     then: Vec<Box<dyn FnOnce() -> Boxed + Send>>,
 }
 
-/// THE CHAT KNOWS ITS QUESTIONS: `next` runs now, or, before its boot read them from its
-/// history, as a step of that boot once it did. Before that the chat cannot say which are open,
-/// nor whether a message answers one.
+/// THE CHAT KNOWS ITS QUESTIONS: `next` runs now, or, while the chat boots, as the last step of
+/// that boot. Before its boot read them from its history the chat cannot say which are open, nor
+/// whether a message answers one.
 pub(crate) async fn known<F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, next: F)
 where
     F: FnOnce() -> Fut + Send + 'static,
@@ -256,7 +256,7 @@ where
     next().await;
 }
 
-/// The boot read the questions, or ended refused with none read: what waited for them goes on.
+/// The boot ended, the questions read or its reading refused: what waited for them goes on.
 pub(crate) async fn now_known(agent_id: &AgentId, kernel: &Arc<Kernel>) {
     let then = {
         let state = state_for(kernel, agent_id);
@@ -502,7 +502,6 @@ fn page<R: Send + 'static>(
                     for (i, re) in open.iter().enumerate() {
                         publish(&k, &me, OPENED, *re, i + 1).await;
                     }
-                    now_known(&me, &k).await;
                     done(rec, Ok(())).await
                 }
             }

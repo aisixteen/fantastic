@@ -1408,6 +1408,7 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
                         crate::life::set_paused(&k5, &me5, paused);
                         crate::life::set_booting(&k5, &me5, false);
                         crate::life::wake(&k5, &me5);
+                        crate::asked::now_known(&me5, &k5).await;
                         settle.reply(Value::Null);
                     };
                     // THE NOTICE IS STORED BEFORE THE AGENT WAKES: one pass reads it with the

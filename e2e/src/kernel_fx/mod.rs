@@ -68,11 +68,17 @@ pub async fn passes_at_least(m: &Mock, n: usize, bound: Duration) -> Vec<Request
     m.passes()
 }
 
-/// Wait until each of `ids` is quiet (no task in `ps`, no pass in flight), bounded.
+/// Wait until each of `ids` is quiet (no task in `ps`, no pass in flight), bounded. A chat
+/// that still boots stores a message and runs nothing, which looks quiet: a chat answers
+/// `inquiries` at the end of its boot, the pass over what came meanwhile started.
 ///
 /// # Errors
 /// A transport failure.
 pub async fn idle(hk: &HostKernel, ids: &[&str], bound: Duration) -> Result<bool> {
+    for id in ids {
+        // an agent that is no chat has no such verb and refuses it at once
+        hk.send(id, json!({"type": "inquiries"})).await?;
+    }
     until(bound, || async { hk.quiet(ids).await }).await
 }
 
