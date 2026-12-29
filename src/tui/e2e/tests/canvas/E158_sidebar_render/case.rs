@@ -23,8 +23,10 @@ use fantastic_e2e::mocks::{newest_message, Plan};
 use fantastic_e2e::ui::{Ui, Q};
 use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::value::truthy;
+use fantastic_e2e::ws::{Next, WsWatcher};
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
+use std::time::{Duration, Instant};
 
 /// Its registry entry (#926): the runs it is in.
 const TEST: &str = "E158_sidebar_render";
@@ -629,6 +631,43 @@ async fn by_key(pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: 
     Ok(())
 }
 
+/// What the files agent itself lists at its root now, its paths: read beside the page's rows, it says whether a row
+/// the page lacks is one the agent lacks too. A refusal or an error is told, never a failure of the check.
+async fn listed(rig: &Rig) -> Value {
+    match rig.cell_call("files", json!({"type": "list"})).await {
+        Ok(v) => match v["files"].as_array() {
+            Some(all) => all.iter().map(|f| f["path"].clone()).collect(),
+            None => v,
+        },
+        Err(e) => json!({"error": e.to_string()}),
+    }
+}
+
+/// The files agent's `changed` events for `path` that `watch` holds unread, in their order (`{path, kind}`); why there
+/// are none to read when the watch never came up.
+async fn told_of(watch: Result<WsWatcher>, path: &str) -> Value {
+    let mut w = match watch {
+        Ok(w) => w,
+        Err(e) => return json!({"error": e.to_string()}),
+    };
+    let mut got = Vec::new();
+    // they came while the checks waited: a quiet moment is the end of them (the bound is for an agent that never is)
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        match w.next_event(Duration::from_millis(200)).await {
+            Next::Event(ev) if ev["type"] == "changed" && ev["path"] == path => got.push(json!({"path": ev["path"], "kind": ev["kind"]})),
+            Next::Event(_) => {}
+            Next::Quiet => break,
+            Next::Closed => {
+                got.push(json!("the watch's socket closed"));
+                break;
+            }
+        }
+    }
+    w.close().await;
+    json!(got)
+}
+
 /// Part 10: a chat that holds `update` of the files agent's `root` and `allow` changes what it
 /// serves (`update_agent`), as a lead does, while the page is open, the Files switch on and `docs`
 /// open: the list shows the new folder and follows it, with no reload; a folder outside the work
@@ -666,14 +705,25 @@ async fn served(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Va
         files.row("docs").part("row-main").click().await?;
     }
     let before = pg.until_fn(20.0, || has(&["docs/a.md", "notes.txt"], &[])).await?;
+    // #1424: 10b fails now and then, cause unknown. The files agent's own events are heard beside the page, from before
+    // the change on, so that nothing is added between 10a and the new file
+    let watch = WsWatcher::connect(rig.port, "files", true).await;
     info.insert("served: moved".into(), set(json!({"root": "docs"})).await);
     let shown = pg.until_fn(20.0, || has(&["a.md"], &["docs", "notes.txt"])).await?;
     info.insert("served: rows of docs".into(), json!(files.rows().await?));
     r.set(&format!("{tag}: 10a a chat has the files agent serve another folder: the list shows that one, with no reload"), before && shown);
     std::fs::write(rig.proj.join("docs").join("late.md"), "x")?;
     let came = pg.until_fn(20.0, || has(&["a.md", "late.md"], &[])).await?;
+    let made = json!({"shown": came, "rows": files.rows().await?, "listed": listed(rig).await});
     std::fs::remove_file(rig.proj.join("docs").join("late.md"))?;
     let went = pg.until_fn(20.0, || has(&["a.md"], &["late.md"])).await?;
+    let removed = json!({"gone": went, "rows": files.rows().await?, "listed": listed(rig).await});
+    let late = json!({"made": made, "removed": removed, "changed": told_of(watch, "late.md").await});
+    if !(came && went) {
+        // the info's print is cut at a length: what tells the page from the files agent is shown whole
+        println!("{tag}: 10b: {late}");
+    }
+    info.insert("served: late.md".into(), late);
     r.set(&format!("{tag}: 10b and follows it: a file made there comes, one removed goes"), came && went);
     info.insert("served: outside".into(), set(json!({"root": "/"})).await);
     let told = pg.until_fn(20.0, || async { Ok(rig.cell_call(A, json!({"type": "grep", "query": "root '/' is outside"})).await?["matches"].as_array().is_some_and(|m| !m.is_empty())) }).await?;
