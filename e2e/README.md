@@ -233,7 +233,10 @@ There is no image: the root is made for the run, from this machine.
 | `e2e/dist`, `src/target` there | in memory | the kernel is unpacked in the one, a lock file is in the other |
 
 The copy holds each test's `test.yaml`, `kernel.yaml` and `scenario.yaml`, `scenarios/`,
-`ui_registry.yaml`, `backends/*.json`, and the few product files a probe loads. It has no
+`ui_registry.yaml`, `backends/*.json`, and the few product files a probe loads. In the three
+yamls of a test the comment lines are left out and the `title` is the test's `id`
+(`in-container.awk`), so they do not say in words what is checked; a scenario's `task`, `expect`
+and `script` are there, because the runner reads them from it. The copy has no
 `probe.rs`, no `case.rs`, no test's README and no `.git`. Two paid tests also read a third-party
 checkout under `tmp/repos/`, mounted when it is there. A probe that starts to read another file of
 the repo needs it added to the script.

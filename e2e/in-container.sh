@@ -19,6 +19,7 @@ die() {
 
 [ "$(uname -s)" = Linux ] || die "it needs Linux: the container runs on this machine's own /usr"
 command -v podman >/dev/null 2>&1 || die "podman is not installed"
+command -v awk >/dev/null 2>&1 || die "awk is not installed"
 [ "$(id -u)" != 0 ] || die "start it as an ordinary user: podman run by root is not rootless"
 
 E2E=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -123,11 +124,15 @@ tree=$work/tree
 mkdir -p "$tree"
 cd "$REPO"
 keep() { cp -R --parents -t "$tree" -- "$@"; }
-# the suite: each test's yamls, the scenarios (their README is checked at load), the UI registry
+# the suite: each test's yamls, without their comments and titles, which say what is checked
+# (in-container.awk); the scenarios (their README is checked at load), the UI registry
 keep e2e/.e2e-root e2e/ui_registry.yaml
 find e2e/tests src/tui/e2e/tests kiosk/e2e/tests -mindepth 3 -maxdepth 3 -type f \
-    \( -name test.yaml -o -name kernel.yaml -o -name scenario.yaml \) \
-    -exec cp --parents -t "$tree" -- {} +
+    \( -name test.yaml -o -name kernel.yaml -o -name scenario.yaml \) >"$work/yamls"
+while IFS= read -r f; do
+    mkdir -p "$tree/${f%/*}"
+    awk -f "$E2E/in-container.awk" "$f" "$f" >"$tree/$f"
+done <"$work/yamls"
 find e2e/scenarios -mindepth 2 -maxdepth 2 -type f \( -name README.md -o -name data.yaml \) \
     -exec cp --parents -t "$tree" -- {} +
 # the model plug's sampling: the default, and the local one when there is one

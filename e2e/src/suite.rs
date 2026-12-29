@@ -729,4 +729,113 @@ mod tests {
             "kernel.call_gate@rust.log"
         );
     }
+
+    /// What the container's copy of the yaml `f` holds (`in-container.sh`).
+    #[cfg(unix)]
+    fn containers_copy(f: &Path) -> String {
+        let out = std::process::Command::new("awk")
+            .arg("-f")
+            .arg(crate::crate_root().join("in-container.awk"))
+            .args([f, f])
+            .output()
+            .expect("awk");
+        assert!(
+            out.status.success(),
+            "{}: {}",
+            f.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// THE CONTAINER'S COPY OF A TEST'S YAML (#1286): no comment line and no title that says
+    /// what is checked; a `#` line of a block text stays.
+    #[cfg(unix)]
+    #[test]
+    fn the_containers_copy_of_a_yaml_says_nothing_of_the_check() {
+        let d = crate::oslayer::mkdtemp("e2e-unit-copy-").unwrap();
+        let f = d.join("scenario.yaml");
+        let text = r#"# what this test is about
+title: "it finds the # peer,
+  and nothing else"
+id: peer  # the short name
+  # a comment with a depth
+steps:
+  - run: |
+      # a line of the script
+      type a
+
+        # a deeper one
+      key enter
+    # a comment after the script
+    wait: 5  # behind a value
+  - >-
+    # folded
+    text
+# the check
+expect: [a]
+note: |2
+    # deep first
+  # then less
+last: 1
+"#;
+        std::fs::write(&f, text).unwrap();
+        let got = containers_copy(&f);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(
+            got,
+            r#"title: peer
+id: peer  # the short name
+steps:
+  - run: |
+      # a line of the script
+      type a
+
+        # a deeper one
+      key enter
+    wait: 5  # behind a value
+  - >-
+    # folded
+    text
+expect: [a]
+note: |2
+    # deep first
+  # then less
+last: 1
+"#
+        );
+    }
+
+    /// The same over the whole suite: every yaml's copy is the same document, the title apart,
+    /// which is the id.
+    #[cfg(unix)]
+    #[test]
+    fn the_containers_copies_are_the_same_documents() {
+        let mut read = 0;
+        for root in crate::probe_registry::BASE_ROOTS {
+            for group in sorted_dirs(&crate::repo_root().join(root)) {
+                for test in sorted_dirs(&group) {
+                    for name in ["test.yaml", "kernel.yaml", "scenario.yaml"] {
+                        let f = test.join(name);
+                        let Ok(text) = std::fs::read_to_string(&f) else {
+                            continue;
+                        };
+                        let mut want: Value = serde_yaml::from_str(&text).unwrap();
+                        if want.get("title").is_some() {
+                            want["title"] = want["id"].clone();
+                        }
+                        let copy = containers_copy(&f);
+                        let got: Value = serde_yaml::from_str(&copy)
+                            .unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+                        assert_eq!(got, want, "{}", f.display());
+                        read += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            read >= 150,
+            "{read} yamls read: a scan that reads nothing proves nothing"
+        );
+    }
 }
