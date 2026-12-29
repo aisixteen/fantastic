@@ -125,9 +125,10 @@ mkdir -p "$tree"
 cd "$REPO"
 keep() { cp -R --parents -t "$tree" -- "$@"; }
 # the suite: each test's yamls, without their comments and titles, which say what is checked
-# (in-container.awk); the scenarios (their README is checked at load), the UI registry
+# (in-container.awk), one folder deeper too (E190's scenarios); the scenarios (their README is
+# checked at load), the UI registry
 keep e2e/.e2e-root e2e/ui_registry.yaml
-find e2e/tests src/tui/e2e/tests kiosk/e2e/tests -mindepth 3 -maxdepth 3 -type f \
+find e2e/tests src/tui/e2e/tests kiosk/e2e/tests -mindepth 3 -maxdepth 4 -type f \
     \( -name test.yaml -o -name kernel.yaml -o -name scenario.yaml \) >"$work/yamls"
 while IFS= read -r f; do
     mkdir -p "$tree/${f%/*}"

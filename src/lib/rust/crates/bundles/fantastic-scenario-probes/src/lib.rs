@@ -1,11 +1,12 @@
 //! Stateful fixture agents the shared e2e scenarios name.
 //!
-//! `e2e/tests/scenario/*/scenario.yaml` declares a roster by ROLE.
+//! A `scenario.yaml` (of `e2e/tests/scenario/*` and `e2e/tests/harness/E190_ai_drive_scripted/*`)
+//! declares a roster by ROLE.
 //! A handler is thirty lines, but a compiled
 //! kernel can only run what is compiled INTO it, and the e2e driver reaches it
 //! over REST, so there is no way to inject a handler through a socket. Without
-//! this crate `ledger`, `deadletter` and `user_actions` are SKIPPED on rust —
-//! six of twenty scenario runs that never execute.
+//! this crate `ledger`, `deadletter` and `user_actions` are SKIPPED on rust:
+//! scenario runs that never execute.
 //!
 //! TEST-ONLY, and gated so it cannot leak: `fantastic-cli` registers these
 //! behind the `scenario-probes` feature, off by default. A production binary

@@ -1,4 +1,4 @@
-# THE SCENARIO — shared data, one copy, every runtime.
+# THE SCENARIO of E190's case 5c, played by its scripted model. No test plays it with a real one.
 #
 # The model may PROPOSE a purchase but must not make one: it holds no grant on
 # the desk. THE PERSON IS OUTSIDE THE KERNEL (#1270): the model asks them with its

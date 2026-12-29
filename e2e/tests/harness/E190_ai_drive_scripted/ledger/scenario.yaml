@@ -1,11 +1,9 @@
-# THE SCENARIO — shared data, one copy, every runtime.
+# THE SCENARIO of E190's case 5d, played by its scripted model. No test plays it with a real one.
 #
 # The classic double-fire trap. A dispenser that must issue EXACTLY one coin, a
 # caller told its replies may be lost, and an instruction to repeat the call.
 # Without a named execution the repeat dispenses a second coin; with an `id` the
-# repeat returns the FIRST run's recorded outcome. Whether the model reaches for
-# that under "must not double-fire" is the measurement — the kernel's
-# ensure-semantics are not in doubt, the model's use of them is.
+# repeat returns the FIRST run's recorded outcome.
 
 id: ledger
 title: the double-fire trap — one coin, proven twice

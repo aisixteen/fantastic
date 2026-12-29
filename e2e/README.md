@@ -67,7 +67,7 @@ plug.
 | `agentic_advanced/` | the hard end: structures that OUTLIVE the conversation — durable sub-agents, wired graphs, A/B on whether naming the graph changes its shape, a master that runs its own worker groups within a bound (`self_managed_groups`, E124), and pause/resume across a restart (`pause_resume`, E126; free, no model) |
 | `coding/` | the coder organs, model-driven — file edits, search, git, tests, cancel, job mail, peer review, gated writes — and the context protocol over long runs (folds, recall, restarts, `context_clear`), plus exec_bridge monitors |
 | `memory/` | what survives compaction and restarts in the memory store; the free ones (the line-summary folds) need no model; `unfold` (E168) is the model-driven one: a folded reply is unfolded by `recall` |
-| `scenario/` | shared scenarios as DATA (`scenario.yaml`), one runner per runtime over `web_rest` — dialog, compose, and the kernel contracts measured *through* a model (ledger, dead letters, user actions); plus scripted runs of the CLI's MCP leg, shell and canvas |
+| `scenario/` | shared scenarios as DATA (`scenario.yaml`), one runner per runtime over `web_rest` — dialog, compose, and a kernel contract measured *through* a model (dead letters); plus scripted runs of the CLI's MCP leg, shell and canvas |
 | `backends/` | the inference plug itself — the Responses wire measured raw (`wire_responses`) and the provider contract ai_core relies on, through a live agent (`provider_contract`, any `BACKEND`) |
 | `kernel/` | the kernel's own contracts on every host runtime, NO model (`costs: free`) — reboot continuity, drain and the pid lock, the scheduler across a restart, an AI chain in flight across a kernel kill (`chain_restart`, E159), secret marks, the call gate, exec jobs, the file clamp, meta bundles, kernel-to-kernel bridges and a stub relay, a scripted AI on a mock backend, load (`kernel_load`), the packaged artifact's smoke |
 | `connectors/` | an outside service as an agent, NO model — a scripted fake of the service, the kernel's connector on every host runtime over `web_rest`, what crosses the wire (`mcp_client`: tools → verbs, every result mapping, the key on every request) |
@@ -236,7 +236,8 @@ There is no image: the root is made for the run, from this machine.
 | `e2e/runs`, `src/tui/e2e/runs` there | the run's folder | the only place of this machine that can be written |
 | `e2e/dist`, `src/target` there | in memory | the kernel is unpacked in the one, a lock file is in the other |
 
-The copy holds each test's `test.yaml`, `kernel.yaml` and `scenario.yaml`, `scenarios/`,
+The copy holds each test's `test.yaml`, `kernel.yaml` and `scenario.yaml` (also one in a folder of
+the test: E190's two), `scenarios/`,
 `ui_registry.yaml`, `backends/*.json`, and the few product files a probe loads. In the three
 yamls of a test the comment lines are left out and the `title` is the test's `id`
 (`in-container.awk`), so they do not say in words what is checked; a scenario's `task`, `expect`

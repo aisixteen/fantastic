@@ -814,9 +814,13 @@ last: 1
         let mut read = 0;
         for root in crate::probe_registry::BASE_ROOTS {
             for group in sorted_dirs(&crate::repo_root().join(root)) {
-                for test in sorted_dirs(&group) {
+                // a test's folder, and the folders in it: E190 keeps two scenarios of its own there
+                for dir in sorted_dirs(&group)
+                    .into_iter()
+                    .flat_map(|test| [vec![test.clone()], sorted_dirs(&test)].concat())
+                {
                     for name in ["test.yaml", "kernel.yaml", "scenario.yaml"] {
-                        let f = test.join(name);
+                        let f = dir.join(name);
                         let Ok(text) = std::fs::read_to_string(&f) else {
                             continue;
                         };
