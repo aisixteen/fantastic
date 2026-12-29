@@ -176,6 +176,19 @@ fn two_jobs_under_units() {
     }
 }
 
+/// #847: every Rust workspace of the repo stays formatted; the job of the units checks it.
+#[test]
+fn every_workspace_is_checked_for_its_format() {
+    let j = job(&read(".github/workflows/build.yml"), "rust");
+    let line = j
+        .lines()
+        .find(|l| l.contains("cargo fmt --all --check"))
+        .expect("no step checks the format");
+    for w in ["src/lib/rust", "src", "src/app", "e2e", "kiosk"] {
+        assert!(line.split([' ', ';']).any(|p| p == w), "{w}: {line}");
+    }
+}
+
 #[test]
 fn the_desktop_app_holds_the_app_tests() {
     let j = job(&read(".github/workflows/build.yml"), "desktop-app");

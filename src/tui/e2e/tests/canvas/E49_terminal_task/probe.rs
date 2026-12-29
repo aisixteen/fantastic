@@ -10,6 +10,10 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::json;
 
+/// The terminal beside the AI: an exec agent on the canvas. Its programs get PATH and HOME and
+/// nothing else of the runner's environment: a real model types in it (#1286).
+const TERM: &str = "term";
+
 pub const PROBE: Probe = Probe { id: "terminal_task", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 /// `(?<!\d)3(?!\d)|three` (ignoring case) and `"third"` in the lowered text.
@@ -32,19 +36,9 @@ async fn git(proj: &std::path::Path, args: &[&str]) -> Result<()> {
 async fn drive(rig: &mut Rig) -> Result<String> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let ui = Ui::new(&rp);
-    ui.popup().spot(1100.0, 250.0, "terminal").await?;
-    // the terminal the popup placed
-    ui.until(20.0, || async { Ok(!ui.canvas().terminals().await?.is_empty()) }).await?;
+    ui.until(20.0, || async { Ok(ui.canvas().terminals().await?.iter().any(|id| id == TERM)) }).await?;
     // the shell's prompt is text in the terminal's buffer: the shell reads keys once it is drawn
-    ui.until(20.0, || async {
-        for id in ui.canvas().terminals().await? {
-            if ui.terminal(&id).first_line().await?.is_some_and(|l| !l.is_empty()) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    })
-    .await?;
+    ui.until(20.0, || async { Ok(ui.terminal(TERM).first_line().await?.is_some_and(|l| !l.is_empty())) }).await?;
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask_seeded(
@@ -66,7 +60,9 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&[], None).await?;
     rig.make_home()?;
 
-    rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
+    let term = json!({"id": TERM, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["PATH", "HOME"], "allowed": [".*"],
+        "x": 760, "y": 300, "w": 560, "h": 360});
+    rig.init_with_chat((250, 300), &json!({TERM: {"call": ["*"]}}), &[term], &[]).await?;
     git(&rig.proj, &["init", "-q"]).await?;
     git(&rig.proj, &["config", "user.email", "t@t"]).await?;
     git(&rig.proj, &["config", "user.name", "t"]).await?;
@@ -77,6 +73,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         git(&rig.proj, &["commit", "-q", "-m", msg]).await?;
     }
 
+    rig.start_term(TERM, &["/bin/sh".to_string(), "-i".to_string()]).await?;
     let res = drive(&mut rig).await;
     rig.stop().await;
     let said = res?;
