@@ -122,7 +122,7 @@ The agent to delete: one under this node.
 The canvas's presets: the records the page makes and the ids it names. Returns {records: {terminal, file}, sidebar, programs}.
 
 @@ verb.spawn
-Place a starter: a NEW python agent (a `py_agent.tools` agent with its program folder) made from that starter. Returns {id, root, folder, kind}.
+Place a starter: a NEW python agent (a `py_agent.tools` agent with its program folder, and under it the exec agent that runs the program and the file agent that serves the folder) made from that starter. Returns {id, root, folder, kind}.
 
 @@ verb.spawn.bundle
 A starter to make a NEW python agent from.

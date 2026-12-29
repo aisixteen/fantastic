@@ -507,6 +507,58 @@ async fn a_send_is_acked_once_its_row_is_stored() {
     );
 }
 
+/// A RESTART'S NOTICE IS STORED BEFORE THE AGENT WAKES: while the store holds it no pass
+/// starts, and ONE pass then reads the unread message and the notice together. Woken
+/// before it, the pass went without it and the notice brought a second, needless one.
+#[tokio::test]
+async fn one_pass_after_a_restart_reads_the_unread_message_and_the_notice() {
+    let tmp = TempDir::new().unwrap();
+    let a = "steps_t6";
+    let kernel = setup(&tmp, a, None).await;
+    let me = AgentId::from(a);
+    // the boot of its create reads the store too: over before the message is there
+    assert!(crate::tests::settle(&kernel).await, "the first boot ends");
+    // a message the last process stored and no pass read
+    let row = json!({"role": "user", "content": "left unread", "attributes": {"source": "steps"}});
+    fantastic_kernel::test_support::as_agent(
+        me.clone(),
+        crate::memory::save_history(&me, &kernel, &[row]),
+    )
+    .await
+    .expect("the row is stored");
+    // the ids go on above it, as after a load: the row is an earlier process's
+    kernel.rows.restore_counter(Some(kernel.mint_id() + 1));
+    let g = gate(a, What::Append);
+    let boot = Item::new(me.clone(), json!({"type": "boot"}));
+    let k = Arc::clone(&kernel);
+    let booted =
+        tokio::spawn(
+            async move { fantastic_kernel::test_support::send_settled(&k, vec![boot]).await },
+        );
+    assert!(
+        until(|| g.held.load(Ordering::SeqCst) >= 1).await,
+        "the notice never went to the store"
+    );
+    // absence window: no event can show nothing happened
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let early = served(a);
+    let _ = g.open.send(true);
+    assert_eq!(early, 0, "a pass started before the notice was stored");
+    booted.await.expect("the boot settles");
+    assert!(crate::tests::settle(&kernel).await, "quiet");
+    // the pass requests: a recall's own has no system message
+    let requests = served_for(a).requests.lock().unwrap().clone();
+    let passes: Vec<String> = requests
+        .iter()
+        .filter(|r| r.first().is_some_and(|m| m["role"] == "system"))
+        .map(|r| Value::Array(r.clone()).to_string())
+        .collect();
+    assert_eq!(passes.len(), 1, "{passes:?}");
+    for said in ["left unread", "[restart]"] {
+        assert!(passes[0].contains(said), "{said}: {}", passes[0]);
+    }
+}
+
 /// A store that cannot take the row (it does not exist) FAILS the send as the store's
 /// raise, and nothing is put on the unread list.
 #[tokio::test]

@@ -228,13 +228,17 @@ export class DockVM extends ViewModel {
 // THE PERSON'S EDIT IS NOT DRAWN OVER BY OLDER NEWS (#1423): it shows at once, and while one is unanswered what
 // the group says is kept (`#said`), not drawn; with the last answer the newest of it is. So a refused edit, or one
 // cut off with the socket, goes back to what the group last said.
+// ONE EDIT AT A TIME IS TOLD: the group works on two calls at once, so its news of them comes in either order and it
+// may keep the older one. An edit made while one is unanswered is told after the answer, only the newest of them.
 export class GroupVM extends ViewModel {
   tree;
 
   // the newest layout the group said
   #said;
-  // the edits unanswered, each {heard}: the layouts the group's events said since it was sent, as text
-  #edits = new Set();
+  // the edit unanswered: the layouts the group's events said since it was sent, as text (`null`: none is)
+  #asked = null;
+  // the newest edit made since, not told yet
+  #next = null;
   // the read on its way: {stale}, `stale` once an edit or an event came after it was asked
   #read = null;
   // a read is owed: it is asked once no edit is unanswered
@@ -250,19 +254,27 @@ export class GroupVM extends ViewModel {
   }
 
   /** The tree edited by the person (a tab picked, a split resized): drawn, and the group is told. */
-  async edit(tree) {
-    const mine = { heard: new Set() };
-    this.#edits.add(mine);
+  edit(tree) {
     if (this.#read !== null) this.#read.stale = true;
     this.tree.value = tree;
-    const r = await this.agent.call({ type: "layout", layout: tree });
-    this.#edits.delete(mine);
+    this.#next = tree;
+    if (this.#asked === null) void this.#tell();
+  }
+
+  // the edits, one after the other's answer; the last one is told even when the view is gone meanwhile
+  async #tell() {
+    while (this.#next !== null) {
+      const layout = this.#next;
+      this.#next = null;
+      const heard = (this.#asked = new Set());
+      const r = await this.agent.call({ type: "layout", layout });
+      // the answer carries the layout too; its event comes before it on the page's socket, so where that one was
+      // heard the events are the newer news. A refusal carries none
+      const answered = normalize(r?.["layout"]);
+      if (answered !== null && !heard.has(JSON.stringify(answered))) this.#said = answered;
+    }
+    this.#asked = null;
     if (this.disposed) return;
-    // the answer carries the layout too; its event comes before it on the page's socket, so where that one was heard
-    // the events are the newer news. A refusal carries none
-    const answered = normalize(r?.["layout"]);
-    if (answered !== null && !mine.heard.has(JSON.stringify(answered))) this.#said = answered;
-    if (this.#edits.size > 0) return;
     this.tree.value = this.#said;
     if (this.#owed) this.#reread();
   }
@@ -270,18 +282,18 @@ export class GroupVM extends ViewModel {
   // an event of the group: its layout is `tree` now
   #heard(tree) {
     if (this.#read !== null) this.#read.stale = true;
-    for (const e of this.#edits) e.heard.add(JSON.stringify(tree));
+    this.#asked?.add(JSON.stringify(tree));
     this.#say(tree);
   }
 
   #say(tree) {
     this.#said = tree;
-    if (this.#edits.size === 0) this.tree.value = tree;
+    if (this.#asked === null) this.tree.value = tree;
   }
 
   // the group's layout now. An answer older than an edit or an event is read again, never drawn
   #reread() {
-    this.#owed = this.#edits.size > 0;
+    this.#owed = this.#asked !== null;
     if (this.#owed) return;
     const read = { stale: false };
     this.#read = read;

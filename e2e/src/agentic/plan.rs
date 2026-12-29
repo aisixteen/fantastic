@@ -262,7 +262,8 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &PlanOpts) -> Result<Outcome> {
 
     // Deny-all: the AI's own lines — the one grant table. Every pre-created peer gets a line; the
     // guards are its children, reached by position; a `create` line on ITSELF (written once it
-    // exists) is the authority to rewrite their records. The TASK still names nothing.
+    // exists) is the authority to rewrite their records: file bridges, the one bundle the task is
+    // about, so the AI makes no agent that has an environment (#1286). The TASK still names nothing.
     let mut can = Map::new();
     // THE HUMAN. The line must exist or "consult me" is a sentence the gate refuses.
     can.insert("user".into(), lines::all());
@@ -284,7 +285,10 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &PlanOpts) -> Result<Outcome> {
     let aid = conn.id.clone();
     // the AI's line on ITSELF names an id that exists only now
     let mut own = Map::new();
-    own.insert(aid.clone(), lines::create_any());
+    own.insert(
+        aid.clone(),
+        lines::create(&["*"], json!({"file_bridge.tools": {"*": "*"}})),
+    );
     add_lines(k, &aid, &own).await?;
     // SIBLINGS: the human's own line on the AI, or its task is refused and the chain never starts.
     let mut hl = Map::new();

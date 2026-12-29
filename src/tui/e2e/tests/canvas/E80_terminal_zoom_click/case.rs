@@ -23,7 +23,7 @@ use super::World;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::{raw_tty_py, term_cell};
 use fantastic_e2e::ui::{term, Terminal, Ui};
-use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
+use fantastic_e2e::ui_registry::{self, Config, Run};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::Result;
@@ -168,11 +168,10 @@ pub async fn case(w: &mut World) -> Result<()> {
         w.terminal(&cell).await?;
         info.insert("start".into(), w.rig.start_term(CELL, &argv).await?);
         let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+        if let Some(why) = ui_registry::no_webkit(&all, ENTRY) {
+            info.insert("webkit run".into(), json!(why));
+        }
         for run in ui_registry::runs_of(&cfg, &all, ENTRY)? {
-            if cfg.driver(run) != Driver::Chrome {
-                info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
-                continue;
-            }
             drive(&mut w.rig, &log, &cfg, run, &mut r, &mut info).await?;
         }
         Ok(())

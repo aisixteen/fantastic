@@ -39,7 +39,7 @@ use fantastic_e2e::browser::page_hook;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::{Terminal, Ui, Q};
-use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::ui_registry::{self, Run};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -320,11 +320,10 @@ async fn drive(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String
 
 async fn runs(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>) -> Result<()> {
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    if let Some(why) = ui_registry::no_webkit(&all, ENTRY) {
+        info.insert(format!("{ID}: webkit run"), json!(why));
+    }
     for run in ui_registry::runs_of(&cfg, &all, ENTRY)? {
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{ID}: {} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
-            continue;
-        }
         let made = drive(rig, fake, r, info, reveal_log, &cfg, run).await?;
         // the next run starts on a bare main canvas: the cells this one made there are deleted
         // (its peer canvas is one: a child of the main canvas), the card on the peer first

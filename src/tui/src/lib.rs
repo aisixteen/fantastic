@@ -35,6 +35,7 @@
 //! share socket are opened only by the binary's modes, never by these two.
 
 mod app;
+mod asks;
 mod atomic;
 mod boot;
 mod env;

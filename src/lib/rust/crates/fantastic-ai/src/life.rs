@@ -329,6 +329,20 @@ pub(crate) async fn arrived(
 /// Harness text to the agent itself (a restart's dead letters, an undelivered inquiry
 /// answer): stored as a notice and woken on. A store that refuses it is said.
 pub(crate) async fn notice(kernel: &Arc<Kernel>, self_id: &AgentId, text: &str, client_id: &str) {
+    notice_then(kernel, self_id, text, client_id, || async {}).await;
+}
+
+/// [`notice`], and `next` once the store took it or refused it.
+pub(crate) async fn notice_then<F, Fut>(
+    kernel: &Arc<Kernel>,
+    self_id: &AgentId,
+    text: &str,
+    client_id: &str,
+    next: F,
+) where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
     let m = Incoming {
         text: text.to_string(),
         client_id: client_id.to_string(),
@@ -341,6 +355,7 @@ pub(crate) async fn notice(kernel: &Arc<Kernel>, self_id: &AgentId, text: &str, 
         if let Err(e) = r {
             fantastic_kernel::elog!("  [ai] {me}: a notice could not be stored: {}", e.0);
         }
+        next().await;
     })
     .await;
 }

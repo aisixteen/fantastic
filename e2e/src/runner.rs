@@ -1048,14 +1048,18 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_test_that_keeps_writing_is_never_cut_by_the_clock() {
-        // three lines 0.7 s apart: 2.1 s in all, over the 1 s window
-        let (mut child, pid, log) =
-            spawn_script("for i in 1 2 3; do echo $i; sleep 0.7; done", "live").await;
+        // seven lines 0.5 s apart: 3.5 s in all, over the 3 s window; between two lines a
+        // loaded machine may take six times as long
+        let (mut child, pid, log) = spawn_script(
+            "for i in 1 2 3 4 5 6 7; do echo $i; sleep 0.5; done",
+            "live",
+        )
+        .await;
         let (rc, stalled) = wait_no_progress(
             &mut child,
             pid,
             &log,
-            Duration::from_secs(1),
+            Duration::from_secs(3),
             Duration::from_secs(5),
         )
         .await

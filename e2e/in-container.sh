@@ -125,9 +125,10 @@ mkdir -p "$tree"
 cd "$REPO"
 keep() { cp -R --parents -t "$tree" -- "$@"; }
 # the suite: each test's yamls, without their comments and titles, which say what is checked
-# (in-container.awk); the scenarios (their README is checked at load), the UI registry
+# (in-container.awk), one folder deeper too (E190's scenarios); the scenarios (their README is
+# checked at load), the UI registry
 keep e2e/.e2e-root e2e/ui_registry.yaml
-find e2e/tests src/tui/e2e/tests kiosk/e2e/tests -mindepth 3 -maxdepth 3 -type f \
+find e2e/tests src/tui/e2e/tests kiosk/e2e/tests -mindepth 3 -maxdepth 4 -type f \
     \( -name test.yaml -o -name kernel.yaml -o -name scenario.yaml \) >"$work/yamls"
 while IFS= read -r f; do
     mkdir -p "$tree/${f%/*}"
@@ -182,6 +183,11 @@ for v in IDLE MAX_PASSES NO_PROGRESS SEND_TIMEOUT E2E_WINDOW SHOW_SYSTEM \
     LOAD_EXPERIMENTS; do
     set -- --env "$v" "$@"
 done
+
+# The container has no graphics device, but this machine's /usr may name a driver that needs one:
+# the browser tests' X server crashes in it. Mesa's draws without a device.
+mesa=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+if [ -f "$mesa" ]; then set -- --env "__EGL_VENDOR_LIBRARY_FILENAMES=$mesa" "$@"; fi
 
 # ── the run ─────────────────────────────────────────────────────────────────
 # A Ctrl-C (or a TERM, or a closed terminal) asks the program to stop: it stops its tests, which

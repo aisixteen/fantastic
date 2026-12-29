@@ -60,9 +60,9 @@ pub fn budget(meta: &Map<String, Value>, model_window: i64) -> i64 {
     (resolve_context_window(meta, model_window) - output_reserve(meta)).max(BUDGET_FLOOR)
 }
 
-/// A fold summary's budget, in tokens: the record's `summary_tokens` (its declared
+/// A compaction summary's budget, in tokens: the record's `summary_tokens` (its declared
 /// minimum and default are the record's, see [`crate::record::AiRecord`]). Read at every
-/// fold, so an edit applies to a living chat.
+/// compaction, so an edit applies to a living chat.
 pub fn summary_tokens(meta: &Map<String, Value>) -> i64 {
     crate::record::ai::RECORD
         .get(meta, "summary_tokens")
@@ -70,7 +70,7 @@ pub fn summary_tokens(meta: &Map<String, Value>) -> i64 {
         .expect("summary_tokens declares its default")
 }
 
-/// How many times a fold summary over its budget is asked again: the record's
+/// How many times a compaction's summary over its budget is asked again: the record's
 /// `summary_retries` (its declared range and default are the record's).
 pub fn summary_retries(meta: &Map<String, Value>) -> usize {
     crate::record::ai::RECORD
@@ -169,6 +169,8 @@ pub fn inline_cap(meta: &Map<String, Value>, model_window: i64) -> i64 {
 /// compared with, by the delivery and by each verb that trims its page to it.
 #[must_use]
 pub fn reply_tokens(dialect: &Dialect, verb: &str, reply: &Value) -> i64 {
+    #[cfg(test)]
+    tests::RENDERED.with(|n| n.set(n.get() + reply.as_array().map_or(0, Vec::len)));
     let read = crate::model_format::stored::reply(dialect, verb, reply)
         .unwrap_or_else(|_| crate::tool_parse::render_reply(reply));
     estimate_one(&json!({"role": "user", "content": read}))
@@ -312,27 +314,31 @@ mod tests {
         assert_eq!(fit_reply(&[], 256, None), (vec![], false));
     }
 
-    /// #1327: the cost of a page grows with what it holds, not with its square: judged
-    /// against one rendering of all the rows, so the machine's speed does not count.
+    thread_local! {
+        /// The rows [`super::reply_tokens`] rendered on this thread.
+        pub(super) static RENDERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// #1327: the cost of a page grows with what it holds, not with its square: judged by
+    /// the rows rendered to cut it, never by a clock.
     #[test]
     fn a_long_page_is_cut_in_a_few_renderings_of_it() {
         let items: Vec<Value> = (1..=1000).map(|i| row(i, 300)).collect();
-        let all = Value::Array(items.clone());
-        // what the first rendering of a process loads is not counted
-        let _ = super::reply_tokens(json_form(), "history", &all);
-        let at = std::time::Instant::now();
-        let whole = super::reply_tokens(json_form(), "history", &all);
-        let one = at.elapsed();
-        let cap = whole; // 80 percent of the rows fit
-        let at = std::time::Instant::now();
+        // 80 percent of the rows fit
+        let cap = super::reply_tokens(json_form(), "history", &Value::Array(items.clone()));
+        RENDERED.set(0);
         let (kept, more) = fit_reply(&items, cap, None);
-        let took = at.elapsed();
+        let rendered = RENDERED.get();
         assert!(
             more && kept.len() > 700 && kept.len() < 1000,
             "{}",
             kept.len()
         );
-        assert!(took < one * 60, "one rendering {one:?}, the page {took:?}");
+        assert!(
+            rendered >= kept.len() && rendered < 20 * items.len(),
+            "{rendered} rows rendered to cut a page of {}",
+            kept.len()
+        );
     }
 
     #[test]

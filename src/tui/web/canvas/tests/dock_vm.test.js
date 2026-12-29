@@ -235,7 +235,7 @@ test("two edits: the news of the first does not bring it back, in whatever order
   const event = (n) => ({ says }) => says(picked(n));
   const answer = (n) => ({ answers }) => answers("layout", { layout: picked(n), alone: false });
   const orders = {
-    "both events, both answers": [event(1), event(2), answer(1), answer(2)],
+    "no event of the first": [answer(1), event(2), answer(2)],
     "each event with its answer": [event(1), answer(1), event(2), answer(2)],
     "the answers alone": [answer(1), answer(2)],
     "an event of the first, then the answers": [event(1), answer(1), answer(2)],
@@ -251,6 +251,32 @@ test("two edits: the news of the first does not bring it back, in whatever order
     }
     assert.deepEqual(v.kernel.sent("g1", "layout").map((p) => p.layout.active), [1, 2], "each edit is told to the group");
   }
+});
+
+// the group works on two calls at once: told both, it may say the older one last, and hold it
+test("edits made while one is unanswered are told after its answer, only the newest of them", async () => {
+  const { kernel, g, says, answers } = ownView();
+  const told = () => kernel.sent("g1", "layout").map((p) => p.layout.active);
+  for (const n of [1, 0, 1, 2]) g.edit(picked(n));
+  assert.deepEqual(told(), [1]);
+  says(picked(1));
+  await answers("layout", { layout: picked(1) });
+  assert.deepEqual(told(), [1, 2], "the two between are not told");
+  assert.equal(g.tree.value.active, 2);
+  says(picked(2));
+  await answers("layout", { layout: picked(2) });
+  assert.equal(g.tree.value.active, 2);
+  g.edit(picked(0));
+  assert.deepEqual(told(), [1, 2, 0], "none is unanswered: it is told at once");
+});
+
+test("the last edit is told even when the view is gone before the first is answered", async () => {
+  const { kernel, g, answers } = ownView();
+  g.edit(picked(1));
+  g.edit(picked(2));
+  g.dispose();
+  await answers("layout", { layout: picked(1) });
+  assert.deepEqual(kernel.sent("g1", "layout").map((p) => p.layout.active), [1, 2]);
 });
 
 test("a reflect asked before an edit does not replace it: it is read again, and that answer is taken", async () => {

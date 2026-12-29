@@ -78,6 +78,103 @@ fn planted_registry_faults_fail_the_guard_by_name() {
     );
 }
 
+/// The layout tests among `all` with no webkit run and no reason, or with both a reason and a run.
+/// `opens`: those whose own code opens a WebKitGTK window.
+fn webkit_faults(all: &[Entry], opens: &BTreeSet<String>) -> Vec<String> {
+    all.iter()
+        .filter(|e| e.tag == Tag::Layout)
+        .filter_map(|e| match (opens.contains(&e.name), &e.chrome_only) {
+            (false, None) => Some(format!(
+                "{}: a layout test with no webkit run and no `chrome_only` reason",
+                e.name
+            )),
+            (true, Some(_)) => Some(format!(
+                "{}: it opens a WebKitGTK window, and `chrome_only` says it has no webkit run",
+                e.name
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The test folders of the suite whose own code opens a WebKitGTK window, by name.
+fn webkit_openers() -> BTreeSet<String> {
+    let h = crate::Harness::base();
+    let dirs = |d: &Path| -> Vec<PathBuf> {
+        let rd = std::fs::read_dir(d).into_iter().flatten().flatten();
+        rd.map(|e| e.path()).filter(|p| p.is_dir()).collect()
+    };
+    h.test_roots
+        .iter()
+        .flat_map(|root| dirs(&h.repo.join(root)))
+        .flat_map(|group| dirs(&group))
+        .filter(|test| {
+            ["probe.rs", "case.rs"].iter().any(|f| {
+                std::fs::read_to_string(test.join(f))
+                    .is_ok_and(|text| text.contains("WebKitGtk::start("))
+            })
+        })
+        .filter_map(|test| test.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect()
+}
+
+/// THE GUARD: a layout test opens a WebKitGTK window for its webkit run, or its entry says why it
+/// has none. Its control is in the same test: a reason taken away, and one given to a test that
+/// has the run, each fail by name.
+#[test]
+fn every_layout_test_has_a_webkit_run_or_says_why() {
+    let (_, mut all) = load(&crate::Harness::base().repo).unwrap();
+    let opens = webkit_openers();
+    assert_eq!(webkit_faults(&all, &opens), Vec::<String>::new());
+    for e in &mut all {
+        match e.name.as_str() {
+            "E90_tree_drag" => e.chrome_only = None,
+            "E88_terminal_renderer" => e.chrome_only = Some("r".into()),
+            _ => {}
+        }
+    }
+    let mut got = webkit_faults(&all, &opens);
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            "E88_terminal_renderer: it opens a WebKitGTK window, and `chrome_only` says it has no webkit run",
+            "E90_tree_drag: a layout test with no webkit run and no `chrome_only` reason",
+        ]
+    );
+}
+
+#[test]
+fn a_chrome_only_test_is_not_in_the_webkit_run_and_says_why() {
+    let tests = map(json!({
+        "E1_a": {"tag": "layout", "reason": "r", "guards": "#1", "chrome_only": "it drags"},
+        "E2_b": {"tag": "layout", "reason": "r", "guards": "#1"},
+    }));
+    let (all, bad) = entries(&tests);
+    assert!(bad.is_empty(), "{bad:?}");
+    let c = cfg();
+    assert_eq!(runs_of(&c, &all, "E1_a").unwrap(), [Run::Wide, Run::Narrow]);
+    assert_eq!(in_run(&all, &c, Run::Narrow), ["E1_a", "E2_b"]);
+    assert_eq!(in_run(&all, &c, Run::Webkit), ["E2_b"]);
+    assert_eq!(
+        no_webkit(&all, "E1_a").as_deref(),
+        Some("not here: it drags")
+    );
+    assert_eq!(no_webkit(&all, "E2_b"), None);
+    // out of form: no words, or on a test whose tag has no webkit run
+    let (_, bad) = entries(&map(json!({
+        "E3_c": {"tag": "layout", "reason": "r", "guards": "#1", "chrome_only": " "},
+        "E4_d": {"tag": "independent", "reason": "r", "guards": "#1", "chrome_only": "r"},
+    })));
+    assert_eq!(
+        bad,
+        [
+            "E3_c: chrome_only gives no reason",
+            "E4_d: chrome_only is for a layout test, an independent one has no webkit run",
+        ]
+    );
+}
+
 fn cfg() -> Config {
     config(include_str!("../../ui_registry.yaml")).unwrap()
 }

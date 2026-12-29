@@ -5,7 +5,16 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
-- Fixed, canvas (#1423): of two tabs picked right after each other the second stays. The first could show again for a moment, and after a reconnect it could stay.
+- Fixed, canvas (#698): the Python agent's starter view writes its text in the page's skin. On the day skin it was light grey on light grey.
+- Internal (#928, #926, #1286, #1330, #351): the two switched-off tests are gone; the registry says why nine layout tests run in Chrome only; an agent a test's model makes gets `PATH` and `HOME` only; the kernel's load test is described as a run by hand before a release; units for four more behaviours only end-to-end tests covered.
+- Fixed, canvas (#1423): of two tabs picked right after each other the second stays. The first could show again for a moment, and after a reconnect it could stay. Of several picked quickly the group keeps the last one; it could keep an earlier one.
+- Terminal (#1260): a question an agent asks is shown in its chat, with its options and a field for an answer of your own, and folds to one line once answered. The line above the input says how many are open here; Ctrl-N goes on to the next, the longest waiting first. A question never takes the focus and a plain message never answers one.
+- AI chats (#1319): `compact` asks for its summary at the end of the chat's own request, as `fold` does, so the provider's cache of the chat is used. Rows one request cannot hold are summarised in parts.
+- Changed (#1325), breaking: a program agent (`py_agent.tools`) starts no process and reads no file itself. Its record names `exec_bridge_id`, the exec agent that runs the program (its `cwd`, `allowed`, `env` and `inherit_env` are the program's, and the program calls other agents as it), and `file_bridge_id`, the file agent that serves `folder`, now a path under that agent's root. `env` and `inherit_env` on the program agent are no longer read.
+  - A program agent made before does not start, and each call to it says which fields are missing. To repair one: make the two agents under it, the exec agent with `can: {PROGRAM: {call: [result]}}`; set both ids and `folder` in one `update_agent`; call `boot`.
+  - In an installation made before, the page's "python agent" tile is refused until the lines of `web`, `canvas_ws` and `canvas_root` are those of the new blueprint.
+- Fixed, exec agents: a cancelled job ends with a `job_done` like any other.
+- Fixed, AI chats: a chat restarted with unread messages makes one request over them and the restart notice. It sometimes made a second, needless one.
 - Fixed, canvas (#134): Shift-click in the file tree marks a range of agents too. It marked only the last one clicked.
 - Internal (#1286, #837): on Linux CI runs the free end-to-end tests in the container; it holds no test's title or comments, agents a test makes for a model get no model key, and another program's tests can use a prebuilt program.
 - Internal (#1424, #351): three end-to-end checks that fail now and then record what tells the page, the kernel and the test apart; units for seven behaviours only end-to-end tests covered.

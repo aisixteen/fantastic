@@ -14,6 +14,7 @@ use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
+use std::time::{Duration, Instant};
 
 /// A panel program with no verbs of its own: the renderer is the point.
 const IDLE: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
@@ -45,7 +46,15 @@ pub async fn case(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, 
     let made = reset::create_panel(rig, made_by, CANVAS, ID, BUNDLE, [40, 40, 420, 240], &renderer("from reflect one"), "", IDLE, &json!({})).await?;
     r.set("E93: 0 the agent is made", made.get("error").is_none());
     info.insert("made".into(), made);
-    let reflected = rig.page_call(CANVAS, "kernel", json!({"type": "renderer", "id": ID})).await?;
+    // the file is read through its file agent from the boot on: an ask before that read ended has no source
+    let t0 = Instant::now();
+    let reflected = loop {
+        let got = rig.page_call(CANVAS, "kernel", json!({"type": "renderer", "id": ID})).await?;
+        if got["source"].is_string() || t0.elapsed() > Duration::from_secs(20) {
+            break got;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
     info.insert("reflect_view".into(), reflected.get("source").cloned().unwrap_or(Value::Null));
     r.set("E93: 1 its reflect carries the view", reflected["source"].as_str().is_some_and(|s| s.contains(&body("from reflect one"))));
     let pg = rig.page(1200, 800, &[]).await?;

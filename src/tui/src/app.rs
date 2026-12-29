@@ -31,6 +31,8 @@ pub enum Focus {
     Kernels,
     Tree,
     Panel,
+    /// The open question of the selected chat, in its view (#1260).
+    Asks,
     Composer,
     /// The in-app terminal below the page has the keyboard.
     Term,
@@ -103,6 +105,8 @@ pub struct App {
     // ── the live picture ─────────────────────────────────────────────────
     pub store: Store,
     pub tasks: Vec<Task>,
+    /// The questions the chats ask the person (#1260).
+    pub asks: crate::asks::Asks,
     /// What each chat's own calls run (#1290): its exec jobs and monitors, from the rows its
     /// view reads.
     pub runs: crate::runs::Runs,
@@ -166,6 +170,10 @@ pub struct App {
     /// its rows changed what it runs since: its list is read again.
     runs_of: Option<AgentId>,
     runs_due: bool,
+    /// A chat's question opened or closed since the open ones were asked for: they are read
+    /// again (one read at a time, so an older answer never lands over a newer one).
+    pub(crate) asks_due: bool,
+    asks_inflight: bool,
     last_tree: Option<Instant>,
     reflect_asked: HashSet<AgentId>,
     watched: HashSet<AgentId>,
@@ -203,6 +211,7 @@ impl App {
             filtering: false,
             store: Store::default(),
             tasks: Vec::new(),
+            asks: crate::asks::Asks::default(),
             runs: crate::runs::Runs::default(),
             done: HashSet::new(),
             ratatui: HashSet::new(),
@@ -241,6 +250,8 @@ impl App {
             last_ps: None,
             runs_of: None,
             runs_due: false,
+            asks_due: false,
+            asks_inflight: false,
             last_tree: None,
             reflect_asked: HashSet::new(),
             watched: HashSet::new(),
@@ -520,7 +531,7 @@ impl App {
     pub fn composer_retarget(&mut self) {
         let now = self.selected().cloned();
         if let Some(old) = now.as_ref().and_then(|a| self.drafts.remove(a)) {
-            self.composer.keep_in_history(old);
+            self.composer.keep_in_history(&old.text);
         }
         self.draft_of = now;
     }
@@ -724,6 +735,11 @@ impl App {
                 self.reflect_asked.remove(&agent);
             }
             LinkEv::AgentEvent { agent, payload } => {
+                // a question to the person opened or closed (#1260), the page's answer included
+                self.asks_due |= matches!(
+                    payload.get("type").and_then(Value::as_str),
+                    Some(fantastic_ai::asked::OPENED | fantastic_ai::asked::CLOSED)
+                );
                 // STREAMING IS FOR THE HUMAN (owner, 2026-10-04): an AI's parts are
                 // drawn only when they answer THIS client; a message between
                 // agents is read whole, as its row.
@@ -837,6 +853,10 @@ impl App {
                 }
                 self.dirty = true;
             }
+            Got::Asked(open) => {
+                self.asks_inflight = false;
+                self.asks_read(&open);
+            }
             Got::Renderer { agent, ratatui } => self.on_renderer(agent, ratatui),
             Got::Ps(tasks) => {
                 let busy_before: HashSet<AgentId> = self
@@ -920,6 +940,7 @@ impl App {
         // A refusal INSIDE a reply is still data and still belongs on screen.
         if let Some(e) = reply.get("error").and_then(Value::as_str) {
             self.note(format!("{target}: {e}"));
+            self.asks_refused();
         }
         self.tell_panel(target, reply, own);
         // the act moved the kernel: the target's rows are read on, and the tasks again
@@ -961,6 +982,7 @@ impl App {
                 }
             }
         }
+        self.asks_refused();
         // The kernel's own words, verbatim: this shell never paraphrases them.
         self.note(format!("{err}"));
     }
@@ -1068,6 +1090,14 @@ impl App {
             }
             self.runs_of = sel;
         }
+        // the open questions (#1260): when a chat said so, and with the tree (a chat gone takes
+        // its questions with it)
+        self.asks_due |= self.last_tree.is_none();
+        if self.asks_due && !self.asks_inflight {
+            self.asks_due = false;
+            self.asks_inflight = true;
+            cmds.push(Cmd::Asked);
+        }
         if self.last_tree.is_none() {
             self.last_tree = Some(now);
             cmds.push(Cmd::Tree);
@@ -1096,9 +1126,8 @@ impl App {
         self.out.extend(due);
     }
 
-    /// Send whatever is in the composer. The rule for `re` is the async law made
-    /// concrete: an answer is an ordinary send that points back at the row which
-    /// asked, and there is no other kind of answer.
+    /// Send whatever is in the composer: a message or a verb call to the selected agent. It
+    /// answers no question (#1260): that is done at the question.
     pub fn submit(&mut self) {
         if self.composer.mode == Mode::Locked {
             self.note("acts are unavailable in this kernel — see the note above.");
@@ -1110,7 +1139,6 @@ impl App {
             return;
         };
         let verb = self.composer.is_verb();
-        let re = self.composer.re.take();
         let Some(line) = self.composer.take() else {
             return;
         };
@@ -1127,15 +1155,20 @@ impl App {
             return;
         }
         let text = Composer::payload_text(&line).to_string();
-        let client_id = self.cfg.client_id.clone();
-        let payload = say_payload(&target, &text, &client_id, re);
+        self.say(&target, &text, None);
+    }
+
+    /// The person's message to `target`; `re`: the question it answers.
+    pub(crate) fn say(&mut self, target: &AgentId, text: &str, re: Option<RowId>) {
+        let payload = say_payload(target, text, &self.cfg.client_id, re);
         self.out.push(Cmd::Send {
-            target,
+            target: target.clone(),
             payload,
             panel: false,
         });
     }
 }
+
 /// The payload a human's message becomes. `re` is what threads an answer onto the row that
 /// asked, and it is the ONLY mechanism: there is no answer verb, because nothing was ever
 /// parked waiting for one.
@@ -1235,24 +1268,15 @@ mod tests {
         app.sel = at(&app, "a");
         app.composer_follows();
         app.composer.insert_str("half a thought");
-        app.composer.re = Some(7);
         app.sel = at(&app, "b");
         app.composer_follows();
-        assert_eq!(
-            (app.composer.text.as_str(), app.composer.re),
-            ("", None),
-            "b starts from its own line"
-        );
+        assert_eq!(app.composer.text, "", "b starts from its own line");
         app.composer.insert_str("for b");
         app.sel = at(&app, "a");
         app.composer_follows();
         assert_eq!(
-            (
-                app.composer.text.as_str(),
-                app.composer.re,
-                app.composer.mode
-            ),
-            ("half a thought", Some(7), Mode::Message)
+            (app.composer.text.as_str(), app.composer.mode),
+            ("half a thought", Mode::Message)
         );
         assert_eq!(app.composer.caret, "half a thought".len());
         app.sel = at(&app, "b");

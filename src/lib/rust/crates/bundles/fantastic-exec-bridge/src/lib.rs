@@ -846,7 +846,6 @@ async fn start_job(
             job_id,
             Arc::clone(kernel),
             Arc::clone(&stop),
-            None,
             mail::is_mail,
         ),
     );

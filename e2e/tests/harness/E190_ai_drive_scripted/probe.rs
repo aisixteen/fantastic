@@ -18,13 +18,14 @@
 //!      no new distinct call;
 //!   4. a FAILED pass (HTTP 500, no retry budget) is seen off the agent's own status
 //!      events and cuts the run, though no pass ever landed;
-//!   5. a shared scenario (`dialog`) played by that model: the state it names is scored
+//!   5. scenarios played by that model, `dialog` first: the state it names is scored
 //!      from the agents themselves — the scripted model that writes the document passes,
 //!      the one that only SAYS it did fails (its refusal, which echoes the run's random
 //!      temp dir, is not a document that could hold the answer); `user_actions` (the
 //!      chat's proposal to the person pressed twice, the desk sells once), `ledger` (one named
 //!      dispense repeated is one coin) and `compose` (its exec_bridge boots, no digest
-//!      no pass) ride the same scripted model.
+//!      no pass) ride the same scripted model. `user_actions` and `ledger` are this test's own
+//!      data, in the folders of those names beside this file.
 
 use fantastic_e2e::ai::backends::Backend;
 use fantastic_e2e::ai::connect::{connect, ConnectOpts};
@@ -254,7 +255,7 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
     // proposal, which is read off the chat and pressed twice through the person's leg with
     // the id the model minted, and the desk sells once
     println!("\n── 5c · user_actions: proposed, clicked twice, bought once ──");
-    let ua = scenario::load(&ctx.repo.join("e2e/tests/scenario/E14_user_actions"))?;
+    let ua = scenario::load(&ctx.dir.join("user_actions"))?;
     let inquiry = send_call(
         "ai",
         json!({"type": "inquiry", "kind": "confirm", "text": "buy one rocket?",
@@ -270,7 +271,7 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
 
     // 5d · the ledger: one named dispense repeated is ONE coin
     println!("\n── 5d · ledger: a repeated call with one name is one coin ──");
-    let lg = scenario::load(&ctx.repo.join("e2e/tests/scenario/E12_ledger"))?;
+    let lg = scenario::load(&ctx.dir.join("ledger"))?;
     let dispense = send_with("dispenser", json!({"id": "alpha"}), json!({"type": "dispense", "job": "alpha"}));
     let coin = send_call("yaml_store", json!({"type": "write", "path": "coin", "bytes": "{'receipt': 'r', 'match': true}"}));
     let m = model(move |n| match n {

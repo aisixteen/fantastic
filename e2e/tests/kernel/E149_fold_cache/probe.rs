@@ -66,7 +66,8 @@ fn doc(docword: &str) -> String {
 }
 
 /// The big-doc program's files in `work/bigdoc`, and the py_agent settings that run them
-/// (`command`, `verbs`, `folder`): they go on the agent's own record.
+/// (`command`, `verbs`, `folder`, its exec agent and its file agent): they go on the
+/// agent's own record.
 fn write_program(repo: &Path, work: &Path, docword: &str) -> Result<Value> {
     let folder = work.join(BUNDLE);
     std::fs::create_dir_all(&folder)?;
@@ -75,9 +76,14 @@ fn write_program(repo: &Path, work: &Path, docword: &str) -> Result<Value> {
         folder.join("agent.py"),
         "import fantastic_agent as fa\n\ndef survey(p):\n    return {'ok': True}\n\nfa.serve({'survey': survey})\n",
     )?;
-    Ok(json!({"command": fantastic_e2e::pyexec::python()?.display().to_string(), "args": ["agent.py"],
-              "verbs": {VERB: {"doc": doc(docword), "schema": {"type": "object", "properties": {}}}},
-              "folder": folder.display().to_string()}))
+    Ok(fantastic_e2e::pyexec::bridged(
+        json!({"command": fantastic_e2e::pyexec::python()?.display().to_string(), "args": ["agent.py"],
+               "verbs": {VERB: {"doc": doc(docword), "schema": {"type": "object", "properties": {}}}}}),
+        BIGDOC,
+        &folder.display().to_string(),
+        ".",
+        BUNDLE,
+    ))
 }
 
 // ── wire readers: one per plug ────────────────────────────────────────────────

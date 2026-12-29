@@ -463,7 +463,8 @@ impl Pace {
 /// that lands before the pump ever RAN (the kernel's task body takes a pending
 /// cancel first and drops the future unpolled) — this guard is dropped, and once the
 /// row was filed it tells the job's monitors the job ended and, unless the pump wrote
-/// the real outcome itself ([`Ready::disarm`]), finalises the row. Without it the row
+/// the real outcome itself ([`Ready::disarm`]), finalises the row and emits its
+/// `job_done`. Without it the row
 /// kept the label [`teardown`] left on it — `stopping`, with `exit_code: None` —
 /// forever, and `clear` refuses `stopping` rows BY DESIGN, so the row was immortal and
 /// the job could never be forgotten. A cancelled pump must finalise the row to
@@ -555,6 +556,7 @@ impl Drop for Ready {
             return;
         }
         let key = (self.owner.clone(), job_id);
+        let mut done = None;
         {
             let table = jobs(&self.kernel);
             let mut g = table.lock();
@@ -565,10 +567,25 @@ impl Drop for Ready {
                     j.status = "stopped".to_string();
                     j.exit_code = Some(crate::sys::KILLED_EXIT_CODE);
                 }
+                let mut ev = json!({"type": "job_done", "job_id": job_id.get(),
+                                    "exit_code": j.exit_code, "ok": j.exit_code == Some(0)});
+                if j.pty.is_none() {
+                    ev["lines"] = json!(j.lines);
+                    ev["last_line"] = json!(j.last_line);
+                }
+                done = Some(ev);
             }
         }
         // a `run` of the job is told it ended
         settle_run(&self.kernel, &key.0, key.1);
+        // and so is whoever watches: a cancelled job ends with a `job_done` like any other
+        // (outside a runtime, at its shutdown, nothing is left to watch)
+        if let (Some(ev), Ok(_)) = (done, tokio::runtime::Handle::try_current()) {
+            let (k, owner) = (Arc::clone(&self.kernel), key.0.clone());
+            self.kernel.spawn_task(&key.0, "job_done", async move {
+                k.emit(&owner, ev).await;
+            });
+        }
     }
 }
 

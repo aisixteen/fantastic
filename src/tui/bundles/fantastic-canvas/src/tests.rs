@@ -206,6 +206,9 @@ async fn world(name: &str) -> (Host, PathBuf) {
     kernel
         .bundles
         .register(fantastic_py_agent::HANDLER_MODULE, Plain);
+    // and stand-ins for the two agents it goes through
+    kernel.bundles.register("exec_bridge.tools", Plain);
+    kernel.bundles.register("file_bridge.tools", Plain);
     // a stand-in under the view group's bundle name: the canvas reads only its `layout`
     kernel.bundles.register("view_group.tools", Plain);
     let kernel = Arc::new(kernel);
@@ -1261,8 +1264,9 @@ async fn create_and_delete_leave_agents_outside_the_canvas_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `spawn` writes one record under the canvas: the starter, a new folder of its own under the
-/// state folder, `PATH`, and the caller's stamp. A line in the stamp that the canvas does not
+/// `spawn` writes one cell under the canvas: the starter, a new folder of its own under the
+/// state folder, the caller's stamp, and as its children the exec agent that runs the program
+/// (its folder, `PATH`, its one line back) and the file agent that serves the folder. A line in the stamp that the canvas does not
 /// hold is refused and nothing is made.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spawn_makes_one_starter_agent_in_a_folder_of_its_own() {
@@ -1298,8 +1302,33 @@ async fn spawn_makes_one_starter_agent_in_a_folder_of_its_own() {
         Some(fantastic_py_agent::HANDLER_MODULE)
     );
     assert_eq!(rec.meta["starter"], "python_agent");
-    assert_eq!(rec.meta["folder"], r["folder"]);
-    assert_eq!(rec.meta["inherit_env"], json!(["PATH"]));
+    let (exec, files) = (format!("{id}_exec"), format!("{id}_files"));
+    assert_eq!(rec.meta["folder"], id, "under its file agent's root");
+    assert_eq!(rec.meta["exec_bridge_id"], exec);
+    assert_eq!(rec.meta["file_bridge_id"], files);
+    assert!(rec.meta.get("inherit_env").is_none(), "the exec agent's");
+    let runner = h
+        .kernel
+        .resolve_target(&exec)
+        .expect("made with it")
+        .record();
+    assert_eq!(runner.parent_id.as_deref(), Some(id.as_str()));
+    assert_eq!(runner.handler_module.as_deref(), Some("exec_bridge.tools"));
+    assert_eq!(runner.meta["cwd"], format!("@state/programs/{id}"));
+    assert_eq!(runner.meta["inherit_env"], json!(["PATH"]));
+    assert_eq!(
+        runner.meta["can"],
+        json!({id.as_str(): {"call": ["result"]}}),
+        "the one line it needs"
+    );
+    let server = h
+        .kernel
+        .resolve_target(&files)
+        .expect("made with it")
+        .record();
+    assert_eq!(server.parent_id.as_deref(), Some(id.as_str()));
+    assert_eq!(server.meta["root"], "@state/programs");
+    assert_eq!(server.meta["allow"], json!([id]));
     assert_eq!(rec.meta["note"], "mine");
     assert!(!folder.exists(), "the agent writes it, not the canvas");
     let p = until("the cell placed", || place(&h, MAIN, &id)).await;
@@ -1314,6 +1343,49 @@ async fn spawn_makes_one_starter_agent_in_a_folder_of_its_own() {
     .await;
     refused(&r, "bad_arg", "spawn: the python agent `py_");
     assert_eq!(cells(&h, MAIN), [id], "nothing else is made");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// THE AGENTS MADE WITH A STARTER are the asker's creates too: a create line that does not
+/// name a field of one refuses the whole `spawn`; the exec agent's line on the program agent
+/// the same call makes is no line the asker must hold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agents_made_with_a_starter_are_checked_as_the_asker() {
+    let (h, dir) = world("nested").await;
+    let r = make(&h, "kernel", "side", "plain.tools", json!({})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let may = |files: Value| {
+        let what = json!({
+            "py_agent.tools": {"starter": "*", "folder": "*", "exec_bridge_id": "*", "file_bridge_id": "*"},
+            "exec_bridge.tools": {"allowed": "*", "cwd": "*", "inherit_env": "*"},
+            "file_bridge.tools": files,
+        });
+        let line = json!({"call": ["spawn"], "create": {"who": ["*"], "what": what}});
+        fantastic_kernel::test_support::grant(&h.kernel, "side", MAIN, line);
+    };
+    let ask = json!({"type": "spawn", "bundle": "python_agent"});
+    may(json!({"allow": "*"}));
+    let r = as_side(&h, ask.clone()).await;
+    assert!(
+        r["error"].as_str().unwrap_or_default().contains("root"),
+        "{r}"
+    );
+    assert!(cells(&h, MAIN).is_empty(), "nothing is made");
+    may(json!({"allow": "*", "root": "*"}));
+    let r = as_side(&h, ask).await;
+    let id = r["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{r}"))
+        .to_string();
+    assert_eq!(cells(&h, MAIN), [id.as_str()], "one cell");
+    for with_it in ["exec", "files"] {
+        let rec = h
+            .kernel
+            .resolve_target(&format!("{id}_{with_it}"))
+            .expect("made with it")
+            .record();
+        assert_eq!(rec.parent_id.as_deref(), Some(id.as_str()), "{with_it}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

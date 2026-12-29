@@ -70,10 +70,10 @@ pub enum Provider {
     Anthropic,
 }
 
-/// The summariser's system text opening (ai-core `strategies::summarize`).
+/// The system text opening of a large reply's own summary (ai-core `strategies::summarize_reply`).
 pub const SUMMARY_TASK_HEAD: &str = "Summarize the conversation excerpt below concisely";
-/// The fold ask (ai-core `strategies::fold`), asked at the end of the chat's own request: a
-/// fold is a scenario's own scripted answer, never a pre-send summary task.
+/// A compaction's ask (ai-core `strategies::fold::ask_summary`, `compact`'s and `fold`'s), at the
+/// end of the chat's own request: a scenario's own scripted answer, never a pre-send summary task.
 pub const FOLD_ASK_HEAD: &str = "Write a summary of a part of our conversation";
 /// What the mock answers a summary task with.
 pub const TASK_SUMMARY: &str = "SUMMARY-BY-TASK";
@@ -856,7 +856,7 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     }
     let reqbody = body.filter(Value::is_object).unwrap_or_else(|| json!({}));
     // A SUMMARY TASK (ai-core #868: a large reply is summarised before its first send) is
-    // answered here: it takes no scripted reply and is no pass of the scenario. A fold's ask
+    // answered here: it takes no scripted reply and is no pass of the scenario. A compaction's ask
     // stays the scenario's own pass.
     let text_of_req = reqbody.to_string();
     let task = text_of_req.contains(SUMMARY_TASK_HEAD) && !text_of_req.contains(FOLD_ASK_HEAD);
@@ -1278,6 +1278,51 @@ mod tests {
         assert!(text.contains("rest") && text.contains("[DONE]"), "{text}");
         let r = call(&m, "POST", "/v1/chat/completions", &[], &json!({})).await;
         assert!(String::from_utf8_lossy(&r.body).contains("[DONE]"));
+    }
+
+    /// #893: a fold's ask is a pass of the scenario, answered by its script, even when the
+    /// conversation before it holds a summary task's words; a summary task alone is answered by
+    /// the mock and takes no scripted reply. The asks are the product's own texts: a head
+    /// reworded there fails here.
+    #[tokio::test]
+    async fn a_fold_ask_takes_the_scripts_reply_and_a_summary_task_takes_none() {
+        let task = include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/refusals.txt")
+            .lines()
+            .find(|l| l.starts_with(SUMMARY_TASK_HEAD))
+            .expect("the product's summary task opens with the head the mock looks for");
+        let titled =
+            include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/fold_head_titled.txt");
+        let body =
+            include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/fold_head_body.txt");
+        let m = Mock::vllm("m").await.unwrap();
+        m.reply(&["TITLE AND BODY", "BODY ALONE"]);
+        for asked in [vec![task], vec![task, titled], vec![task, body]] {
+            let messages: Vec<Value> = asked
+                .iter()
+                .map(|t| json!({"role": "user", "content": t}))
+                .collect();
+            call(
+                &m,
+                "POST",
+                "/v1/chat/completions",
+                &[],
+                &json!({"messages": messages}),
+            )
+            .await;
+        }
+        let got: Vec<(Kind, String)> = m
+            .requests()
+            .into_iter()
+            .map(|r| (r.kind, r.reply.unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Kind::Task, TASK_SUMMARY.to_string()),
+                (Kind::Pass, "TITLE AND BODY".to_string()),
+                (Kind::Pass, "BODY ALONE".to_string()),
+            ]
+        );
     }
 
     #[tokio::test]

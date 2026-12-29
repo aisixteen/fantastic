@@ -46,10 +46,6 @@ pub struct Composer {
     /// How far back through history the human has walked; zero is the live line.
     pub recall: usize,
     pub palette: Palette,
-    /// The row this message will answer, if the human picked one. Answering is an
-    /// ordinary send with `re`; there is no answer verb, because nothing was
-    /// parked.
-    pub re: Option<fantastic_host::model::RowId>,
 }
 
 impl Default for Composer {
@@ -61,18 +57,16 @@ impl Default for Composer {
             history: Vec::new(),
             recall: 0,
             palette: Palette::None,
-            re: None,
         }
     }
 }
 
 /// What one agent's composer held when the person selected another (#1251 step 3): the
-/// unsent line, its caret, the row it answers and its mode. The history stays shared.
+/// unsent line, its caret and its mode. The history stays shared.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Draft {
-    text: String,
+    pub text: String,
     caret: usize,
-    re: Option<fantastic_host::model::RowId>,
     mode: Mode,
 }
 
@@ -88,16 +82,15 @@ impl Composer {
         let d = Draft {
             text: std::mem::take(&mut self.text),
             caret: std::mem::take(&mut self.caret),
-            re: self.re.take(),
             mode: std::mem::replace(&mut self.mode, Mode::Message),
         };
-        (!d.text.is_empty() || d.re.is_some() || d.mode != Mode::Message).then_some(d)
+        (!d.text.is_empty() || d.mode != Mode::Message).then_some(d)
     }
 
     /// File a held line in the shared history without touching the live one (an empty
     /// line is not history), so Up brings it back.
-    pub fn keep_in_history(&mut self, d: Draft) {
-        let t = d.text.trim();
+    pub fn keep_in_history(&mut self, line: &str) {
+        let t = line.trim();
         if !t.is_empty() && self.history.last().map(String::as_str) != Some(t) {
             self.history.push(t.to_string());
         }
@@ -110,7 +103,6 @@ impl Composer {
         }
         self.text = d.text;
         self.caret = d.caret.min(self.text.len());
-        self.re = d.re;
         self.mode = d.mode;
         self.palette = Palette::None;
         self.recall = 0;

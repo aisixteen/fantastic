@@ -39,7 +39,7 @@ export function render(out, vm) {
 }
 
 export function mount(ctx) {
-  ctx.body.innerHTML = `<style>.py{font:14px system-ui;color:#ddd;padding:12px} button{margin-right:6px}</style>
+  ctx.body.innerHTML = `<style>.py{font:14px system-ui;color:var(--fc-color-text-primary);padding:12px} button{margin-right:6px}</style>
 <div class="py"><h3>python agent</h3>
 <button id="h">hello</button><button id="c">count</button>
 <pre id="out"></pre></div>`;

@@ -270,18 +270,16 @@ async fn answers(kernel: &Arc<Kernel>, agent: &AgentId, provider: &Arc<Metered>)
     }
 }
 
-/// A task pass of `agent`'s chat outside a pass: the summarizer over one row.
+/// A task pass of `agent`'s chat outside a pass: a reply's summary.
 async fn summarize(kernel: &Arc<Kernel>, agent: &AgentId, provider: &Arc<Metered>) -> String {
     let p: Arc<dyn Provider> = Arc::clone(provider) as Arc<dyn Provider>;
     let state = crate::state::state_for(kernel, agent);
-    let rows = vec![json!({"role": "user", "id": 1, "content": "go"})];
     fantastic_kernel::test_support::as_agent(agent.clone(), async {
         let pass = Pass::new(p, agent, &state, kernel).await;
         crate::model_format::pass::settled(&pass, Some(kernel), |p| {
-            crate::strategies::summarize(p, &rows, None)
+            crate::strategies::summarize_reply(p, "go")
         })
         .await
-        .0
     })
     .await
 }

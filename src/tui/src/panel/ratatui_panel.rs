@@ -23,9 +23,10 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use serde_json::{Map, Value};
 
+use crate::asks::{Chat, Placed};
 use crate::ev::Cmd;
 use crate::panel::{Cx, Handled, Needs, Panel, PanelKind};
-use fantastic_host::model::AgentId;
+use fantastic_host::model::{AgentId, RowId};
 
 /// Where a reply goes when it comes back.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +53,12 @@ pub struct RatatuiPanel {
     /// The agent's view: `None` until the kernel answered, `Err` when it does not parse.
     view: Option<Result<RatatuiView, String>>,
     replies: Replies,
+    /// The chat's `rows` as it gave them and the questions in them (#1260), with the block they
+    /// are drawn in; [`RatatuiPanel::replies`] holds what is drawn.
+    placed: Option<(String, Placed)>,
+    asks: Chat,
+    /// The question to scroll to, once the rows hold it.
+    go: Option<RowId>,
     /// Drawing moves the tables' offsets, so the draw (`&self`) borrows it.
     state: RefCell<ViewState>,
     queue: VecDeque<Req>,
@@ -69,6 +76,9 @@ impl RatatuiPanel {
             client: client.to_string(),
             view: None,
             replies: Replies::new(),
+            placed: None,
+            asks: Chat::default(),
+            go: None,
             state: RefCell::new(ViewState::default()),
             queue: VecDeque::new(),
             inflight: None,
@@ -85,6 +95,7 @@ impl RatatuiPanel {
         }
         if let Ok(v) = &view {
             self.replies.retain(|id, _| v.block(id).is_some());
+            self.placed.take_if(|(id, _)| v.block(id).is_none());
         }
         self.view = Some(view);
         *self.state.borrow_mut() = ViewState::default();
@@ -94,9 +105,44 @@ impl RatatuiPanel {
         self.ask_all(out);
     }
 
+    /// The chat's questions as they are now: their items are written again.
+    pub fn set_asks(&mut self, asks: Chat) {
+        if self.asks != asks {
+            self.asks = asks;
+            self.fill_asks();
+        }
+    }
+
+    /// Scroll to question `re`, now or once the rows that hold it are read.
+    pub fn go_to(&mut self, re: RowId) {
+        self.go = Some(re);
+        self.fill_asks();
+    }
+
+    fn fill_asks(&mut self) {
+        let Some((id, placed)) = &self.placed else {
+            return;
+        };
+        let Some(shown) = self.replies.get_mut(id) else {
+            return;
+        };
+        placed.fill(shown, &self.asks);
+        if let Some(at) = self.go.and_then(|re| placed.item(re)) {
+            let len = shown["rows"].as_array().map_or(0, Vec::len);
+            self.state.borrow_mut().select(id, at, len);
+            self.go = None;
+        }
+    }
+
     /// The view, when there is one that parsed.
     fn parsed(&self) -> Option<&RatatuiView> {
         self.view.as_ref().and_then(|v| v.as_ref().ok())
+    }
+
+    /// Block `id` draws the agent's `rows`.
+    fn reads_rows(&self, id: &str) -> bool {
+        let read = self.parsed().and_then(|v| v.block(id)?.read.as_ref());
+        read.is_some_and(|r| r.verb == "rows")
     }
 
     /// Queue the read of block `id` (once), when it has one.
@@ -396,7 +442,14 @@ impl Panel for RatatuiPanel {
         match req.dest {
             // a refusal keeps what the block showed (its words are on the last line)
             Dest::Block(id) if self.refusal.is_none() => {
-                self.replies.insert(id, reply.clone());
+                if self.reads_rows(&id) {
+                    let (placed, shown) = Placed::new(reply, &self.agent);
+                    self.replies.insert(id.clone(), shown);
+                    self.placed = Some((id, placed));
+                    self.fill_asks();
+                } else {
+                    self.replies.insert(id, reply.clone());
+                }
             }
             Dest::Block(_) => {}
             Dest::Reread => self.want_all(),
@@ -412,7 +465,10 @@ impl Panel for RatatuiPanel {
             .blocks
             .iter()
             .find(|b| b.read.as_ref().is_some_and(|r| r.verb == verb))?;
-        self.replies.get(&b.id)
+        match &self.placed {
+            Some((id, p)) if *id == b.id => Some(&p.raw),
+            _ => self.replies.get(&b.id),
+        }
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {

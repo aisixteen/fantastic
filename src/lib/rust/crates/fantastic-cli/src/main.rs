@@ -180,7 +180,7 @@ fn register_default_bundles() -> BundleRegistry {
         // extends — it runs the folder's program
         reg.register(
             fantastic_py_agent::HANDLER_MODULE,
-            fantastic_py_agent::PyAgentBundle,
+            fantastic_py_agent::PyAgentBundle::default(),
         );
     }
 

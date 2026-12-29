@@ -120,15 +120,15 @@ pub const LOW: f64 = 0.6;
 /// The longest a fold title may be, in chars.
 pub const MAX_TITLE: usize = 140;
 
-/// THE SUMMARY BUDGET: a fold summary gets a FIXED 1024
-/// tokens, and the model is told exactly that number; the fold's mechanical index
+/// THE SUMMARY BUDGET: a compaction's summary gets a FIXED 1024
+/// tokens, and the model is told exactly that number; a fold's mechanical index
 /// rides beside it, outside the budget. A budget derived from the span (a fifth of
 /// it, minus the index) puts short, user-heavy chat spans on a tiny floor the
 /// model overshoots, and nothing folds.
 /// The number is the default of the record's `summary_tokens`
 /// ([`crate::context::summary_tokens`]); a chat may set its own.
 pub const SUMMARY_BUDGET: i64 = 1024;
-/// Re-summarises after the first answer; past them the fold fails LOUD (the pass
+/// Re-summarises after the first answer; past them the compaction fails LOUD (the pass
 /// ends `reason: fold_summary`), never a silent unfolded span. The default of the
 /// record's `summary_retries` ([`crate::context::summary_retries`]).
 pub const SUMMARY_RETRIES: i64 = 10;

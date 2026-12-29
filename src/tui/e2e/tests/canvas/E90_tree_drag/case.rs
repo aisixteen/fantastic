@@ -49,7 +49,7 @@ use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::tree::Tree;
 use fantastic_e2e::ui::{Part, Ui, Q};
-use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::ui_registry::{self, Run};
 use fantastic_e2e::Result;
 use regex::Regex;
 use serde_json::{json, Map, Value};
@@ -347,13 +347,12 @@ async fn narrow(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String
 async fn run(rig: &mut Rig, made: &mut Vec<(String, String, String)>, r: &mut Pre<'_>, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>) -> Result<()> {
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     let runs = ui_registry::runs_of(&cfg, &all, TEST)?;
-    let last = runs.iter().rposition(|run| cfg.driver(*run) == Driver::Chrome);
+    let last = runs.len().checked_sub(1);
+    if let Some(why) = ui_registry::no_webkit(&all, TEST) {
+        info.insert("webkit run".into(), json!(why));
+    }
     for (i, run) in runs.into_iter().enumerate() {
         let tag = run.name();
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
-            continue;
-        }
         // each run starts from the project as made: the file a run changes is written back
         std::fs::write(rig.proj.join("src").join("one.txt"), "one")?;
         let ids = ids_of(run);

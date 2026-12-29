@@ -1,5 +1,4 @@
-//! The process machinery of the io family — what the exec bridge and `py_agent`
-//! share, kept apart from both bundles.
+//! The process machinery of the exec bridge, kept apart from the bundle.
 //!
 //! - [`spawn`] starts a command with a control socket on an inherited fd; the OS half
 //!   (sessions, Job Objects, PTYs, the socket pair) is [`sys`];

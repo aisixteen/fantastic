@@ -24,7 +24,7 @@ use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::browser::rig::{with, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::{term as terms, Ui};
-use fantastic_e2e::ui_registry::{self, Driver};
+use fantastic_e2e::ui_registry;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::time::Instant;
@@ -185,12 +185,11 @@ pub async fn case(w: &mut World, info: &mut Map<String, Value>) -> Result<()> {
         w.create(&with(rec, json!({"x": x, "y": y, "w": width, "h": height}))).await?;
     }
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    if let Some(why) = ui_registry::no_webkit(&all, ENTRY) {
+        info.insert("webkit run".into(), json!(why));
+    }
     for run in ui_registry::runs_of(&cfg, &all, ENTRY)? {
         let tag = run.name();
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
-            continue;
-        }
         let rp = w.rig.run_page(&cfg, run, &[]).await?;
         let mut m = Map::new();
         let res = drive(&w.rig, &rp, &mut m, tag, cfg.viewport(run).0).await;

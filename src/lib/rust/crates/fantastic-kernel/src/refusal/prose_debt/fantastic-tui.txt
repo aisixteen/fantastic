@@ -69,7 +69,6 @@ keys.rs: press Ctrl-C again to quit — the kernel and every agent stop.
 keys.rs: acts are unavailable: the human's own agent is not installed in this kernel.
 keys.rs: the kernel is not answering; nothing can be sent.
 keys.rs: a pass is running — this will be QUEUED behind it, not an interrupt.
-keys.rs: answering row {r}
 keys.rs: Enter sends · / for a verb · @ for an agent
 local.rs: the name is taken
 main.rs: init failed: {e}

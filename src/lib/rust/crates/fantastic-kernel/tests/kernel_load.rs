@@ -59,10 +59,16 @@
 //! path that hits one (its warm-up included) is reported as STALLED with what
 //! was delivered.
 //!
-//! THE CPU AND RATE BUDGETS NEED A RELEASE BUILD:
-//! `cargo test --release -p fantastic-kernel --test kernel_load`. Unoptimized code
-//! costs a different, unbudgetable multiple per path, and a flat slack would let a
-//! several-fold regression pass, so a debug build (`cargo test` default) runs
+//! THE CPU AND RATE BUDGETS NEED A RELEASE BUILD, AND THAT RUN IS MADE BY HAND, before a
+//! release, not in CI (#1330, owner 2026-12-29), whose unit tests are a debug build. In
+//! `src/lib/rust`:
+//!
+//! ```sh
+//! cargo test --release -p fantastic-kernel --test kernel_load
+//! ```
+//!
+//! Unoptimized code costs a different, unbudgetable multiple per path, and a flat slack
+//! would let a several-fold regression pass, so a debug build (`cargo test` default) runs
 //! every path at a smaller scale and holds it to every other budget (delivery,
 //! rows, heap kept, peak), and says that CPU and rate went unchecked.
 

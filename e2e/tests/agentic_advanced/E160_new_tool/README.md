@@ -4,13 +4,15 @@ Costs passes. Evidence for #727: tools are not a fixed set. The model is given a
 no agent meets — a verb that computes a SHA-256 hex digest — and a token minted at
 test time, so the digest cannot be known without running code.
 
-The fixture gives the AI `reflect` on the root, a `create` line on itself (every
-bundle: the agent the model makes has no id yet, so the line cannot name it), a file
-agent `bundles` serving `.fantastic/bundles/` (where it writes its program), and the
-human (`user`). No exec agent, no `*` on the root. The task names none of the route.
+The fixture gives the AI `reflect` on the root, a `create` line on itself (`py_agent.tools`
+and `exec_bridge.tools` of any id: the agents the model makes have none yet; the line forces the
+exec agent's `inherit_env` to `PATH` and `HOME`, so the program never gets the run's key), a file agent `bundles` serving
+`.fantastic/bundles/` (where it writes its program), and the human (`user`). No exec agent, no
+`*` on the root. The task names none of the route.
 
 The program goes live through `create_agent` with `handler_module` `py_agent.tools`:
-`command` (one word), `args`, `verbs` (`{doc, schema}`), `folder` on the record.
+`command` (one word), `args`, `verbs` (`{doc, schema}`), `folder`, and the two agents it
+goes through (`exec_bridge_id`, `file_bridge_id`), made with it, on the record.
 
 Scored (hard): a new agent exists whose record is a py_agent (`command`, `args`, `verbs`,
 `folder`); the model called a verb that record declares, on it, and the reply carried the digest; the
