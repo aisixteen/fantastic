@@ -213,7 +213,8 @@ pub async fn drive_from(
             );
         }
         let trips = conn.trips();
-        let why = cap_reason(&trips, stale, n, limits.no_progress, limits.max_passes);
+        let trips = &trips[conn.past_trips.min(trips.len())..];
+        let why = cap_reason(trips, stale, n, limits.no_progress, limits.max_passes);
         if !why.is_empty() {
             capped = why;
         }
@@ -267,6 +268,8 @@ pub async fn drive_from(
     }
     // the passes that landed in the last tick are part of the count the cap names
     conn.transcript.refresh(k, true).await?;
+    // a task the model gave up (its `stop` call) is over: the next one starts without its trip
+    conn.past_trips = conn.trips().len();
     if !capped.is_empty() {
         println!("\n  ** CAPPED: {capped} · {} passes **", conn.transcript.n);
     }
