@@ -262,9 +262,10 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, work: &Path, name: &str, 
     let rk = hk.send("kernel", json!({"type": "reflect", "part": "docs"})).await?;
     let rkv = keys(&rk["verbs"]);
     let seen: BTreeSet<&str> = KERNEL_VERBS.iter().copied().filter(|k| rkv.contains(*k)).collect();
-    // the tree verbs its `create` line gives, and `ps`, which its line on the root holds (#1295)
-    let want: BTreeSet<&str> = TREE_VERBS.iter().copied().chain(["ps"]).collect();
-    c.need(seen == want, format!("rest's reflect kernel part=docs lists exactly the tree verbs its `create` line gives and the `ps` its root line holds: {seen:?} of {rkv:?}, want {want:?}"));
+    // the tree verbs its `create` line gives, `ps`, which its line on the root holds (#1295), and
+    // what serves its own calls, which needs no line
+    let want: BTreeSet<&str> = TREE_VERBS.iter().copied().chain(["ps", "ledger", "ack_deadletter", "cancel"]).collect();
+    c.need(seen == want, format!("rest's reflect kernel part=docs lists exactly the tree verbs its `create` line gives, the `ps` its root line holds and the three for its own calls: {seen:?} of {rkv:?}, want {want:?}"));
 
     // 6 · the shipped catalog, and every kind's docs on an instance
     let r = hk.send("rest", json!({"type": "reflect", "bundles": "all", "tree": "none"})).await?;
