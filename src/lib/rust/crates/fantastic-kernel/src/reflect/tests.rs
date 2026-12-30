@@ -1812,10 +1812,12 @@ async fn the_root_shows_its_tree_verbs_to_the_holders_of_the_lines_they_act_on()
     let r = reflect_as(&kernel, "user", "kernel_state", payload.clone())
         .await
         .result;
+    let mut shown = keys_of(&r["verbs"]);
+    shown.sort();
     assert_eq!(
-        keys_of(&r["verbs"]),
-        ["reflect"],
-        "no line acts on the tree: {r}"
+        shown,
+        ["ack_deadletter", "cancel", "ledger", "reflect"],
+        "no line acts on the tree; what serves the caller's own calls needs none: {r}"
     );
     // an update line: update_agent only
     crate::test_support::grant(&kernel, "user", "prov_1", json!({"update": ["model"]}));

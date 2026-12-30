@@ -741,12 +741,16 @@ pub async fn apply_reflect_flags(
             .unwrap_or_default();
         let lists = verb_lists(target, bundle.as_deref());
         // below the whole reply, only the verbs the caller may call; on the root a
-        // tree verb shows to the holders of the lines it acts on
+        // tree verb shows to the holders of the lines it acts on, and what serves the
+        // caller's own calls to everyone
         let on_root = target.parent_id.is_none();
         let shown: Vec<crate::verbs::Row> = crate::verbs::rows(&lists, &dynamic)
             .into_iter()
             .filter(|r| {
-                whole || sight.may_call(target, r.name) || (on_root && sight.may_tree_verb(r.name))
+                whole
+                    || sight.may_call(target, r.name)
+                    || (on_root
+                        && (sight.may_tree_verb(r.name) || crate::send::serves_own_calls(r.name)))
             })
             .collect();
         let man = bundle.as_ref().map(|b| b.man());

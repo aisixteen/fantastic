@@ -2593,6 +2593,7 @@ pub(crate) use deliver::DeferTable;
 pub use deliver::{Asker, Deferred};
 pub(crate) mod gate;
 mod kernel_verbs;
+pub(crate) use kernel_verbs::serves_own_calls;
 use kernel_verbs::{checks_itself, handle_kernel_verb, is_kernel_verb};
 
 #[cfg(test)]
