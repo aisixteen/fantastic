@@ -30,7 +30,8 @@ roster:
     id: plant
 
 grants:
-  ai_can: [yaml_store, plant]
+  # the root's `reflect` names `ledger`, where a call's status and attempts are read
+  ai_can: [yaml_store, plant, "$root:reflect"]
 
 # `>= 3` pump runs proves the KERNEL re-ran it: one call, three handler
 # invocations. A model re-sending by hand would show the same total with a
