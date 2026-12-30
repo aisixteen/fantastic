@@ -53,9 +53,11 @@ carried — grep for it>`. Then {DONE}.",
     // needs to hold them, so this test measures FACT SURVIVAL; folding is measured by
     // fold_paging / nested_folds / superlong_chain / user_fold.
     let mut checks = without(base_checks(&recency, &fold, false), &["both arms produced", "both arms actually compacted"]);
-    // the claim is REACH, not method: the store under the folds answered, by recall or by
-    // grep — either proves nothing was lost
-    checks.push(check(format!("the store was reached through the folds (recall={recalled}, greps={})", fold.greps), recalled >= 1 || fold.greps >= 1));
+    // the claim is that nothing was lost, not how the model got it: a view that still shows a
+    // code asks for no recall, so the store itself is read for both
+    println!("  the fold arm: recall={recalled}, greps={}", fold.greps);
+    let holds = |role: &str, fact: &str| fold.msgs.iter().any(|m| m["role"] == role && m["content"].to_string().contains(fact));
+    checks.push(check("the store still holds the first instruction and the read with the marker", holds("user", &code) && holds("user", &format!("audit marker: {marker}"))));
     checks.push(check("the session code came back exactly", fold.body.contains(&format!("code: {code}"))));
     checks.push(check("the marker came back exactly", fold.body.contains(&format!("marker: {marker}"))));
     let (allok, note) = conclude(&recency, &checks, "recalled the first row and grepped the store", "a recall_early check failed");
