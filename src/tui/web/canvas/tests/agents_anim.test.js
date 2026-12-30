@@ -113,9 +113,9 @@ test("animDelay: a negative delay from the shared clock, the same for every row 
   assert.equal(api.animDelay(10250, 1100), "-350ms");
 });
 
-test("a rebuilt row keeps its animation: --sd and --rd from the shared clock, on a working chat's tile only", async () => {
+test("a rebuilt row keeps its animation: --sd from the shared clock, on a working chat's tile only", async () => {
   const { tree, hear, unmount, clock } = await mounted(123456);
-  const want = (now) => [["--sd", api.animDelay(now, 1100)], ["--rd", api.animDelay(now, 1600)]];
+  const want = (now) => [["--sd", api.animDelay(now, 1100)]];
   assert.deepEqual(glyphOf(tree, "chat_a").props, want(123456), "the working chat's tile");
   assert.deepEqual(glyphOf(tree, "chat_b").props, [], "a chat at rest has no delay");
   assert.deepEqual(glyphOf(tree, "notes").props, [], "a tool has no delay");
@@ -129,9 +129,8 @@ test("a rebuilt row keeps its animation: --sd and --rd from the shared clock, on
   unmount();
 });
 
-test("the styles read the delays on the spinner and the ray", () => {
+test("the style reads the delay on the spinner", () => {
   assert.match(src, /\.badge\.active\{[^}]*animation:spin 1100ms linear infinite;animation-delay:var\(--sd,0ms\)\}/);
-  assert.match(src, /\.r \.gl\.ol\.ray::before\{[^}]*animation:ray 1\.6s linear infinite;animation-delay:var\(--rd,0ms\)\}/);
 });
 
 // WHAT MOVES IN A REBUILT LIST: the rows are made anew at each change; only what differs from the last drawing moves

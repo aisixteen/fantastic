@@ -267,7 +267,7 @@ test("the stock skins compile: day, dark and ember are web, glass is native; a c
   assert.equal(dark.skin.backdrop, "web");
   assert.equal(glass.skin.backdrop, "native");
   assert.equal(dark.skin.css.size, SKIN_SCHEMA.length);
-  assert.equal(SKIN_SCHEMA.length, 118);
+  assert.equal(SKIN_SCHEMA.length, 119);
   const css = (p) => dark.skin.css.get(p);
   assert.equal(css("color.surface.cell"), "rgb(42 21 78)");
   assert.equal(css("color.page.bg"), "rgb(18 7 38)");

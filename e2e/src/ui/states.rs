@@ -59,7 +59,7 @@ impl<'p> AgentsList<'p> {
         let v = self
             .row(id)
             .part("row-face")
-            .eval("(g) => g.firstElementChild ? g.firstElementChild.outerHTML : ''")
+            .eval("(g) => g.querySelector('svg')?.outerHTML ?? ''")
             .await?;
         Ok(v.as_str().map(str::to_string))
     }
@@ -80,7 +80,7 @@ impl<'p> AgentsList<'p> {
         self.row(id).part("row-badge").shown().await
     }
 
-    /// How chat `id`'s badge is drawn: kind, glyph, colours, ring, spin, the tile's outline and the design's tokens; `null` when it has none.
+    /// How chat `id`'s badge is drawn: kind, glyph, colours, ring, spin and the design's tokens; `null` when it has none.
     ///
     /// # Errors
     /// The page's.
@@ -90,13 +90,12 @@ impl<'p> AgentsList<'p> {
 }
 
 const LOOK: &str = r#"(b) => {
-  const g = b.parentElement, cs = getComputedStyle(b), o = getComputedStyle(g, '::before'), f = g.firstElementChild;
+  const cs = getComputedStyle(b), f = b.parentElement.firstElementChild;
   const col = (e) => { const p = document.createElement('i'); p.style.color = e; document.body.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; };
   const tok = (n) => col('var(' + n + ')');
   return {kind: b.className.replace('badge', '').trim(), glyph: b.textContent, shown: cs.display !== 'none',
     bg: cs.backgroundColor, fg: cs.color, ring: cs.boxShadow, border: cs.borderTopColor + '|' + cs.borderRightColor, anim: cs.animationName,
     face: f && f !== b ? getComputedStyle(f).filter : 'none',
-    gl: g.className, ol_bg: o.backgroundColor, ol_img: o.backgroundImage, ol_anim: o.animationName, ol_inset: o.top + ' ' + o.left, ol_pad: o.paddingTop,
     tok: {warn: tok('--fc-color-status-warn'), warn_on: tok('--fc-color-status-warn-on'), error: tok('--fc-color-status-error'), ok: tok('--fc-color-status-ok'), ok_on: tok('--fc-color-status-ok-on'),
-      subtle: tok('--fc-color-text-subtle'), accent: tok('--fc-color-accent-base'), accent_on: tok('--fc-color-accent-on'), raised: tok('--fc-color-surface-raised')}};
+      subtle: tok('--fc-color-text-subtle'), info: tok('--fc-color-status-info'), accent_on: tok('--fc-color-accent-on'), cell: tok('--fc-color-surface-cell')}};
 }"#;

@@ -543,6 +543,14 @@ export default {
           "hex": "#2a154e"
         }
       },
+      "sheet": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.7804, 0.6157, 1.0],
+          "hex": "#c79dff",
+          "alpha": 0.13
+        }
+      },
       "cell-lit": {
         "$value": {
           "colorSpace": "srgb",

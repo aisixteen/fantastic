@@ -2,7 +2,7 @@
 // block; the look is #1366's. Injected by mountCanvas().
 
 import { tint, tok } from "../skin/css.js";
-import { FACE_CSS } from "./cell_face.js";
+import { FACE_CSS } from "../../client/face.js";
 
 /** How long what comes onto the page takes: a cell, and the small things over it (the popup, a menu, a toast). */
 const CELL_IN = "240ms";
@@ -12,6 +12,9 @@ export const OVER_IN = "160ms";
 const GLOW_WAY = "900ms cubic-bezier(0.2, 0.8, 0.2, 1)";
 const GLOW_IN = "700ms ease";
 
+/** What the view switch takes of the pane's upper right corner. */
+const SWITCH = "278px";
+
 /** A text's end fades out where the head's controls lie over it. */
 const UNDER_CONTROLS = `-webkit-mask-image: linear-gradient(90deg, ${tok("color.ink")} calc(100% - 184px), transparent calc(100% - 156px)); mask-image: linear-gradient(90deg, ${tok("color.ink")} calc(100% - 184px), transparent calc(100% - 156px));`;
 
@@ -20,11 +23,20 @@ export const CANVAS_CSS = `
   html, body { margin: 0; padding: 0; height: 100%; background: ${tok("color.page.bg")}; color: ${tok("color.page.text")}; font-family: ${tok("font.family.sans")}; overflow: hidden; }
   #bg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; display: block; }
   #page { position: relative; display: flex; flex-direction: row; width: 100%; height: 100vh; z-index: 1; }
-  #side { flex: 0 0 auto; height: 100vh; overflow: hidden; border-right: 1px solid ${tint("color.ink", 10)}; background: ${tok("color.surface.bezel")}; }
-  #side[hidden] { display: none; }
-  /* under 768px (#1288) the sidebar, when opened, is drawn OVER the column: the canvas stays edge to edge */
-  #side.over { position: absolute; left: 0; top: 28px; bottom: 0; height: auto; box-sizing: border-box; width: min(400px, 100%); z-index: 80; box-shadow: ${tok("shadow.bezel")}; }
+  #side { flex: 0 0 auto; height: 100vh; overflow: hidden; }
+  #side[hidden], #scrim[hidden] { display: none; }
   #canvas { position: relative; flex: 1 1 0; min-width: 0; height: 100vh; overflow: hidden; z-index: 1; }
+  /* THE LISTS AND THE PANE beside them (#1366): the lists stand on the page's own light, the canvas is one pane; the
+     list draws the row of what the pane shows in the pane's colour, so the two are one piece */
+  @media (min-width: 768px) {
+    #page.lists > #canvas { height: calc(100vh - 28px); margin: 14px 14px 14px 0; border-radius: ${tok("radius.bezel")}; background: ${tok("color.surface.sheet")}; }
+  }
+  /* under 768px (#1288) the sidebar, when opened, is drawn OVER the column: the canvas stays edge to edge */
+  #side.over { position: absolute; left: 0; top: 0; bottom: 0; height: auto; box-sizing: border-box; width: min(86vw, 340px); z-index: 80; border-radius: 0 ${tok("radius.bezel")} ${tok("radius.bezel")} 0;
+    background: linear-gradient(158deg, ${tok("color.surface.cell-lit")} 0, ${tok("color.surface.cell")} 100%); box-shadow: ${tok("shadow.bezel-lifted")};
+    animation: side-in ${CELL_IN} ${tok("easing.standard")}; }
+  @keyframes side-in { from { transform: translateX(-100%); } }
+  #scrim { position: absolute; inset: 0; z-index: 79; background: ${tint("color.shade", 55)}; animation: cell-in ${CELL_IN} ${tok("easing.standard")}; }
   .canvas-world { position: absolute; inset: 0; transform-origin: 0 0; }
   /* its own layer only while it pans / zooms (canvas.js moving) */
   #canvas.moving .canvas-world { will-change: transform; }
@@ -169,29 +181,43 @@ export const CANVAS_CSS = `
   #canvas.full-view .agent-frame.full { left: 14px !important; top: 52px !important;
     width: calc(100% - 28px) !important; height: calc(100% - 66px) !important; }
   #canvas.full-view .agent-frame.full .resize-handle, #canvas.full-view .agent-frame.full > .frame-reach { display: none; }
-  /* FIT (#905): the selected agent fills the pane (the frame is sized by the page); no chrome, no camera */
+  /* FIT (#905): the selected agent fills the pane (the frame is sized by the page): one head, no controls, no camera. The
+     view switch lies over the end of the last head */
   #canvas.fit .canvas-world { transform: none !important; }
   #canvas.fit .agent-frame::before, #canvas.fit .agent-frame::after,
-  #canvas.fit .agent-frame > .frame-head, #canvas.fit .agent-frame > .frame-reach,
+  #canvas.fit .agent-frame > .frame-head > .actions, #canvas.fit .agent-frame > .frame-reach,
   #canvas.fit .agent-frame > .resize-handle, #canvas.fit .agent-frame > .far-card { display: none; }
   #canvas.fit .agent-frame > .frame-body { border-radius: 0; }
+  #canvas.fit .agent-frame > .frame-head { box-sizing: border-box; height: 72px; cursor: default; padding: 10px 24px 0; --fs: 44px; }
+  #canvas.fit .agent-frame > .frame-head .who { -webkit-mask-image: none; mask-image: none; }
+  #canvas.fit .agent-frame > .frame-head .who b { font-size: 18px; }
+  #canvas.fit .agent-frame.chat > .frame-head { padding-left: max(24px, calc((100% - 780px) / 2)); }
+  .lists #canvas.fit .agent-frame:last-child > .frame-head { padding-right: ${SWITCH}; }
+  @media (max-width: 767px) { .lists #canvas.fit .agent-frame > .frame-head { height: 58px; padding: 6px 14px 0 66px; --fs: 34px; } #canvas.fit .agent-frame > .frame-head .who b { font-size: 16px; } }
   /* a file opened from a chat stands beside it (#1374): a line between the two */
   #canvas.fit .agent-frame.beside > .frame-body { box-shadow: inset 1px 0 0 ${tok("color.line.button")}; }
   /* a file opened in the chat's place is drawn over it: what is under it stays mounted, unseen (its place and draft keep) */
   #canvas.file-over .agent-frame.covered, #canvas.file-over > [data-part="col-dock"] { visibility: hidden; }
-  /* THE VIEW SWITCH: fit | col | spatial, in the strip the sidebar's show/hide controls are in */
-  .view-switch { position: absolute; top: 0; left: 0; z-index: 70; height: 28px; display: flex; align-items: center; gap: 2px; padding: 0 6px; }
+  /* THE VIEW SWITCH: One | Columns | Free, a pill over the pane's corner; what marks the shown one slides to it */
+  .view-switch { position: absolute; right: 14px; top: 12px; z-index: 70; box-sizing: border-box; display: grid; grid-template-columns: repeat(3, 82px); padding: 3px;
+    border-radius: ${tok("radius.card")}; background: ${tok("color.surface.cell")}; box-shadow: inset 0 0 0 1px ${tint("color.ink", 10)}, ${tok("shadow.bezel")}; }
   .view-switch[hidden] { display: none; }
-  /* the sidebar's button under 768px (#1288), in the strip the view switch leaves there */
-  .side-open { position: absolute; top: 4px; left: 6px; z-index: 70; height: 20px; padding: 0 8px; border-radius: ${tok("radius.chip")}; border: 1px solid ${tint("color.ink", 6)};
-    background: ${tint("color.ink", 5)}; color: ${tok("color.text.muted")}; font: 600 11px ${tok("font.family.mono")}; letter-spacing: 0.5px; text-transform: uppercase; cursor: pointer; }
-  .side-open[hidden] { display: none; }
-  .side-open:hover { background: ${tint("color.ink", 12)}; }
-  .side-open[aria-expanded="true"] { background: ${tint("color.accent.base", 16)}; border-color: ${tint("color.accent.base", 40)}; color: ${tok("color.accent.text")}; }
-  .view-switch button { height: 20px; padding: 0 8px; border-radius: ${tok("radius.chip")}; border: 1px solid ${tint("color.ink", 6)};
-    background: ${tint("color.ink", 5)}; color: ${tok("color.text.muted")}; font: 600 11px ${tok("font.family.mono")}; letter-spacing: 0.5px; text-transform: uppercase; cursor: pointer; }
-  .view-switch button:hover { background: ${tint("color.ink", 12)}; }
-  .view-switch button[aria-pressed="true"] { background: ${tint("color.accent.base", 16)}; border-color: ${tint("color.accent.base", 40)}; color: ${tok("color.accent.text")}; }
+  .view-switch::before { content: ""; position: absolute; left: 3px; top: 3px; bottom: 3px; width: 82px; border-radius: ${tok("radius.control")};
+    background: ${tint("color.ink", 14)}; box-shadow: inset 0 0 0 1px ${tint("color.ink", 10)}; transition: transform ${CELL_IN} ${tok("easing.standard")}; }
+  #canvas[data-view="col"] > .view-switch::before { transform: translateX(82px); }
+  #canvas[data-view="spatial"] > .view-switch::before { transform: translateX(164px); }
+  .view-switch button { position: relative; height: 30px; padding: 0; border: 0; border-radius: ${tok("radius.control")}; background: none; color: ${tok("color.text.muted")};
+    font: 14px ${tok("font.family.sans")}; text-align: center; cursor: pointer; }
+  .view-switch button:hover, .view-switch button[aria-pressed="true"] { color: ${tok("color.text.primary")}; }
+  .view-switch button[aria-pressed="true"] { font-weight: 600; }
+  .view-switch button:focus-visible, .side-open:focus-visible { outline: 2px solid ${tok("color.accent.base")}; outline-offset: -2px; }
+  /* the sidebar's button under 768px (#1288), at the head's start; the open questions it leads to are counted on it */
+  .side-open { position: absolute; top: 9px; left: 12px; z-index: 70; display: grid; place-items: center; width: 44px; height: 40px; padding: 0; border: 0;
+    border-radius: ${tok("radius.card")}; background: ${tok("color.surface.cell")}; box-shadow: inset 0 0 0 1px ${tint("color.ink", 10)}; color: ${tok("color.text.primary")}; cursor: pointer; }
+  .side-open[hidden], .side-open > i[hidden] { display: none; }
+  .side-open > .ic { width: 20px; height: 20px; }
+  .side-open > i { position: absolute; right: -5px; top: -5px; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; border-radius: ${tok("radius.pill")};
+    background: ${tok("color.status.warn")}; color: ${tok("color.status.warn-on")}; font: 700 11px/18px ${tok("font.family.sans")}; text-align: center; }
   /* the viewed-full label: over the frame (top: 52px) */
   .full-hint { position: absolute; top: 26px; left: 50%; transform: translate(-50%, -50%); z-index: 60;
     max-width: calc(100vw - 48px); box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

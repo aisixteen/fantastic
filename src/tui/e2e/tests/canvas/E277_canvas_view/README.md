@@ -16,8 +16,8 @@ mode read through the debug page hook; WebDriver reads no page console, so 9 is 
 |---|---|---|
 | wide | 1 | the page starts in `fit`; a press on the switch moves it to `col` (the pressed button and the canvas's `data-view` follow) |
 | wide | 2 | a reload keeps the choice (`spatial`) |
-| wide | 4 | fit: a click on `b` in the agents list shows `b` alone, filling the pane (less the switch's strip) |
-| wide | 5 | fit: hiding the kernels column then the agents column refits the agent to the wider pane; showing them again gives it back |
+| wide | 4 | fit: a click on `b` in the agents list shows `b` alone, filling the pane |
+| wide | 5 | fit: hiding the lists refits the agent to the wider pane; showing them again gives it back |
 | wide | 8 | the light and the dark skin: the fit agent draws and the switch's text is readable against the page |
 | narrow | 7 | a tab narrower than 768px is forced to `col`, with no switch (the page's state says `col` is drawn; the choice it keeps is noted) |
 | webkit | 1 | as wide's 1, in the WebKitGTK window |
@@ -26,7 +26,7 @@ mode read through the debug page hook; WebDriver reads no page console, so 9 is 
 
 In the narrow run checks 1, 2, 4, 5 and 8 do not apply: under 768px col is forced and the switch
 hidden, and no sidebar is drawn (`sideHidden`, `canvas_state.js`), so there is no switch to press,
-no agents list row and no column to hide; an info note says so.
+no agents list row and no lists to hide; an info note says so.
 
 Every wait is an event of the page (a DOM state), never a beat.
 

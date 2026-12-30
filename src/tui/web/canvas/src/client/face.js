@@ -3,7 +3,7 @@
 // the same everywhere; any other agent has the line icon of its kind. What a view says of itself
 // (`ctx.page.head({state, label})`) is the word under the name and the badge on the picture.
 
-import { tok } from "../skin/css.js";
+import { tok } from "../bundles/skin/css.js";
 
 const ICON = {
   term: "M3 4h14v12H3zM6 8l2.5 2L6 12M10.5 12.5H14",
@@ -24,11 +24,16 @@ const ICON = {
   reload: "M15.5 10a5.5 5.5 0 1 1-1.7-4M14 3v3.2h-3.2",
   min: "M5 14h10",
   max: "M11.5 4H16v4.5M8.5 16H4v-4.5M16 4l-5 5M4 16l5-5",
+  list: "M3.5 5.5h13M3.5 10h13M3.5 14.5h8",
+  side: "M3 4h14v12H3zM8 4v12",
   close: "M5.5 5.5l9 9M14.5 5.5l-9 9",
 };
 
 /** The line icon `name`, in the text's colour. */
 export const icon = (name) => `<svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="${ICON[name]}"/></svg>`;
+
+/** The same icon with nothing of the page's style in it, for a view in its own shadow root. */
+export const iconSvg = (name) => icon(name).replace("<svg ", '<svg fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" ');
 
 /** The kinds of agent a cell names in words: [icon, word], by handler. */
 const KIND = {
@@ -74,10 +79,13 @@ export function toneOf(id) {
 /** The states a badge is drawn for, and its sign (working: a turning ring). */
 const BADGE = { asks: "?", done: "✓", failed: "×", working: "" };
 
+/** Whether an agent is a chat by its handler alone; a bundle over the chat says so itself (`ctx.page.head({chat})`). */
+const isChat = (handler) => handler === "ai_chat.tools";
+
 /** The picture of agent `id` of `handler`, with the badge of `state` (none when idle or unknown). */
-export function faceHtml(id, handler, state = "") {
+export function faceHtml(id, handler, state = "", chat = isChat(handler)) {
   const badge = state in BADGE ? `<i class="bdg ${state}">${BADGE[state]}</i>` : "";
-  if (handler !== "ai_chat.tools") return `<i class="face tool">${icon(kindOf(handler).icon)}${badge}</i>`;
+  if (!chat) return `<i class="face tool">${icon(kindOf(handler).icon)}${badge}</i>`;
   const n = toneOf(id);
   const [l, r, mouth] = FACES[n];
   return `<i class="face t${n}"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="${l}" cy="9" r="1.35"/><circle cx="${r}" cy="9" r="1.35"/><path d="${mouth}"/></svg>${badge}</i>`;
@@ -86,8 +94,8 @@ export function faceHtml(id, handler, state = "") {
 const WORD = { asks: "Asks you", done: "Done", failed: "Failed", working: "Working" };
 
 /** The same picture as one drawing with nothing of the page's style in it, for a view in its own shadow root. */
-export function faceSvg(id, handler) {
-  if (handler !== "ai_chat.tools") return icon(kindOf(handler).icon).replace("<svg ", '<svg fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" ');
+export function faceSvg(id, handler, chat = isChat(handler)) {
+  if (!chat) return iconSvg(kindOf(handler).icon);
   const n = toneOf(id);
   const [l, r, mouth] = FACES[n];
   const ink = tok("color.face.ink");
@@ -106,7 +114,7 @@ const upper = (t) => t.slice(0, 1).toUpperCase() + t.slice(1);
 export function sublineOf(handler, said) {
   if (said !== undefined && said.label !== "") return upper(said.label);
   if (said !== undefined && said.state in WORD) return WORD[said.state];
-  return handler === "ai_chat.tools" ? "Idle" : kindOf(handler).word;
+  return isChat(handler) ? "Idle" : kindOf(handler).word;
 }
 
 /** One turn of the ring of an agent at work. */

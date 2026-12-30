@@ -2,7 +2,7 @@
 // the shadow root a dock is drawn in (the page's CSS stops there).
 
 import { tint, tok } from "../skin/css.js";
-import { FACE_CSS } from "./cell_face.js";
+import { FACE_CSS } from "../../client/face.js";
 
 export const DOCK_CSS = `
   ${FACE_CSS}

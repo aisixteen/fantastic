@@ -67,14 +67,12 @@ do not depend on the page's width.
    makes every AI (`canvas_root create`). A has `transport_retries: 1`, so a stream that dies
    twice fails the call. Each state comes
    from the chat's real path and is checked on A's row (badge class, glyph, colours against the
-   skin tokens, the word under the name, the face's filter, the outline round the tile: a 1.5px
-   ring 3px outside it in the state's colour, drawn by the tile's `::before`):
-   - at rest: no badge, no word, no outline;
+   skin tokens, the word under the name, the face's filter):
+   - at rest: no badge, no word;
    - the group's fold twisty (8a2, #923): the canvas heads the two chats' group in the compact
      list; a press folds it (the chats' rows leave), a second press unfolds it (they come back);
    - Working: `thinking` (the stub holds its answer; a second message meanwhile keeps it
-     Working and is read by the next pass), `writing` (the answer's first line, then a hold), `retrying` (a stream that dies); its
-     outline is a ray running round the tile (the accent over the faint selected line);
+     Working and is read by the next pass), `writing` (the answer's first line, then a hold), `retrying` (a stream that dies);
    - Done: a call that completed: ✓ on ok, kept after the call;
    - Failed: the retried stream dies again: × on error, kept (#795: nothing re-runs it);
    - an empty answer (no text, no call) fails its pass at once, nothing asked again (#1359):
@@ -102,9 +100,9 @@ do not depend on the page's width.
 12. the width (#1364): the sidebar's edge dragged right makes the list wider by as much and the
    canvas takes the rest (12a); a reload keeps it, from the browser's `localStorage` (12b); dragged
    left it is narrower (12c).
-13. the keyboard (#1366): Enter on the kernels part's show/hide control hides the part, which then takes
-   no width; the control stands at the left of the agents' title row and keeps the focus (13a), so
-   Enter again shows the part as it was (13b).
+13. the keyboard (#1366): Enter on the lists' show/hide control hides them; the canvas is wider, and the
+   control keeps the focus in the strip it then stands in (13a), so Enter again shows them as they
+   were (13b).
 
    With `E158_SHOTS=<dir>` the probe saves the tree cell (`tree-<state>.png`) and A's and B's rows
    at 3x (`rows-<state>.png`; some also in the light view skin, `-light`) per state, and the

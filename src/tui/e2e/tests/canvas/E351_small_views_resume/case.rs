@@ -159,7 +159,9 @@ async fn shows(pg: &Page, id: &str, text: &str) -> Result<bool> {
 
 /// Whether the kernel list's rows have kernel `there` and not kernel `gone`.
 async fn listed(pg: &Page, there: usize, gone: Option<usize>) -> Result<bool> {
-    let rows = Ui::new(pg).kernels_list().rows().await?;
+    let list = Ui::new(pg).kernels_list();
+    list.unfold().await?;
+    let rows = list.rows().await?;
     Ok(rows.contains(&kernel(there)) && gone.is_none_or(|g| !rows.contains(&kernel(g))))
 }
 

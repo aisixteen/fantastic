@@ -17,7 +17,7 @@
 
 import { members, resize, show } from "./dock.js";
 import { DOCK_CSS } from "./dock_styles.js";
-import { faceHtml, put } from "./cell_face.js";
+import { faceHtml, put } from "../../client/face.js";
 
 /** The parts this draws (a keyed part is its name and a colon). */
 export const PARTS = ["dock", "leaf", "leaf-head", "leaf-title", "leaf-line", "leaf-body", "tab:", "dock-handle"];
@@ -73,7 +73,7 @@ export function mountDock(o) {
       name.textContent = h.name;
       line.textContent = h.sub;
       line.className = h.state;
-      put(face, `${h.handler} ${h.state}`, faceHtml(id, h.handler, h.state));
+      put(face, `${h.handler} ${h.state} ${h.chat}`, faceHtml(id, h.handler, h.state, h.chat));
     });
     const off = backend.leaf(id, body);
     p = { el, head, body, off: (...gone) => (offHead(), off?.(...gone)), unreg: dnd.register(id, el) };
