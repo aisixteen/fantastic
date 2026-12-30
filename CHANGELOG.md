@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- AI chats: the instructions name the optional keys of a call, `timeout`, `retries` and `id`, and the kernel's `ledger`. A model that was asked for a retry budget had no way to learn where it goes.
 - AI chats: the instructions ask for the calls first and the task's state after them. Asked for the state and the next step first, a model sometimes wrote only those, and its work ended there.
 - Fixed, AI chats: a bracket or mark left behind a call that ran is told to the model and no longer counts toward the three broken answers in a row that stop the work.
 - Fixed, kernel: `reflect` on the root shows `ledger`, `ack_deadletter` and `cancel` to every agent that sees the root. They need no line, but an agent without one could not learn of them.

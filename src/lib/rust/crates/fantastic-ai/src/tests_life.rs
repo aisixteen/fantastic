@@ -580,7 +580,7 @@ async fn a_message_the_history_read_holds_wakes_no_second_pass() {
         &kernel,
         vec![Item::new(
             a.clone(),
-            json!({"type": "send", "client_id": "cli", "text": "first"}),
+            json!({"type": "send", "client_id": "cli", "text": "message-one"}),
         )],
     )
     .await;
@@ -588,7 +588,7 @@ async fn a_message_the_history_read_holds_wakes_no_second_pass() {
         &kernel,
         vec![Item::new(
             a.clone(),
-            json!({"type": "send", "client_id": "cli", "text": "second"}),
+            json!({"type": "send", "client_id": "cli", "text": "message-two"}),
         )],
     )
     .await;
@@ -596,12 +596,12 @@ async fn a_message_the_history_read_holds_wakes_no_second_pass() {
     let reqs: Vec<String> = (0..sa.passes_served())
         .map(|i| Value::Array(sa.request_messages(i)).to_string())
         .collect();
-    let reading = reqs.iter().filter(|r| r.contains("second")).count();
+    let reading = reqs.iter().filter(|r| r.contains("message-two")).count();
     let fresh_second = reqs
         .iter()
         .filter(|r| {
             let at = r.rfind("\"assistant\"").unwrap_or(0);
-            r[at..].contains("second")
+            r[at..].contains("message-two")
         })
         .count();
     assert!(reading >= 1, "{reqs:#?}");

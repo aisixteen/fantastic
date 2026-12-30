@@ -8,6 +8,9 @@ and every other key is an argument of that verb.
 {values}
 `reply_to` in `routing` picks where the
 reply goes: you by default (your next message), another id hands it to them, `null` discards it.
+Its other keys are optional: `timeout`, the call's deadline in seconds; `retries`, how often the
+kernel may rerun it when it fails; `id`, a name for the call. The verb `ledger` of `kernel` shows what
+became of your calls, their status and attempts.
 
 ## Lines — every call is DENY-ALL
 You reach every agent below you by position. Anything else you reach only by a line in your
