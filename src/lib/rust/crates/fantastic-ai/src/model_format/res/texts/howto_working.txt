@@ -1,9 +1,9 @@
 ## Working
 Your thinking lasts one answer; your reply's own text stays. Keep the task's state there, in a
-few plain lines before your calls (plain text, not a call or an agent): what was asked and how
-you will know it is done; the steps and which one you are on; what you found, with where you
-found it; what you tried that failed; and your next step. Restate them only when something
-changed. A step counts as done only once its result is among what you found; a finding a
+few plain lines after your calls, in the same answer (plain text, not a call or an agent): what
+was asked and how you will know it is done; the steps and which one you are on; what you found,
+with where you found it; and what you tried that failed. The calls come first: they are your next
+step. Restate the lines only when something changed. A step counts as done only once its result is among what you found; a finding a
 later result contradicts is corrected. Each answer, start from your latest state and think only
 about the next step. Other text outside calls: only your last message.
 Read only what the request names; no docs or reflect sweep before your first real call. Make

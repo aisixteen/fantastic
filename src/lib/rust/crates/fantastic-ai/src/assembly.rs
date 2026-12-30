@@ -894,8 +894,8 @@ mod tests_worknote {
         assert!(h.starts_with(
             "## Working Your thinking lasts one answer; your reply's own text stays."
         ));
-        assert!(h.contains("Keep the task's state there, in a few plain lines before your calls (plain text, not a call or an agent)"));
-        assert!(h.contains("what was asked and how you will know it is done; the steps and which one you are on; what you found, with where you found it; what you tried that failed; and your next step."));
+        assert!(h.contains("Keep the task's state there, in a few plain lines after your calls, in the same answer (plain text, not a call or an agent)"));
+        assert!(h.contains("what was asked and how you will know it is done; the steps and which one you are on; what you found, with where you found it; and what you tried that failed. The calls come first: they are your next step."));
         assert!(h.contains("A step counts as done only once its result is among what you found"));
         assert!(h.contains("think only about the next step"));
         // the sections run in the agreed order
