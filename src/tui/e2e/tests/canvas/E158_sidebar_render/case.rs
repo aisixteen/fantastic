@@ -327,6 +327,25 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String
     info.insert("ask".into(), joined(ask).await);
     r.set(&format!("{tag}: 8j4 the answer wakes it: Done"), p8.ends(n, &["ask:asks you", "done:done"], 30.0).await?);
     info.insert("seen".into(), json!(p8.seen().await?));
+    // 8k: a click is given to no row when the one it went down on was drawn anew before it came up
+    let target = list.row(B).part("row-main");
+    list.wheel_to(&list.row(B)).await?;
+    pg.frames(6).await?;
+    let at = target.rect().await?;
+    let was = list.selected().await?;
+    let mut kept = false;
+    if let Some(b) = at.as_ref().filter(|_| was.as_deref() != Some(B)) {
+        let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+        pg.mouse("mouseMoved", x, y, 0, 0).await?;
+        pg.mouse("mousePressed", x, y, 1, 0).await?;
+        // a whole call of A while the button is down: its states are drawn after the release
+        info.insert("pressed".into(), joined(spawn_send(port, "S_AGAIN")).await);
+        pg.frames(6).await?;
+        pg.mouse("mouseReleased", x, y, 1, 0).await?;
+        kept = pg.until_fn(20.0, || async { Ok(list.selected().await?.as_deref() == Some(B)) }).await?;
+    }
+    info.insert("press".into(), json!({"was": was, "now": list.selected().await?}));
+    r.set(&format!("{tag}: 8k a click on B's row selects B though A ran a call between the press and the release"), kept);
     Ok(())
 }
 

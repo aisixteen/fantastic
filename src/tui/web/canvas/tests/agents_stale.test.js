@@ -26,6 +26,7 @@ function fakeEl() {
 
 // the mounted module draws with this page's document
 globalThis.document = { createElement: () => fakeEl() };
+globalThis.window = { addEventListener() {}, removeEventListener() {} };
 
 function start(first, chats) {
   let tree = first;

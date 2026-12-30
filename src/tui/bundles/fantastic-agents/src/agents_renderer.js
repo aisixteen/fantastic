@@ -639,6 +639,8 @@ export class AgentsVM extends ViewModel {
   first = signal(false);
   inGroup = signal({});
   tick = signal(0);
+  // the pointer is down on the list: it is not drawn again until it is up (`holdPressed`)
+  held = signal(false);
 
   searching = computed(() => this.filter.value.trim() !== "");
   title = computed(() => {
@@ -1238,6 +1240,7 @@ function pinRowsInto(host, vm, body) {
 /** The view: the shadow root `root` (its MARKUP in place) drawn from `vm`; `body` is the panel a drag
  *  leaves. Its handlers call the view-model's commands. */
 export function render(root, vm, body) {
+  if (vm.held.value) return;
   var $ = function (id) { return root.getElementById(id); };
   $("ttl").textContent = vm.title.value;
   var err = $("err"), msg = vm.error.value;
@@ -1249,6 +1252,22 @@ export function render(root, vm, body) {
   rebuilt(pins, function () { pinRowsInto(pins, vm, body); });
   $("sw").setAttribute("aria-checked", String(vm.filesOn.value));
   $("full").setAttribute("aria-checked", String(vm.full.value));
+}
+
+// A PRESS KEEPS ITS ROW: a drawing makes every row anew, and a click is given to none when the row it went down on is
+// gone by the time it comes up. From the press on `body` to its release anywhere in `win` the list stays as it is; what
+// changed meanwhile is drawn right after the click. Returns what takes the listeners off.
+export function holdPressed(body, vm, win) {
+  var down = function (e) { if (e.button === 0) vm.held.value = true; };
+  // the click comes in the same step as the release: the drawing is put after it
+  var up = function () { if (vm.held.peek()) win.setTimeout(function () { vm.held.value = false; }, 0); };
+  var ends = ["pointerup", "pointercancel", "contextmenu", "blur"];
+  body.addEventListener("pointerdown", down);
+  ends.forEach(function (k) { win.addEventListener(k, up, true); });
+  return function () {
+    body.removeEventListener("pointerdown", down);
+    ends.forEach(function (k) { win.removeEventListener(k, up, true); });
+  };
 }
 
 export function mount(ctx) {
@@ -1269,6 +1288,7 @@ export function mount(ctx) {
   });
   $("filter").addEventListener("input", function () { vm.setFilter($("filter").value); });
   var off = view(ctx.root, vm, function (root, m) { render(root, m, ctx.body); });
+  var free = holdPressed(ctx.body, vm, window);
   // UNMOUNT: the events, the bus, the holders' watches and the clock go with the frame
-  return function () { off(); vm.dispose(); };
+  return function () { free(); off(); vm.dispose(); };
 }

@@ -189,3 +189,32 @@ test("a branch opened turns its twisty and brings its rows in; what a filter lea
   assert.deepEqual(moving(tree), []);
   unmount();
 });
+
+// A click goes to no row when the one it went down on was made anew before it came up
+test("while the pointer is down on the list its rows stay; what changed is drawn after the click", async (t) => {
+  const { tree, hear, unmount, vm } = await mounted();
+  t.after(unmount);
+  const on = {}, body = { addEventListener: (k, f) => { on[k] = f; }, removeEventListener: (k) => { delete on[k]; } };
+  const late = [], ends = {};
+  const win = { addEventListener: (k, f) => { ends[k] = f; }, removeEventListener: (k) => { delete ends[k]; }, setTimeout: (f) => late.push(f) };
+  const free = api.holdPressed(body, vm, win);
+  const rows = [...tree.children];
+  const same = () => tree.children.length === rows.length && tree.children.every((r, i) => r === rows[i]);
+  on.pointerdown({ button: 0 });
+  hear({ type: "status_changed", agent: "chat_b", phase: "thinking" });
+  assert.ok(same(), "the pressed row is the one the release finds");
+  ends.pointerup({});
+  assert.ok(same(), "the click that comes with the release finds it too");
+  late.splice(0).forEach((f) => f());
+  assert.ok(!same(), "then the change is drawn");
+  assert.ok(glyphOf(tree, "chat_b").className.includes("active"));
+  // another button holds nothing; a press taken away by a scroll or a drag lets go
+  on.pointerdown({ button: 2 });
+  assert.equal(vm.held.peek(), false);
+  on.pointerdown({ button: 0 });
+  ends.pointercancel({});
+  late.splice(0).forEach((f) => f());
+  assert.equal(vm.held.peek(), false);
+  free();
+  assert.deepEqual([Object.keys(on), Object.keys(ends)], [[], []]);
+});
