@@ -258,6 +258,14 @@ export const remade = (was, wasKey, now, key) =>
 
 // ─── the drawing ──────────────────────────────────────────────────
 
+/** The cells the canvas shows now (`shown`, their ids), and which of them came since the last drawing, whose `shown`
+ *  is `before` (null: there was none, and nothing came). A frame made for a cell that was shown already (fit shows
+ *  another agent, the view is switched) is no cell that came. */
+export const cellsCame = (before, cells) => {
+  const shown = new Set([...cells.values()].filter((c) => !c.place.hidden).map((c) => c.id));
+  return { shown, came: new Set([...shown].filter((id) => before !== null && !before.has(id))) };
+};
+
 /** The head controls a frame shows pressed (`aria-pressed`), as the plan says: minimized, viewed full. The page's state of the frame, said where a test reads it (#921). */
 export const pressedOf = (v) => [
   ["min", v.minimized],

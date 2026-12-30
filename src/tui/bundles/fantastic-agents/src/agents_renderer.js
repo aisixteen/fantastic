@@ -15,6 +15,10 @@ import { ViewModel, batch, computed, signal, untracked, view } from "@fantastic/
 // itself (`ctx.page.jobs` = the exec agent's `status`, `ctx.page.schedules` = the scheduler's `list`)
 // and reads again on the holder's own events (`ctx.page.watch`), never on a timer.
 
+// THE MOTIONS of the list, in ms: a row that came, its badge popping, its twisty turned open or shut. Each is a
+// class of the row and the keyframes of the same name (`motions` below).
+var MOVES = { "m-in": 200, "m-pop": 320, "m-turn": 140, "m-shut": 140 };
+
 var STYLE = `
 *{box-sizing:border-box}
 :host{display:block;height:100%;container-type:inline-size}
@@ -52,11 +56,14 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .sw i{position:relative;display:block;width:30px;height:18px;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-well);box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
 .sw i::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--fc-color-text-subtle)}
 .sw[aria-checked="true"] i{background:var(--fc-color-accent-base)}
-.sw[aria-checked="true"] i::after{left:14px;background:var(--fc-color-accent-on)}
+.sw[aria-checked="true"] i::after{transform:translateX(12px);background:var(--fc-color-accent-on)}
+/* the knob slides once a person moved it: a state the list starts with is there at once */
+.sw.moved i{transition:background-color 160ms var(--fc-easing-standard)}
+.sw.moved i::after{transition:transform 160ms var(--fc-easing-standard),background-color 160ms var(--fc-easing-standard)}
 .scroll{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
 .tree{display:flex;flex-direction:column;gap:1px}
 .r{position:relative;display:flex;align-items:center;border-radius:var(--fc-radius-card)}
-.tw svg{display:block;transition:transform .12s}
+.tw svg{display:block}
 .tw.open svg{transform:rotate(90deg)}
 .r .tw{flex:none;display:grid;place-items:center;width:18px;height:28px;border-radius:var(--fc-radius-chip);color:var(--fc-color-text-subtle)}
 .r .tw.none{visibility:hidden}
@@ -112,6 +119,15 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .note.err{color:var(--fc-color-status-error)}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes ray{to{--ray:360deg}}
+/* a row slides from the side, never up or down: the scroll place is read from the rows' tops (rebuilt) */
+.m-in{animation:m-in ${MOVES["m-in"]}ms var(--fc-easing-standard);animation-delay:var(--m-in,0ms)}
+.m-pop .badge{animation:m-pop ${MOVES["m-pop"]}ms var(--fc-easing-standard);animation-delay:var(--m-pop,0ms)}
+.m-turn .tw svg{animation:m-turn ${MOVES["m-turn"]}ms var(--fc-easing-in-out);animation-delay:var(--m-turn,0ms)}
+.m-shut .tw svg{animation:m-shut ${MOVES["m-shut"]}ms var(--fc-easing-in-out);animation-delay:var(--m-shut,0ms)}
+@keyframes m-in{from{opacity:0;transform:translateX(-8px)}}
+@keyframes m-pop{from{opacity:0;transform:scale(.4)}60%{opacity:1;transform:scale(1.25)}}
+@keyframes m-turn{from{transform:rotate(0)}}
+@keyframes m-shut{from{transform:rotate(90deg)}}
 @media (pointer:coarse){@container (max-width:520px){
 .view{position:relative}
 :host([data-host-head]) .head{display:flex}
@@ -135,7 +151,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .go{display:grid;width:34px;height:34px}
 .pins{margin:0 -12px;padding:6px 12px 14px}
 }}
-@media (prefers-reduced-motion:reduce){*,.r .gl.ol.ray::before{animation:none!important}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after,.r .gl.ol.ray::before{animation:none!important;transition:none!important}}
 `;
 
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A row
@@ -693,6 +709,9 @@ export class AgentsVM extends ViewModel {
   // each folder's listings: how many were asked for, and the newest one answered (answers may come out of order)
   #listed = {};
   #filesRead = false;
+  // the reads out whose rows were there before this view, or changed while it was away (its start, a restored
+  // state, a reconnect)
+  #hushed = 0;
   // THE HOLDERS (#1002): {id: {kind, seq, off}}, one per exec agent and scheduler in the tree
   #holders = {};
   #reads = false;
@@ -725,9 +744,7 @@ export class AgentsVM extends ViewModel {
     this.#hold(agent.on((ev) => this.heard(ev)));
     // the page's socket came back: what changed meanwhile is read
     if (typeof this.page.onReconnect === "function") this.#hold(this.page.onReconnect(() => this.read()));
-    this.#refreshTree();
-    this.#readPhases();
-    this.#readInquiries();
+    this.#stillWhile(Promise.all([this.#refreshTree(), this.#readPhases(), this.#readInquiries()]));
     var t = this.clock.setInterval(() => { this.tick.value = this.tick.peek() + 1; }, 60000);
     this.own(() => this.clock.clearInterval(t));
   }
@@ -736,7 +753,16 @@ export class AgentsVM extends ViewModel {
    *  again first: a restarted kernel holds no watch) and each holder's count (the page's socket came back, and what changed meanwhile is read). */
   read() {
     Object.keys(this.#holders).forEach((id) => this.#readHolder(id));
-    return Promise.all([this.#refreshTree(), this.#readPhases(), this.#readInquiries(), this.#rereadDirs()]);
+    return this.#stillWhile(Promise.all([this.#refreshTree(), this.#readPhases(), this.#readInquiries(), this.#rereadDirs()]));
+  }
+
+  /** True while what is read is no news to the person: nothing in the list moves. */
+  get still() { return this.#hushed > 0; }
+  #stillWhile(p) {
+    var end = () => { this.#hushed--; };
+    this.#hushed++;
+    p.then(end, end);
+    return p;
   }
 
   /** Say to the host that the list is here (it answers with `restore`). */
@@ -820,8 +846,10 @@ export class AgentsVM extends ViewModel {
     }
     var r = restoredInto({ selected: this.selected.peek() }, m, this.id);
     if (!r) return;
+    this.#hushed++;
     batch(() => { RESTORED.forEach((k) => { if (Object.prototype.hasOwnProperty.call(r, k)) this[k].value = r[k]; }); });
-    this.#syncFiles();
+    this.#hushed--;
+    this.#stillWhile(this.#syncFiles());
   }
 
   #secs() { return this.clock.now() / 1000; }
@@ -936,14 +964,15 @@ export class AgentsVM extends ViewModel {
   #syncFiles() {
     var plan = watchPlan(wantedWatches(this.filesOn.peek(), this.open.peek()), this.#watching);
     // followed first, then listed: a file made in between is in the listing
-    plan.add.forEach((p) => {
+    var read = plan.add.map((p) => {
       this.#watching[p] = true;
-      this.#watchDir(p).then(() => this.#readDir(p));
+      return this.#watchDir(p).then(() => this.#readDir(p));
     });
     plan.drop.forEach((p) => {
       delete this.#watching[p];
       this.#call({ type: "unwatch_path", path: p });
     });
+    return Promise.all(read);
   }
 
   // what the events asked for, read once; events heard meanwhile are read right after
@@ -1032,6 +1061,37 @@ export function rebuilt(box, build) {
   }
 }
 
+// WHAT MOVES IN A REBUILT LIST: every row is made anew at each change, so each list (`host`) remembers its last
+// drawing, and only what differs from it moves: a row that was not there comes in, a badge whose state changed
+// pops, a twisty that was turned turns. Nothing moves in a list's first drawing, in what a filter leaves, or while
+// the view reads what was there before it (`vm.still`). A motion under way when the list is rebuilt goes on from
+// where it was, as the spins do.
+var drawings = new WeakMap();
+export function motions(host, vm) {
+  var last = drawings.get(host), now = vm.clock.now(), filter = vm.filter.value, still = !last || vm.still;
+  var rows = new Map();
+  drawings.set(host, { rows: rows, filter: filter });
+  function play(w, cls, since) {
+    if (!(now - since < MOVES[cls])) return;
+    w.className += " " + cls;
+    w.style.setProperty("--" + cls, "-" + (now - since) + "ms");
+  }
+  // row `w` of `key`; `m`: the state its badge shows, whether its twisty is open (undefined: it has none)
+  return function (key, w, m) {
+    var was = last && last.rows.get(key), r = { came: -Infinity, turned: -Infinity, popped: -Infinity, state: m.state, open: m.open };
+    if (was) {
+      r.came = was.came;
+      r.popped = was.state === m.state ? was.popped : still ? -Infinity : now;
+      r.turned = was.open === m.open || was.open === undefined ? was.turned : still ? -Infinity : now;
+    } else if (!still && last.filter === filter) r.came = now;
+    rows.set(key, r);
+    play(w, "m-in", r.came);
+    // a working chat's badge spins (`active`)
+    if (m.state !== "active") play(w, "m-pop", r.popped);
+    if (m.open !== undefined) play(w, m.open ? "m-turn" : "m-shut", r.turned);
+  };
+}
+
 // an AI agent's face (the design's robot head, a small png inline: the view loads nothing)
 var ROBOT = '<img class="face" alt="" src="data:image/png;base64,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">';
 var CHEV = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5"/></svg>';
@@ -1057,7 +1117,7 @@ function foldButton(row, foldable, folded, onFold) {
 }
 function waitRows(host, vm) {
   host.textContent = "";
-  var rows = vm.waiting.value, chats = vm.chats.value;
+  var rows = vm.waiting.value, chats = vm.chats.value, moves = motions(host, vm);
   host.hidden = rows.length === 0;
   if (!rows.length) return;
   var h = el("h2", "", "Waiting for you"); h.appendChild(el("span", "pill", String(rows.length)));
@@ -1068,10 +1128,11 @@ function waitRows(host, vm) {
     var who = el("span", "who"); who.appendChild(el("b", "", w.who)); who.appendChild(el("span", "", w.text));
     b.appendChild(who); b.appendChild(el("span", "age", w.age));
     b.addEventListener("click", function () { vm.select(w.asker); });
+    moves(w.asker + "\n" + w.text, b, {});
     host.appendChild(b);
   });
 }
-function agentRow(vm, row) {
+function agentRow(vm, row, moves) {
   var selected = vm.selected.value, filesId = vm.filesId.value, inGroup = vm.inGroup.value;
   var w = el("div", "r a" + (row.chat ? "" : " t") + (selected === row.id ? " sel" : ""));
   w.setAttribute("role", "treeitem"); w.dataset.id = row.id;
@@ -1107,9 +1168,10 @@ function agentRow(vm, row) {
   if (row.folded && row.asksBelow > 0) b.appendChild(el("span", "asks", row.asksBelow + " asks"));
   b.addEventListener("click", function () { vm.select(row.id); });
   w.appendChild(b);
+  moves("agent " + row.id, w, { state: row.state ? row.state.kind : "", open: row.foldable ? !row.folded : undefined });
   return w;
 }
-function fileRow(vm, row, base, body) {
+function fileRow(vm, row, base, body, moves) {
   var selPath = vm.selPath.value;
   var w = el("div", "r f" + (row.dir ? " d" : "") + (selPath === row.path ? " sel" : ""));
   w.setAttribute("role", "treeitem"); w.dataset.path = row.path;
@@ -1117,6 +1179,7 @@ function fileRow(vm, row, base, body) {
   w.style.paddingLeft = (row.depth * 14) + "px";
   for (var d = base + 1; d <= row.depth; d++) { var gd = el("span", "gd"); gd.style.left = (d * 14 - 1) + "px"; w.appendChild(gd); }
   w.appendChild(foldButton(row, row.dir, !row.open, function () { vm.toggleDir(row.path); }));
+  moves("file " + row.path, w, { open: row.dir ? row.open : undefined });
   var b = el("button", "main hov"); b.type = "button"; b.dataset.part = "row-main"; if (row.path !== row.name) b.dataset.whole = row.path;
   b.appendChild(glyph(row.dir ? FOLDER : FILE));
   b.appendChild(el("span", "name", row.name));
@@ -1136,10 +1199,11 @@ function fileRow(vm, row, base, body) {
   });
   return w;
 }
-function projectRow(vm, row) {
+function projectRow(vm, row, moves) {
   var w = el("div", "r f d");
   w.setAttribute("role", "treeitem"); w.style.paddingLeft = (row.depth * 14) + "px";
   w.appendChild(foldButton(row, true, !row.open, function () { vm.setFiles(!vm.filesOn.peek()); }));
+  moves("project", w, { open: row.open });
   var b = el("button", "main hov"); b.type = "button"; b.dataset.whole = vm.filesRoot.value;
   b.appendChild(glyph(FOLDER));
   b.appendChild(el("span", "name", row.name));
@@ -1150,10 +1214,10 @@ function projectRow(vm, row) {
 function treeRowsInto(host, vm, body) {
   host.textContent = "";
   if (!vm.tree.value) return;
-  var filesId = vm.filesId.value, base = 0;
+  var filesId = vm.filesId.value, base = 0, moves = motions(host, vm);
   vm.rows.value.forEach(function (row) {
-    if (row.kind === "file") host.appendChild(fileRow(vm, row, base, body));
-    else { if (filesId !== "" && row.id === filesId) base = row.depth; host.appendChild(agentRow(vm, row)); }
+    if (row.kind === "file") host.appendChild(fileRow(vm, row, base, body, moves));
+    else { if (filesId !== "" && row.id === filesId) base = row.depth; host.appendChild(agentRow(vm, row, moves)); }
   });
   if (vm.treeNote.value) host.appendChild(el("div", "note", "reading the files…"));
 }
@@ -1162,10 +1226,11 @@ function pinRowsInto(host, vm, body) {
   var rows = vm.pins.value;
   host.hidden = rows.length === 0;
   if (host.hidden) return;
+  var moves = motions(host, vm);
   rows.forEach(function (row) {
-    if (row.kind === "file") host.appendChild(fileRow(vm, row, 1, body));
-    else if (row.kind === "project") host.appendChild(projectRow(vm, row));
-    else host.appendChild(agentRow(vm, row));
+    if (row.kind === "file") host.appendChild(fileRow(vm, row, 1, body, moves));
+    else if (row.kind === "project") host.appendChild(projectRow(vm, row, moves));
+    else host.appendChild(agentRow(vm, row, moves));
   });
   if (vm.pinsNote.value) host.appendChild(el("div", "note", "reading the files…"));
 }
@@ -1195,8 +1260,13 @@ export function mount(ctx) {
   try { CSS.registerProperty({ name: "--ray", syntax: "<angle>", initialValue: "0deg", inherits: false }); } catch (e) {}
   var vm = new AgentsVM({ agent: ctx.agent, bus: ctx.bus, id: ctx.id, page: ctx.page });
   var $ = function (id) { return ctx.root.getElementById(id); };
-  $("sw").addEventListener("click", function () { vm.setFiles(!vm.filesOn.peek()); });
-  $("full").addEventListener("click", function () { vm.toggleFull(); });
+  $("sw").addEventListener("click", function () { $("sw").classList.add("moved"); vm.setFiles(!vm.filesOn.peek()); });
+  $("full").addEventListener("click", function () { $("full").classList.add("moved"); vm.toggleFull(); });
+  // a motion that has played is taken off: a list hidden and shown again would play it again
+  ctx.body.addEventListener("animationend", function (e) {
+    var w = Object.prototype.hasOwnProperty.call(MOVES, e.animationName) && e.target.closest("." + e.animationName);
+    if (w) w.classList.remove(e.animationName);
+  });
   $("filter").addEventListener("input", function () { vm.setFilter($("filter").value); });
   var off = view(ctx.root, vm, function (root, m) { render(root, m, ctx.body); });
   // UNMOUNT: the events, the bus, the holders' watches and the clock go with the frame

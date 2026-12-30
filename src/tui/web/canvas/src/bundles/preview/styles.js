@@ -56,6 +56,7 @@ const CSS = `
   .preview-view .reflect h3 { margin: 0 0 6px; color: ${tok("color.text.bright")}; }
   .preview-view .reflect pre { margin: 6px 0; padding: 8px 10px; overflow: auto; background: ${tok("color.surface.code")}; border-radius: ${tok("radius.card")}; color: ${tok("color.text.code")}; }
   .preview-view .reflect .acts { display: flex; gap: 8px; margin-top: 10px; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 `;
 
 /** The style in the document, or in the shadow root `where` is drawn in (the page's CSS stops at a shadow root). */

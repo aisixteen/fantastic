@@ -37,6 +37,7 @@ import {
   presetsOf,
   groupPresetOf,
   remade,
+  cellsCame,
   showsItem,
   sideHidden,
   sideOverlayOf,
@@ -792,4 +793,13 @@ test("one history entry while a file is open: pushed when a file opens, stepped 
   assert.equal(poppedStep(false, true), "back", "a step forward onto the entry with no file open: off it again");
   assert.equal(poppedStep(true, true), null);
   assert.equal(poppedStep(false, false), null);
+});
+
+test("cellsCame: a cell not shown at the last drawing came; none did in the first one; a frame made again for a cell that was shown is no news", () => {
+  const cells = (o) => new Map(Object.entries(o).map(([id, hidden]) => [id, { id, place: { hidden } }]));
+  const first = cellsCame(null, cells({ a: false, b: true }));
+  assert.deepEqual([[...first.shown], [...first.came]], [["a"], []]);
+  const next = cellsCame(first.shown, cells({ a: false, b: false, c: false }));
+  assert.deepEqual([...next.came], ["b", "c"], "one shown again, and a new one");
+  assert.deepEqual([...cellsCame(next.shown, cells({ a: false, b: false, c: false })).came], []);
 });

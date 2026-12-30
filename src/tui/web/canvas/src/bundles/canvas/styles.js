@@ -4,6 +4,10 @@
 
 import { tint, tok } from "../skin/css.js";
 
+/** How long what comes onto the page takes: a cell, and the small things over it (the popup, a menu, a toast). */
+const CELL_IN = "240ms";
+export const OVER_IN = "160ms";
+
 export const CANVAS_CSS = `
   html, body { margin: 0; padding: 0; height: 100%; background: ${tok("color.page.bg")}; color: ${tok("color.page.text")}; font-family: ${tok("font.family.sans")}; overflow: hidden; }
   #bg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; display: block; }
@@ -111,10 +115,16 @@ export const CANVAS_CSS = `
     background: linear-gradient(45deg, transparent 50%, ${tint("color.ink", 30)} 50%); }
   .resize-handle.nw { top: -40px; left: -8px; cursor: nwse-resize; border-radius: ${tok("radius.handle")} 0 0 0;
     background: linear-gradient(315deg, transparent 50%, ${tint("color.ink", 30)} 50%); }
+  /* A CELL THAT CAME fades in, by opacity alone: its box is read while it plays (the zoom of a preview, the
+     drops), and the fade is the compositor's, no shadow is painted again. canvas.js takes the class off after it */
+  .agent-frame.came { animation: cell-in ${CELL_IN} ${tok("easing.standard")}; }
+  @keyframes cell-in { from { opacity: 0; } }
   .agent-frame.flash { box-shadow: ${tok("shadow.flash")} !important; }
   .canvas-toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 1100;
     background: ${tok("color.surface.toast")}; color: ${tok("color.status.error-text")}; padding: 8px 14px; border-radius: ${tok("radius.panel")};
-    font: 13px ${tok("font.family.mono")}; box-shadow: ${tok("shadow.toast")}; }
+    font: 13px ${tok("font.family.mono")}; box-shadow: ${tok("shadow.toast")};
+    animation: toast-in ${OVER_IN} ${tok("easing.standard")}; }
+  @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
   /* VIEWING ONE AGENT FULL: no world transform, the frame fills the page */
   #canvas.full-view .canvas-world { transform: none !important; }
   #canvas.full-view .agent-frame.full { left: 12px !important; top: 44px !important;
@@ -155,9 +165,12 @@ export const CANVAS_CSS = `
   /* A CELL'S HEAD MENU (right-click on the head, #133): Hide, Delete */
   .cell-menu { position: fixed; z-index: 1200; display: flex; flex-direction: column; min-width: 120px; padding: 4px;
     border-radius: ${tok("radius.control")}; background: ${tok("color.surface.raised")}; border: 1px solid ${tint("color.ink", 10)};
-    box-shadow: ${tok("shadow.toast")}; }
+    box-shadow: ${tok("shadow.toast")}; animation: menu-in ${OVER_IN} ${tok("easing.standard")}; }
+  @keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } }
   .cell-menu button { font: 12.5px ${tok("font.family.sans")}; text-align: left; color: ${tok("color.text.primary")}; background: transparent;
     border: 0; border-radius: ${tok("radius.control")}; padding: 5px 10px; cursor: pointer; }
   .cell-menu button:hover { background: ${tint("color.accent.base", 16)}; }
   .cell-menu button[data-intent="delete"] { color: ${tok("color.status.error-text")}; }
+  /* the whole page's (the popup's too); a frame's view has its own in its shadow root */
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 `;

@@ -5,6 +5,9 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Page (#1366): what comes or changes is shown by a short, calm motion; colours and layout stay as they were. Chat: a new row rises in, a sent message comes up from the field, a call whose reply lands is marked for a moment (a failed one in red), an opened group, thought or set-aside part comes in. Agents list: a new row, a changed state, a turned arrow, the switches. Canvas: a new cell, the popup, the menu, the message at the bottom. What was there before is drawn at once, and an idle page draws nothing.
+- Fixed, page: with reduced motion asked of the system nothing moves; the dots of a running call and every transition still did.
+- Fixed, AI chat: a sent message stays on the screen until its stored row is drawn; it was gone for a moment. A thought whose pass broke off is no longer shown as being written for ever.
 - AI chats: the instructions name the optional keys of a call, `timeout`, `retries` and `id`, and the kernel's `ledger`. A model that was asked for a retry budget had no way to learn where it goes.
 - AI chats: the instructions ask for the calls first and the task's state after them. Asked for the state and the next step first, a model sometimes wrote only those, and its work ended there.
 - Fixed, AI chats: a bracket or mark left behind a call that ran is told to the model and no longer counts toward the three broken answers in a row that stop the work.

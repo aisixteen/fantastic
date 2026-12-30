@@ -116,6 +116,8 @@ async fn webkit(rig: &Rig, cfg: &Config, r: &mut Checks, info: &mut Map<String, 
         info.insert(format!("{tag} ua"), json!(wk.ua));
         let canvas = ui.canvas();
         ui.until(30.0, || canvas.present()).await?;
+        // the lists come after the canvas and move its switch
+        ui.expect("the lists", 20.0, || async { ui.agents_list().shown().await }).await?;
         ui.canvas().switch("spatial").click().await?;
         ui.until(20.0, || async { Ok(ui.frames().await?.len() == 2) }).await?;
         let list = ui.agents_list();
