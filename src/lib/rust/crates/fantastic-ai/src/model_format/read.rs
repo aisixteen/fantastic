@@ -48,6 +48,9 @@ pub(crate) struct Read {
     /// ran. A later check that re-asks the answer whole (the thinking cut, a loop, the slip
     /// limit) tells these beside its own note.
     pub(crate) unran: Option<String>,
+    /// A bad block of the answer was meant as a call: something did not run. False when all that
+    /// is wrong is a mark left behind a call that ran, or one that closes nothing.
+    pub(crate) lost: bool,
     /// The answer of our own form was stopped at the output bound inside a call.
     pub(crate) open: bool,
     /// An answer of another form cut at the output bound inside a call: its whole calls go
@@ -151,15 +154,31 @@ pub(crate) fn read_at(raw: &str, decl: &Decl, bound: bool) -> Read {
         };
         text.push_str(&crate::stream_parts::unsent_line(&raw[p.start..], begun));
     }
+    let lost = judged.iter().enumerate().any(|(i, p)| match &p.what {
+        What::Text | What::Thought | What::Foreign(Foreign::Closer, _) => false,
+        What::Calls(calls) => {
+            p.within.is_some() || calls.iter().any(|c| tool_call(g, c).is_err())
+        }
+        What::Fault(..) => !left_over(d, raw, i.checked_sub(1).map(|b| &judged[b]), p),
+        What::Open(..) | What::Foreign(..) => true,
+    });
     let (bad, slips, unran) = verdict(reports, ran);
     Read {
         text,
         bad,
         slips,
         unran,
+        lost,
         open: false,
         cut: cut.is_some(),
     }
+}
+
+/// Is the bad part `p` only what is left of a block after its call, `before` it, was read whole?
+pub(crate) fn left_over(d: &Dialect, raw: &str, before: Option<&Part>, p: &Part) -> bool {
+    matches!(p.what, What::Fault(..))
+        && before.is_some_and(|b| matches!(b.what, What::Calls(_)) && b.end == p.start)
+        && !d.opens_in(&raw[p.start..p.end])
 }
 
 /// `raw` without its thinking, the white space around it off, and its other parts where

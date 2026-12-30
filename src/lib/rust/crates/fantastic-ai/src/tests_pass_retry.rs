@@ -1925,6 +1925,37 @@ async fn slips_count_per_client() {
     }
 }
 
+/// A mark left behind a call that ran lost nothing: it is told, and any number of such answers
+/// in a row stops no pass. A broken call after them counts from one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mark_left_behind_a_call_that_ran_stops_no_pass() {
+    // a model whose block holds our object as it is
+    const FRAMED: &str = "global.amazon.ergo-1.0";
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "tr_sl_m").await;
+    set_model(&kernel, &backend, FRAMED).await;
+    let id = crate::dialect::for_model(FRAMED, None).id;
+    let good =
+        crate::dialect::written::send(id, "kernel", json!({"type": "reflect", "tree": "none"}));
+    let end = closer(id);
+    let end = &end[end.rfind('<').expect("the closer")..];
+    let marked = good.replacen(end, &format!("}}{end}"), 1);
+    let broken = format!("{good}\n{}", good.replacen("target_id\"", "target_id", 1));
+    let read = |t: &str| crate::model_format::read::read(t, crate::model_format::of(id));
+    assert!(read(&marked).slips.is_some() && !read(&marked).lost);
+    assert!(read(&broken).slips.is_some() && read(&broken).lost);
+    for _ in 0..crate::constants::CALL_RETRIES + 2 {
+        answered(one_pass(&kernel, &backend, "a", &marked, FRAMED).await.1);
+    }
+    for _ in 0..crate::constants::CALL_RETRIES {
+        answered(one_pass(&kernel, &backend, "a", &broken, FRAMED).await.1);
+    }
+    assert!(matches!(
+        one_pass(&kernel, &backend, "a", &broken, FRAMED).await.1,
+        Ok(Generation::Stopped { .. })
+    ));
+}
+
 /// The slip past the limit stops the pass and nothing of its answer runs: its retry and
 /// stop events tell the bad block as unran, never that the other calls ran.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

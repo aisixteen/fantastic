@@ -51,8 +51,7 @@ fn calls(raw: &str, decl: &Decl, parts: &[Part]) -> (Vec<ToolCall>, Vec<usize>) 
         let p: &Part = &parts[i];
         parts
             .get(i + 1)
-            .filter(|n| matches!(n.what, What::Fault(..)) && n.start == p.end)
-            .filter(|n| !decl.dialect.opens_in(&raw[n.start..n.end]))
+            .filter(|n| super::read::left_over(decl.dialect, raw, Some(p), n))
             .map_or(p.end, |n| n.end)
     };
     parts
