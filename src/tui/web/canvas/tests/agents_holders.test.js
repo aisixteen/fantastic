@@ -85,6 +85,7 @@ class El {
   }
   setAttribute() {}
   addEventListener() {}
+  removeEventListener() {}
   getBoundingClientRect() {
     return { top: 0, left: 0, right: 0, bottom: 0 };
   }
@@ -95,6 +96,7 @@ class El {
 
 // the mounted module draws with this page's document
 globalThis.document = { createElement: () => new El() };
+globalThis.window = { addEventListener() {}, removeEventListener() {} };
 
 function start(first, chats, holders, withPage = true) {
   let tree = first;
