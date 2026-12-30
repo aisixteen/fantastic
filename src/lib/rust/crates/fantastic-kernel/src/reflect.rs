@@ -154,7 +154,9 @@ impl Sight {
     /// sent to the root: each judges its operand (`kernel_verbs`, `lifecycle`). So
     /// the viewer sees one when one of its own lines, capped as a call is, gives
     /// what that verb does somewhere: a `create` line creates, deletes and updates
-    /// what it selects; an `update` line updates. Any other verb answers `false`.
+    /// what it selects; an `update` line updates. `delete_agent` needs no line for an
+    /// agent under the viewer, so a viewer with one it may delete sees it too. Any other
+    /// verb answers `false`.
     fn may_tree_verb(&self, verb: &str) -> bool {
         let Some((c, _)) = &self.viewer else {
             return true;
@@ -162,6 +164,14 @@ impl Sight {
         let Some(me) = self.kernel.agents.get(c).map(|e| Arc::clone(&e)) else {
             return false;
         };
+        if verb == "delete_agent"
+            && me
+                .children_snapshot()
+                .iter()
+                .any(|a| self.kernel.allowed(c, &Act::Delete, a))
+        {
+            return true;
+        }
         let can = me
             .meta
             .read()
