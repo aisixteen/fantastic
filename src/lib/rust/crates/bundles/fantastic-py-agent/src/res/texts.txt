@@ -29,7 +29,25 @@ verbs: {verbs} — answered by the kernel; name the program's verbs otherwise
 not started
 
 @@ bridges_required
-{missing}: required — a program agent names the two agents it goes through: `exec_bridge_id`, an `exec_bridge.tools` agent that runs the program, and `file_bridge_id`, a `file_bridge.tools` agent that serves `folder`. Make all three with one `create_agent` of the kernel, the two in its `agents`: the exec agent with `cwd` (the program's folder), `allowed`, `inherit_env` and a `can` line on this agent's id: call [result]; the file agent with `root`
+{missing}: required — a program agent goes through two agents: `exec_bridge_id` runs its program, `file_bridge_id` serves `folder`. Create this agent first, with two ids not taken yet in these fields; then make those two under it, each with its own `create_agent`. This agent's `reflect` says how, and it starts by itself when both are there
+
+@@ waits_for
+{name}: it does not run yet, it waits for {missing}: no such agent
+
+@@ make_helpers
+Make each one under {name}, with its own `create_agent` sent to `kernel` (a create line that covers {name} covers this too, you need no line on `kernel`): {ways}. {name} starts by itself when both are there
+
+@@ make_exec
+the agent that runs its program, `id` {helper}, `parent_id` {name}, `handler_module` exec_bridge.tools, `cwd` (the program's folder), `allowed`, `inherit_env`, and in its `can` the line {name}: call [result]
+
+@@ make_files
+the agent that serves its files, `id` {helper}, `parent_id` {name}, `handler_module` file_bridge.tools, `root` and `allow`
+
+@@ below_needs_none
+{name} may call an agent that is under it with no line: make both under {name}, with ids not taken yet and `parent_id` {name}, and name them in its `exec_bridge_id` and `file_bridge_id`
+
+@@ no_view
+No view yet: {why}
 
 @@ bridge_refused
 {name}: {bridge} refused {verb}: {error}
@@ -42,9 +60,6 @@ not started
 
 @@ exec_gone
 {id}: {exec}, the exec agent that ran its program, was deleted
-
-@@ made_together
-make the three in one `create_agent` of `kernel`, under ids not taken yet: this agent, and in its `agents` the exec agent, with a `can` line on this agent's id: call [result], and the file agent. It may call the agents below it with no line in its `can`
 
 @@ no_result_line
 {name}: {exec} holds no line to answer it — its `can` needs {name}: call [result]

@@ -1,7 +1,7 @@
-//! AN AGENT OF THE CANVAS MAKES A PANEL (#1325) on the shipped blueprint: a program agent goes
-//! through an exec agent and a file agent, and one that may not call them is not made, since its
-//! view would stay empty and only the kernel's log would say why. The way the refusal names, all
-//! three in one `create_agent`, works with the lines an agent on a canvas holds.
+//! AN AGENT OF THE CANVAS MAKES A PANEL (#1325) on the shipped blueprint, one agent per call: the
+//! program agent first, which says what it waits for, then the exec agent and the file agent it
+//! goes through, under it. The way its reflect names works with the lines an agent on a canvas
+//! holds, and the view is drawn with no further call.
 //!
 //! Its own integration binary: the bundles clamp against the process cwd and the user home
 //! is an env var, both process-global (see `boot_kernel_public.rs`).
@@ -79,51 +79,36 @@ async fn an_agent_of_the_canvas_makes_a_panel_whose_view_is_drawn() {
                       "py_agent.tools": {"*": "*"}});
     let made = call(&k, None, "kernel", json!({"type": "create_agent", "parent_id": "canvas_root",
         "id": AI, "handler_module": "ai_chat.tools", "memory_store_id": "memory",
-        "can": {"canvas_root": {"call": ["create", "state"], "create": {"who": ["*"], "what": what}}}}))
+        "can": {"canvas_root": {"call": ["create", "state", "result"], "create": {"who": ["*"], "what": what}}}}))
     .await;
     assert_eq!(made["id"], AI, "{made}");
 
-    // ONE BY ONE: the two bridges, then the panel that names them
-    let create = |record: Value| json!({"type": "create", "record": record});
-    for record in [
-        json!({"id": "a_files", "handler_module": "file_bridge.tools", "root": ".", "allow": ["."]}),
+    // THE PANEL FIRST: it is made, and says what it waits for
+    let create = json!({"type": "create", "record": panel("a", "a_exec", "a_files"),
+                        "meta": {"x": 700, "y": 40, "w": 300, "h": 200}});
+    let r = call(&k, Some(AI), "canvas_root", create).await;
+    assert_eq!(r["id"], "a", "{r}");
+    let me = call(&k, Some(AI), "a", json!({"type": "reflect"})).await;
+    let why = me["program_error"].as_str().unwrap_or_default();
+    for said in ["a_exec", "a_files", "`create_agent`", "no line on `kernel`"] {
+        assert!(why.contains(said), "`{said}` is said: {me}");
+    }
+    // THEN ITS TWO, each with its own call, as its reflect says
+    for made in [
         json!({"id": "a_exec", "handler_module": "exec_bridge.tools", "cwd": ".",
-               "allowed": [".*"], "inherit_env": ["PATH"]}),
+               "allowed": [".*"], "inherit_env": ["PATH"], "can": {"a": {"call": ["result"]}}}),
+        json!({"id": "a_files", "handler_module": "file_bridge.tools", "root": ".", "allow": ["."]}),
     ] {
-        let r = call(&k, Some(AI), "canvas_root", create(record)).await;
+        let mut made = made;
+        made["type"] = json!("create_agent");
+        made["parent_id"] = json!("a");
+        let r = call(&k, Some(AI), "kernel", made).await;
         assert!(r.get("error").is_none(), "{r}");
     }
-    let r = call(
-        &k,
-        Some(AI),
-        "canvas_root",
-        create(panel("a", "a_exec", "a_files")),
-    )
-    .await;
-    let hint = r["hint"].as_str().unwrap_or_default();
-    assert!(hint.contains("`create_agent` of `kernel`"), "{r}");
-    let why = r["error"].as_str().unwrap();
-    for line in ["a_exec", "start", "a_files", "read_stream", "watch_path"] {
-        assert!(why.contains(line), "`{line}` is named: {why}");
-    }
-    assert!(k.resolve_target("a").is_none(), "nothing is made");
-
-    // ALL THREE IN ONE CALL
-    let mut one = panel("b", "b_exec", "b_files");
-    one["type"] = json!("create_agent");
-    one["parent_id"] = json!("canvas_root");
-    one["meta"] = json!({"x": 700, "y": 40, "w": 300, "h": 200});
-    one["agents"] = json!([
-        {"id": "b_exec", "handler_module": "exec_bridge.tools", "cwd": ".", "allowed": [".*"],
-         "inherit_env": ["PATH"], "can": {"b": {"call": ["result"]}}},
-        {"id": "b_files", "handler_module": "file_bridge.tools", "root": ".", "allow": ["."]},
-    ]);
-    let r = call(&k, Some(AI), "kernel", one).await;
-    assert_eq!(r["id"], "b", "{r}");
     // its view is the file's text, read through its own file agent
     let drawn = async {
         loop {
-            let view = k.resolve_target("b").and_then(|b| {
+            let view = k.resolve_target("a").and_then(|b| {
                 k.bundles
                     .get(b.handler_module.as_deref()?)?
                     .renderer(&b.record().meta)

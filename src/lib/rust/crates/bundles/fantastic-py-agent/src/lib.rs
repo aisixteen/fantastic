@@ -38,8 +38,8 @@ use async_trait::async_trait;
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
-    refusal, refusal_hint, BAD_ARG, INVALID_META, MISSING_ARG, NOT_FOUND, TRANSPORT_CLOSED,
-    TRANSPORT_ERROR, UNAUTHORIZED,
+    refusal, refusal_hint, BAD_ARG, MISSING_ARG, NOT_FOUND, TRANSPORT_CLOSED, TRANSPORT_ERROR,
+    UNAUTHORIZED, UNKNOWN_AGENT,
 };
 use fantastic_kernel::{AgentId, Item, Kernel, Outcome, Status, SubscriberToken, TaskId};
 use fantastic_kernel::{DynVerb, Verb};
@@ -460,6 +460,21 @@ pub(crate) async fn start(
     }
 }
 
+/// The start as the agent's own task, unless its program runs already. The run is there when
+/// this returns: a call that comes next waits for it.
+fn begin(id: &AgentId, kernel: &Arc<Kernel>, cache: &Arc<redraw::Renderers>) {
+    let Some(run) = claim(kernel, id) else {
+        return;
+    };
+    let (k, me, cache) = (Arc::clone(kernel), id.clone(), Arc::clone(cache));
+    let this = Arc::clone(&run);
+    let task = kernel.spawn_task(id, "boot", async move {
+        go(&me, &k, &this, &cache).await;
+    });
+    // a start that is cancelled stops the run: a call would wait for it for ever
+    run.task_ids.lock().expect("task ids").insert(task.0);
+}
+
 /// [`launch`] the claimed `run`, and keep what it answered.
 async fn go(
     id: &AgentId,
@@ -482,7 +497,12 @@ async fn go(
                 .lock()
                 .expect("start errors")
                 .insert(id.as_str().to_string(), refused.clone());
-            let why = fantastic_kernel::error_text(&refused).unwrap_or_else(|| refused.to_string());
+            // said in its reflect too, with the way out
+            let mut why =
+                fantastic_kernel::error_text(&refused).unwrap_or_else(|| refused.to_string());
+            if let Some(hint) = refused.get("hint").and_then(Value::as_str) {
+                why = format!("{why}. {hint}");
+            }
             stop_run(run, why);
             refused
         }
@@ -503,11 +523,13 @@ async fn launch(
     }
     let mut record = record_of(kernel, id);
     if record.contains_key("starter") && !record.contains_key("command") {
+        helpers_there(kernel, id, &record)?;
         starter::seed(id, kernel, &record).await?;
         record = record_of(kernel, id);
     }
     let spec =
         Spec::of(&record).map_err(|e| refusal(MISSING_ARG, format!("{}: {e}", id.as_str())))?;
+    helpers_there(kernel, id, &record)?;
     take_exec(kernel, id, run, &spec.exec)?;
     may_run(kernel, id, &record, &spec).await?;
     let exec = AgentId::from(spec.exec.as_str());
@@ -587,28 +609,58 @@ const EXEC_VERBS: [&str; 5] = ["watch", "stop", "status", "tail", MAIL_VERB];
 /// What this agent calls on its file agent to draw its renderer.
 const RENDERER_VERBS: [&str; 4] = ["read_stream", "watch", "watch_path", "unwatch_path"];
 
-/// What a starter's agent calls on its file agent, beside the rest, to write its files.
-const STARTER_VERBS: [&str; 2] = ["mkdir", "write"];
+/// THE TWO AGENTS IT GOES THROUGH ARE MADE AFTER IT, each by a create of its own: until both are
+/// there the start is refused, naming the ones that are not and how to make them, and it is
+/// tried again when one comes ([`try_again`]).
+fn helpers_there(kernel: &Kernel, id: &AgentId, record: &Map<String, Value>) -> Result<(), Value> {
+    let (_, exec, files) =
+        places(record).map_err(|e| refusal(MISSING_ARG, format!("{}: {e}", id.as_str())))?;
+    let (mut names, mut ways) = (Vec::new(), Vec::new());
+    for (helper, way) in [(&exec, "make_exec"), (&files, "make_files")] {
+        if kernel.resolve_target(helper).is_none() {
+            names.push(helper.as_str());
+            ways.push(TEXTS.render(way, &[("name", id.as_str()), ("helper", helper)]));
+        }
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    let of = [("name", id.as_str()), ("missing", &names.join(", "))];
+    let ways = ways.join("; ");
+    Err(refusal_hint(
+        UNKNOWN_AGENT,
+        TEXTS.render("waits_for", &of),
+        TEXTS.render("make_helpers", &[("name", id.as_str()), ("ways", &ways)]),
+    ))
+}
 
-/// The text that names each of `verbs` this agent may not call on `bridge`; none when it may
-/// call them all.
-fn lines_missing(
-    kernel: &Kernel,
-    id: &AgentId,
-    bridge: &AgentId,
-    verbs: &[&str],
-) -> Option<String> {
-    let missing: Vec<&str> = verbs
-        .iter()
-        .copied()
-        .filter(|v| !kernel.may_call(id, v, bridge))
-        .collect();
-    let of = [
-        ("name", id.as_str()),
-        ("bridge", bridge.as_str()),
-        ("verbs", &missing.join(", ")),
-    ];
-    (!missing.is_empty()).then(|| TEXTS.render("no_line", &of))
+/// A start refused for an agent that is not there or a line that is not held is tried again, once
+/// the one under way has ended: called when the agent, or one of the two it goes through, was
+/// made or changed. A program that ran, or runs, is left alone, as is any other refusal.
+fn try_again(id: &AgentId, kernel: &Arc<Kernel>, cache: &Arc<redraw::Renderers>) {
+    let refused = |k: &Kernel, id: &AgentId| {
+        let errors = start_errors(k);
+        let errors = errors.lock().expect("start errors");
+        let why = errors.get(id.as_str()).map(|e| e["reason"].clone());
+        why.is_some_and(|r| r == UNKNOWN_AGENT || r == UNAUTHORIZED)
+    };
+    let under_way = run_of(kernel, id).filter(|r| *r.phase.borrow() == Phase::Starting);
+    if under_way.is_none() {
+        if refused(kernel, id) {
+            begin(id, kernel, cache);
+        }
+        return;
+    }
+    let (k, me, cache) = (Arc::clone(kernel), id.clone(), Arc::clone(cache));
+    kernel.spawn_task(id, "boot", async move {
+        if let Some(run) = under_way {
+            let mut phase = run.phase.subscribe();
+            let _ = phase.wait_for(|p| *p != Phase::Starting).await;
+        }
+        if k.exists(me.as_str()) && refused(&k, &me) {
+            begin(&me, &k, &cache);
+        }
+    });
 }
 
 /// Refused when this agent may not call each of `verbs` on `bridge`: it names them.
@@ -618,60 +670,30 @@ fn holds_lines(
     bridge: &AgentId,
     verbs: &[&str],
 ) -> Result<(), Value> {
-    match lines_missing(kernel, id, bridge, verbs) {
-        None => Ok(()),
-        Some(why) => Err(refusal(UNAUTHORIZED, why)),
-    }
-}
-
-/// The text that names `result`, the line `exec` needs to answer this agent; none when it
-/// holds it.
-fn result_line_missing(kernel: &Kernel, id: &AgentId, exec: &AgentId) -> Option<String> {
-    let of = [("name", id.as_str()), ("exec", exec.as_str())];
-    (!kernel.may_call(exec, "result", id)).then(|| TEXTS.render("no_result_line", &of))
-}
-
-/// BORN WITH ITS LINES: the refusal of a create whose program agent may not call the two agents
-/// it goes through. It names every line that is missing, on both, and the way that needs none.
-/// Without it the agent is made and fails later, where its maker does not look: its view is
-/// empty, and only the kernel's log says why.
-fn born_without_lines(kernel: &Kernel, id: &AgentId, record: &Map<String, Value>) -> Option<Value> {
-    let (_, exec, files) = places(record).ok()?;
-    let (exec, files) = (AgentId::from(exec), AgentId::from(files));
-    let mut on_exec = vec!["start"];
-    on_exec.extend(EXEC_VERBS);
-    let mut on_files = vec!["list"];
-    let starter = starter::renders(record);
-    if starter.is_some() {
-        on_files.extend(STARTER_VERBS);
-    }
-    if starter == Some(true) || text_of(record, "renderer").is_some() {
-        on_files.extend(RENDERER_VERBS);
-    }
-    let mut missing: Vec<String> = [(&exec, &on_exec), (&files, &on_files)]
-        .into_iter()
-        .filter_map(|(bridge, verbs)| lines_missing(kernel, id, bridge, verbs))
+    let missing: Vec<&str> = verbs
+        .iter()
+        .copied()
+        .filter(|v| !kernel.may_call(id, v, bridge))
         .collect();
-    // an exec agent made with this one can hold its line on it already; one that stood before
-    // can only be given it once this agent is there
-    let below = kernel
-        .resolve_target(exec.as_str())
-        .is_some_and(|e| e.parent_id.as_ref() == Some(id));
-    if below {
-        missing.extend(result_line_missing(kernel, id, &exec));
+    if missing.is_empty() {
+        return Ok(());
     }
-    (!missing.is_empty()).then(|| {
-        refusal_hint(
-            INVALID_META,
-            missing.join("; "),
-            TEXTS.text("made_together"),
-        )
-    })
+    Err(refusal_hint(
+        UNAUTHORIZED,
+        TEXTS.render(
+            "no_line",
+            &[
+                ("name", id.as_str()),
+                ("bridge", bridge.as_str()),
+                ("verbs", &missing.join(", ")),
+            ],
+        ),
+        TEXTS.render("below_needs_none", &[("name", id.as_str())]),
+    ))
 }
 
 /// BEFORE ANYTHING STARTS: both bridges are there and every line the run needs is held, or
-/// the refusal that names what is missing. An exec agent this agent may not `start` on (one
-/// that is not there too) is left to that call: its refusal is the kernel's own answer.
+/// the refusal that names what is missing.
 async fn may_run(
     kernel: &Arc<Kernel>,
     id: &AgentId,
@@ -679,14 +701,14 @@ async fn may_run(
     spec: &Spec,
 ) -> Result<(), Value> {
     let exec = AgentId::from(spec.exec.as_str());
-    if !kernel.may_call(id, "start", &exec) {
-        return Ok(());
-    }
-    holds_lines(kernel, id, &exec, &EXEC_VERBS)?;
+    let mut on_exec = vec!["start"];
+    on_exec.extend(EXEC_VERBS);
+    holds_lines(kernel, id, &exec, &on_exec)?;
     // the program answers as its exec agent: with no `result` line there, no call of this
     // agent would ever be answered
-    if let Some(why) = result_line_missing(kernel, id, &exec) {
-        return Err(refusal(UNAUTHORIZED, why));
+    if !kernel.may_call(&exec, "result", id) {
+        let of = [("name", id.as_str()), ("exec", exec.as_str())];
+        return Err(refusal(UNAUTHORIZED, TEXTS.render("no_result_line", &of)));
     }
     let (folder, _, files) =
         places(record).map_err(|e| refusal(MISSING_ARG, format!("{}: {e}", id.as_str())))?;
@@ -1034,17 +1056,7 @@ impl PyAgentBundle {
                 .insert(id.as_str().to_string(), refused.clone());
             return refused;
         }
-        // the run is there before the boot answers: a call that comes next waits for it
-        let Some(run) = claim(kernel, id) else {
-            return Value::Null;
-        };
-        let (k, me, cache) = (Arc::clone(kernel), id.clone(), Arc::clone(&self.renderers));
-        let this = Arc::clone(&run);
-        let task = kernel.spawn_task(id, "boot", async move {
-            go(&me, &k, &this, &cache).await;
-        });
-        // a start that is cancelled stops the run: a call would wait for it for ever
-        run.task_ids.lock().expect("task ids").insert(task.0);
+        begin(id, kernel, &self.renderers);
         Value::Null
     }
 
@@ -1207,10 +1219,6 @@ impl Handler for PyAgentBundle {
             return starter::check(&next).err();
         }
         Spec::of(&next).err()
-    }
-
-    fn refuse_made(&self, kernel: &Kernel, agent: &fantastic_kernel::Agent) -> Option<Value> {
-        born_without_lines(kernel, &agent.id, &agent.record().meta)
     }
 
     /// The file the record's `renderer` names inside its `folder`, as the file agent

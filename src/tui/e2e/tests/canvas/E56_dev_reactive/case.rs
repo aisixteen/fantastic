@@ -7,6 +7,7 @@
 use fantastic_e2e::browser::dev_surface::{build_argv, exec_record, run_argv, write_project};
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
+use fantastic_e2e::browser::canvas::CANVAS;
 use fantastic_e2e::browser::rig::{with, Rig, FOLDER};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::Result;
@@ -184,6 +185,31 @@ pub fn seeds(rig: &Rig, port: u16) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+/// A PANEL MADE BEFORE THE TWO AGENTS IT GOES THROUGH (#1325), on the open page: its cell says
+/// what it waits for, and draws its view when its file agent is made, with no reload.
+async fn made_first(rig: &Rig, ui: &Ui<'_>) -> Result<()> {
+    let dir = rig.panel_folder("e56_late");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("renderer.js"), LATE)?;
+    let ok = |made: Value| match made.get("error") {
+        Some(e) => Err(fantastic_e2e::Error::from(format!("create: {e}"))),
+        None => Ok(()),
+    };
+    let record = json!({"id": "late", "handler_module": "py_agent.tools", "display_name": "Late", "command": "python3",
+        "args": ["-c", "pass"], "verbs": {}, "folder": "panels/e56_late", "renderer": "renderer.js",
+        "exec_bridge_id": "late_exec", "file_bridge_id": "late_files"});
+    ok(rig.page_call(CANVAS, CANVAS, json!({"type": "create", "record": record, "meta": {"x": 700, "y": 560, "w": 360, "h": 200}})).await?)?;
+    let shows = |said: &'static str| async move { Ok(ui.panel_texts().await?.iter().any(|t| t.contains(said))) };
+    ui.expect("the panel says what it waits for", 20.0, || shows("it waits for late_exec, late_files")).await?;
+    ok(rig.page_call(CANVAS, "kernel", json!({"type": "create_agent", "parent_id": "late", "id": "late_files",
+        "handler_module": "file_bridge.tools", "root": ".", "allow": ["panels"]})).await?)?;
+    ui.expect("the panel drew its view", 20.0, || shows("Late is drawn")).await?;
+    ok(rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": "late"})).await?)
+}
+
+/// The view of the panel made first.
+const LATE: &str = "export function mount(ctx) { ctx.body.innerHTML = '<h3>Late is drawn</h3>'; }\n";
+
 async fn drive(rig: &mut Rig, port: u16) -> Result<Map<String, Value>> {
     let rp = rig.page(1900, 1100, &[]).await?;
     let res = async {
@@ -192,7 +218,10 @@ async fn drive(rig: &mut Rig, port: u16) -> Result<Map<String, Value>> {
         ui.hooked(30.0).await?;
         ui.expect("the five panels are frames of the canvas", 20.0, || async { Ok(ui.state().await.is_ok_and(|s| PANELS.iter().all(|p| s.frames.iter().any(|f| f == p)))) }).await?;
         ui.expect("every panel drew its view", 20.0, || ui.headings_drawn(5)).await?;
-        ui.reactive_check(&rig.proj, port).await
+        let mut checks = ui.reactive_check(&rig.proj, port).await?;
+        made_first(rig, &ui).await?;
+        checks.insert("a panel made before its two agents waits, then draws".into(), json!(true));
+        Ok(checks)
     }
     .await;
     // closed with its storage cleared, whatever the drive found
