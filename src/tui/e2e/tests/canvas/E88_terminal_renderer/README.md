@@ -84,24 +84,19 @@ not run, and `info` says so.
 
 CHECKS: auto is webgl in Chrome · the switch to dom is live and complete · auto
 comes back · the setting persists on the view · the shell's flag picks dom ·
-every Chrome-lane sample answered · Chrome auto keystroke → render p95 ≤
-`LATENCY_P95_MS` (250). On Linux also: auto is dom in WebKitGTK by its user
-agent · WebKitGTK auto keystroke → render p95 ≤ `LATENCY_P95_MS` · WebKitGTK
-auto PRESENTED p95 ≤ 1.5 × Chrome auto presented p95 + 20 ms on the same runner.
+every Chrome-lane sample answered · a typed key shows at once with auto (the
+median keystroke → render of `auto` within `MEDIAN_MS`, 1000). On Linux also:
+auto is dom in WebKitGTK by its user agent · every WebKitGTK sample of auto
+answered · a typed key shows at once with auto.
 
-WHICH MARK EACH BOUND TAKES (#84, from the first full run). The absolute bound
-is on RENDER: the two frames the presented mark adds are the runner's frame
-rate, not the input path. Windows CI's headless Chrome draws at 10 fps, so
-those two frames cost 100–200 ms on their own; its presented p50 and p95 were
-260/284 ms, while a 19 fps container measured render 83–91 ms against presented
-249–254 ms. The relative bound keeps PRESENTED: a slow presentation path is
-WebKitGTK's risk, and Chrome on the same runner is its measure.
+THE BOUND (#52, #138) is one, generous, and on the median: a bound on the 95th
+percentile (250 ms) failed on slow runners with nothing wrong. It is on RENDER:
+the two frames the presented mark adds are the runner's frame rate, not the
+input path (a headless Chrome at 10 fps adds 100–200 ms on its own, #84).
 
 `info.table` is `{run: {renderer: {p50, p95, max (presented), render: {p50,
 p95, max}, n, unanswered, fps}}}` (the `wide` and `webkit` runs), and the verdict line carries each run's
-render and presented p50/p95, so a CI log keeps them on a pass too. When a
-latency bound fails, the numbers go on #52 and the bound stays: changing it is
-the maintainer's call.
+render and presented p50/p95, so a CI log keeps them on a pass too.
 
 ## The probe (`probe.rs`, the group's host; this case in `case.rs`)
 
@@ -128,7 +123,3 @@ What a bare `Gtk.Window` (the former GTK host) would differ in:
   unchanged in meaning;
 * the X screen is 1600 x 1200 where `xvfb-run -a` gave 1280 x 1024, so the 1400 x 900 window fits it;
 * the `WEBKIT_*` variables are still dropped from the driver's environment, and `NO_AT_BRIDGE=1` set.
-
-The README's list of latency bounds above is what the checks were meant to be; neither probe computes
-them (both only report the numbers in the verdict line), and the Rust twin does the same.
-

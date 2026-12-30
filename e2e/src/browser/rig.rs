@@ -1697,66 +1697,6 @@ impl Drop for Rig {
 }
 
 // ── page helpers ─────────────────────────────────────────────────────────────
-/// Double-click empty canvas at (x, y) and type into the action popup.
-///
-/// # Errors
-/// As [`Page::cdp`].
-pub async fn spot(pg: &Page, x: f64, y: f64, text: &str) -> crate::Result<()> {
-    for c in [1, 2] {
-        pg.mouse("mousePressed", x, y, c, 0).await?;
-        pg.mouse("mouseReleased", x, y, c, 0).await?;
-    }
-    pg.until("!!document.querySelector('.action-popup input')", 10.0)
-        .await?;
-    pg.cdp("Input.insertText", json!({"text": text})).await?;
-    // the popup's input holds the text: Enter goes in after it, not after a beat
-    pg.until(
-        &format!(
-            "document.querySelector('.action-popup input')?.value === {}",
-            serde_json::to_string(text)?
-        ),
-        5.0,
-    )
-    .await?;
-    pg.cdp(
-        "Input.dispatchKeyEvent",
-        json!({"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}),
-    )
-    .await?;
-    Ok(())
-}
-
-/// Place a FILE TREE cell (a folder view's renderer, `.files-view` in its shadow root) at
-/// empty canvas (x, y) — nothing floats: it is a cell from the double-click. Returns the
-/// cell's id once the project's folder is listed (`.fantastic` shows), else `None`.
-///
-/// # Errors
-/// As [`Page::cdp`].
-pub async fn open_tree(pg: &Page, x: f64, y: f64) -> crate::Result<Option<String>> {
-    let frames = "[...document.querySelectorAll('.agent-frame')].filter(f=>f.querySelector('.frame-body')?.shadowRoot?.querySelector('.files-view'))";
-    let before = pg
-        .js(&format!("{frames}.length"))
-        .await?
-        .as_i64()
-        .unwrap_or(0);
-    spot(pg, x, y, "file tree").await?;
-    if !pg
-        .until(&format!("{frames}.length > {before}"), 10.0)
-        .await?
-    {
-        return Ok(None);
-    }
-    // its root is listed from the host (async): ready once a row of the project shows (the files agent never lists `.fantastic`)
-    if !pg.until(&format!("{frames}.some(f=>!!f.querySelector('.frame-body').shadowRoot.querySelector('.files-view .ft-row[data-path]'))"), 15.0).await? {
-        return Ok(None);
-    }
-    Ok(pg
-        .js(&format!("{frames}.pop().dataset.id"))
-        .await?
-        .as_str()
-        .map(str::to_string))
-}
-
 /// JS: the element matching `sel` in cell `cell`'s frame — its page DOM, else its body's
 /// shadow root — or `null`. The selectors go in JSON strings: their own quotes would end a JS string literal.
 #[must_use]

@@ -1380,16 +1380,18 @@ test("a card's ✕ calls the chat's unembed for its agent; the card goes when th
   st.add("user", "show it");
   st.rows.push({ id: 2, role: null, kind: "embed", head: "panel" });
   let refuse = true, mounts = 0;
-  const v = pg.mount(
-    (p) => {
-      if (p["type"] !== "unembed") return st.answer(p);
-      if (refuse) return { error: "unembed: not allowed", hint: "ask the lead" };
-      st.rows.push({ id: st.rows.length + 1, role: null, kind: "unembed", head: p["id"] });
-      return { unembedded: p["id"] };
-    },
-    undefined,
-    { mount: () => (mounts++, () => void mounts--) },
-  );
+  const mount = () =>
+    pg.mount(
+      (p) => {
+        if (p["type"] !== "unembed") return st.answer(p);
+        if (refuse) return { error: "unembed: not allowed", hint: "ask the lead" };
+        st.rows.push({ id: st.rows.length + 1, role: null, kind: "unembed", head: p["id"] });
+        return { unembedded: p["id"] };
+      },
+      undefined,
+      { mount: () => (mounts++, () => void mounts--) },
+    );
+  let v = mount();
   await drain();
   const dialog = pg.root.getElementById("dialog");
   const x = () => dialog.querySelector('[data-part="card-remove"]');
@@ -1408,6 +1410,17 @@ test("a card's ✕ calls the chat's unembed for its agent; the card goes when th
   x().onclick();
   await settle();
   assert.deepEqual([dialog.querySelectorAll(".card").length, mounts], [0, 0], "the card is out and its view was taken down");
+  v.unmount();
+  // the page loaded again reads the same rows: the card stays out, until a later row shows it again
+  const drawn = () => pg.root.getElementById("dialog").querySelectorAll(".card").length;
+  v = mount();
+  await settle();
+  assert.deepEqual([drawn(), mounts], [0, 0], "loaded again, the card is still out");
+  v.unmount();
+  st.rows.push({ id: st.rows.length + 1, role: null, kind: "embed", head: "panel" });
+  v = mount();
+  await settle();
+  assert.deepEqual([drawn(), mounts], [1, 1], "embedded again, it is back once");
   v.unmount();
 });
 

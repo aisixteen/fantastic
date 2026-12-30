@@ -2217,6 +2217,47 @@ async fn a_schedule_without_only_if_still_fires() {
     stop_tick(&kernel, &sch).await;
 }
 
+/// #1205: A DAILY SCHEDULE KEEPS ITS WALL-CLOCK TIME: one made up late (its time was hours ago,
+/// as after a reboot) is next due at its own `at`, not a day after the late fire.
+#[tokio::test]
+async fn a_daily_schedule_fired_late_is_next_due_at_its_own_time() {
+    let tz = "Europe/Kyiv";
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, hits) = mk_probed(&tmp, &["p_day"], None, true).await;
+    // about twelve hours from now, so a day after the fire is far from it
+    #[allow(clippy::cast_possible_truncation)]
+    let half_day = jiff::Timestamp::from_second(now() as i64 + 43_200).unwrap();
+    let at = half_day
+        .to_zoned(jiff::tz::TimeZone::get(tz).unwrap())
+        .strftime("%H:%M")
+        .to_string();
+    schedulers(&kernel).cache().insert(
+        sch.clone(),
+        vec![json!({
+            "id": "sch_day",
+            "target": "p_day",
+            "payload": {"type": "hit"},
+            "interval_seconds": 86_400,
+            "at": at,
+            "tz": tz,
+            "created_at": now() - 200_000.0,
+            "next_run": now() - 43_000.0,
+            "run_count": 0,
+            "paused": false,
+        })],
+    );
+    boot(&kernel, &sch).await;
+    assert!(wait_for(|| hits.has("p_day"), 3.0).await, "never fired");
+    stop_tick(&kernel, &sch).await;
+    let s = ask(&kernel, &sch, json!({"type": "list"})).await["schedules"][0].clone();
+    assert_eq!(s["run_count"], 1, "one late fire: {s}");
+    assert_eq!(
+        s["next_run"].as_f64().unwrap(),
+        next_at(&at, Some(tz), now()).unwrap(),
+        "{s}"
+    );
+}
+
 /// `n` stored schedules of the probe `target`, ids `sch_old0`, `sch_old1`, …, due at `next_run`.
 fn stored(n: usize, target: &str, next_run: f64) -> Vec<Value> {
     (0..n)

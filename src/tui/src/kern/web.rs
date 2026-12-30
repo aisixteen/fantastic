@@ -827,6 +827,31 @@ mod blueprint_grant_tests {
         );
     }
 
+    /// #756, #917, #918: WHO READS A KEY. The two key stores answer `get` to these agents of the
+    /// seeded tree and to no other; the legs (the page's, the coding CLI's) and their web host
+    /// only ever set one, each leg on its own store.
+    #[test]
+    fn the_key_stores_answer_get_to_a_fixed_list_and_never_to_a_leg() {
+        let k = blueprint_kernel();
+        let who = |verb: &str, store: &str| {
+            let mut ids: Vec<String> = k
+                .agent_ids()
+                .iter()
+                .filter(|id| id.as_str() != store && k.may_call(id, verb, &AgentId::from(store)))
+                .map(|id| id.as_str().to_string())
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(
+            who("get", "page_credentials"),
+            ["canvas_garage", "canvas_root", ROOT]
+        );
+        assert_eq!(who("get", "cli_credentials"), ["canvas_root", ROOT]);
+        assert_eq!(who("set", "page_credentials"), ["canvas_ws", ROOT, "web"]);
+        assert_eq!(who("set", "cli_credentials"), [ROOT, "mcp", "web"]);
+    }
+
     /// The page's leg reads the exec agents the agent list shows (`status`, `watch`: the job
     /// counts and the exec head, #1002; `monitors`: what a chat's own calls filed there, #1290),
     /// the schedulers (`list`) and the cells of the main canvas (`status`, `list`) and no other

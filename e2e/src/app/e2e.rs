@@ -226,6 +226,15 @@ async fn quit_driven(app: &Path) -> Result<()> {
     .await
 }
 
+/// A folder opened again is served at the url it had: what the browser keeps for the page (the
+/// view, the lists' widths) belongs to that origin.
+fn same_url(first: &str, again: &Map<String, Value>) -> Result<()> {
+    need(
+        !first.is_empty() && again["url"] == first,
+        format!("opened again at {}, not at {first}", again["url"]),
+    )
+}
+
 /// The steps, on one driver.
 async fn sessions(run: &Run, wd: &mut Session) -> Result<()> {
     let (os, webview) = os_webview();
@@ -251,7 +260,7 @@ async fn sessions(run: &Run, wd: &mut Session) -> Result<()> {
     stopped(&run.alpha, &p, true).await?;
     let _ = wd.end().await;
 
-    say("4. fullscreen mode on alpha");
+    say("4. fullscreen mode on alpha, opened again: the same port, which is part of the page's origin");
     start_app(
         wd,
         &app,
@@ -260,7 +269,7 @@ async fn sessions(run: &Run, wd: &mut Session) -> Result<()> {
     .await?;
     let pid = until("the app's pid", || async { Ok(app_pid(&app)) }, 10.0).await?;
     let p = served(&run.alpha, pid).await?;
-    let url = p["url"].as_str().unwrap_or("").to_string();
+    same_url(&url, &p)?;
     on_canvas(wd, &url).await?;
     let rect = until(
         "a fullscreen window",
@@ -388,7 +397,7 @@ fn quit_plain(app: &Proc) -> Result<()> {
 async fn plain(run: &Run) -> Result<()> {
     say("1. launch with alpha: the app serves its canvas in its own process; the canvas and the backdrop on stderr");
     let (mut app, err) = launch(run, &[run.alpha.display().to_string()], "first")?;
-    let first = async {
+    let first: Result<String> = async {
         let got = announced(&mut app, &err).await?;
         let p = served(&run.alpha, app.pid()).await?;
         need(
@@ -416,15 +425,32 @@ async fn plain(run: &Run) -> Result<()> {
                 std::fs::read_to_string(&err).unwrap_or_default()
             ),
         )?;
+        stopped(&run.alpha, &p, true).await?;
+        Ok(p["url"].as_str().unwrap_or("").to_string())
+    }
+    .await;
+    if app.exited().is_none() {
+        crate::oslayer::kill_one(app.pid());
+    }
+    let url = first?;
+
+    say("3. alpha opened again: the same port, which is part of the page's origin");
+    let (mut app, err) = launch(run, &[run.alpha.display().to_string()], "again")?;
+    let again = async {
+        announced(&mut app, &err).await?;
+        let p = served(&run.alpha, app.pid()).await?;
+        same_url(&url, &p)?;
+        quit_plain(&app)?;
+        app.wait(20.0).await;
         stopped(&run.alpha, &p, true).await
     }
     .await;
     if app.exited().is_none() {
         crate::oslayer::kill_one(app.pid());
     }
-    first?;
+    again?;
 
-    say("3. the refusals: nothing to open, a target that is not a folder");
+    say("4. the refusals: nothing to open, a target that is not a folder");
     refusals(run).await
 }
 

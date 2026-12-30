@@ -78,6 +78,44 @@ fn up(t: &Path) -> bool {
     fantastic_tui::local::address(&t.join("w/.fantastic/cli"), fantastic_tui::local::MCP).exists()
 }
 
+/// The pid the state folder's lock file names.
+fn holder(t: &Path) -> Option<u32> {
+    let text = std::fs::read_to_string(lock(t)).ok()?;
+    text.trim().strip_prefix("pid:")?.trim().parse().ok()
+}
+
+/// The MCP channel takes a connection: a dead kernel leaves its socket file, which refuses one.
+fn answers(t: &Path) -> bool {
+    let at = fantastic_tui::local::address(&t.join("w/.fantastic/cli"), fantastic_tui::local::MCP);
+    std::os::unix::net::UnixStream::connect(at).is_ok()
+}
+
+/// #1153: a kernel that dies hard (SIGKILL, a power loss) leaves its lock file and its sockets;
+/// the next start in the folder takes them over and comes up.
+#[test]
+fn a_start_after_a_hard_kill_takes_the_folder_over() {
+    for mode in MODES {
+        let t = scratch(&format!("killed{mode}"));
+        let mut dead = start(&t, "", "--headless");
+        until(&mut dead, "the kernel", || up(&t));
+        signal(&dead, "-KILL");
+        ended(&mut dead);
+        assert_eq!(holder(&t), Some(dead.id()), "a hard end leaves its lock");
+
+        let mut p = start(&t, "", mode);
+        let me = p.id();
+        until(&mut p, "the next kernel", || {
+            holder(&t) == Some(me) && answers(&t)
+        });
+        signal(&p, "-TERM");
+        let status = ended(&mut p);
+        let left = lock(&t).exists();
+        let _ = std::fs::remove_dir_all(&t);
+        assert_eq!(status.code(), Some(0), "{mode}: {status}");
+        assert!(!left, "{mode}: the lock file stayed: no clean stop");
+    }
+}
+
 #[test]
 fn a_refused_headless_start_exits_with_2() {
     let t = scratch("refused");

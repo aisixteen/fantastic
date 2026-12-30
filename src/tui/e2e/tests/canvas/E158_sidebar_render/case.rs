@@ -303,6 +303,8 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String
     let mut kept = false;
     if let Some(b) = at.as_ref().filter(|_| was.as_deref() != Some(B)) {
         let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+        // the person was writing to A: the press takes the focus from its input
+        ui.chat_of(A).part("text")?.focus().await?;
         pg.mouse("mouseMoved", x, y, 0, 0).await?;
         pg.mouse("mousePressed", x, y, 1, 0).await?;
         // a whole call of A while the button is down: its states are drawn after the release

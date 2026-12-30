@@ -1232,7 +1232,8 @@ export function render(root, vm, body) {
 export function holdPressed(body, vm, win) {
   var down = function (e) { if (e.button === 0) vm.held.value = true; };
   // the click comes in the same step as the release: the drawing is put after it
-  var up = function () { if (vm.held.peek()) win.setTimeout(function () { vm.held.value = false; }, 0); };
+  // (the window's own `blur`: a control that loses the focus to the press sends one through it too)
+  var up = function (e) { if (vm.held.peek() && (e.type !== "blur" || e.target === win)) win.setTimeout(function () { vm.held.value = false; }, 0); };
   var ends = ["pointerup", "pointercancel", "contextmenu", "blur"];
   body.addEventListener("pointerdown", down);
   ends.forEach(function (k) { win.addEventListener(k, up, true); });

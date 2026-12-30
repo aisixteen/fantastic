@@ -903,6 +903,12 @@ async fn a_flood_of_lines_is_paced_and_the_last_line_goes_out() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let mut rx = inbox(&kernel, &a);
+    let (tx, mut stream) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let tap = kernel.add_state_subscriber(Arc::new(move |ev: &Value, _| {
+        if let Some(t) = ev["payload"]["type"].as_str() {
+            let _ = tx.send(t.to_string());
+        }
+    }));
     let _ = started(
         &kernel,
         &a.clone(),
@@ -940,6 +946,19 @@ async fn a_flood_of_lines_is_paced_and_the_last_line_goes_out() {
     assert_eq!(last["n"], json!(20000), "{last}");
     let ns: Vec<i64> = progress.iter().filter_map(|p| p["n"].as_i64()).collect();
     assert!(ns.windows(2).all(|w| w[0] < w[1]), "in order: {ns:?}");
+    // its watchers hear the lines; the kernel's own stream carries the job's start and end alone.
+    // The stream gets an event after the watchers do, so its own end is awaited
+    let mut said: Vec<String> = Vec::new();
+    while said.last().is_none_or(|t| t != "job_done") {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(30), stream.recv()).await;
+        let Ok(Some(t)) = next else {
+            panic!("no job_done on the stream: {said:?}");
+        };
+        said.push(t);
+    }
+    kernel.remove_state_subscriber(tap);
+    assert!(said.iter().any(|t| t == "job_started"), "{said:?}");
+    assert!(!said.iter().any(|t| t == "progress"), "{said:?}");
 }
 
 /// A HELD LINE GOES OUT WHILE THE PROGRAM IS SILENT: a burst then a long sleep

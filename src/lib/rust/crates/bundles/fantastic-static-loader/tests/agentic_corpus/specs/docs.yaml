@@ -36,7 +36,7 @@ expect:
       expect: {allow: true, contains: {tier: oneliners, id: kernel_state}}
       because: DOC-2
     - name: and only that — a kernel verb its line does not name is not shown
-      reach: {from: reader, to: $root, send: {type: reflect, verb: cancel}}
+      reach: {from: reader, to: $root, send: {type: reflect, verb: create_agent}}
       expect: {reason: bad_arg, contains: {arg: verb}}
       because: DOC-2
 

@@ -16,7 +16,8 @@ const KEY: &str = "sk-REQ-0f3a9c71d2e8";
 
 /// A loopback server: `/echo` (the Authorization it saw), `/leak` (the key in
 /// body and header), `/json`, `/text`, `/bin`, `/big`, `/slow`, `/into/:port`
-/// and `/out` (redirects), `/method` (the method and body it saw).
+/// and `/out` (redirects), `/moved/:code` (that redirect to `/method`), `/method` (the
+/// method and body it saw).
 async fn server() -> u16 {
     let app = Router::new()
         .route(
@@ -82,6 +83,16 @@ async fn server() -> u16 {
         .route(
             "/inside",
             get(|| async { (StatusCode::FOUND, [("location", "/json")]).into_response() }),
+        )
+        .route(
+            "/moved/:code",
+            any(|Path(code): Path<u16>| async move {
+                (
+                    StatusCode::from_u16(code).unwrap(),
+                    [("location", "/method")],
+                )
+                    .into_response()
+            }),
         )
         .route(
             "/method",
@@ -314,6 +325,29 @@ async fn a_redirect_is_followed_inside_the_list_and_refused_out_of_it() {
     )
     .await;
     assert_eq!(r["status"], json!(200), "{r}");
+}
+
+/// #695: a redirected write is not written twice: 301, 302 and 303 are followed with a `GET`
+/// and no body; 307 and 308 say to send the same request again, so its method and body stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_redirected_write_becomes_a_get_or_keeps_its_method_and_body() {
+    let port = server().await;
+    let k = world(&[base(port)], "other.example").await;
+    for (code, method, body) in [
+        (301, "GET", ""),
+        (302, "GET", ""),
+        (303, "GET", ""),
+        (307, "POST", "one"),
+        (308, "POST", "one"),
+    ] {
+        let r = request(
+            &k,
+            json!({"method": "POST", "url": format!("{}/moved/{code}", base(port)), "body": "one"}),
+        )
+        .await;
+        assert_eq!(r["json"]["method"], json!(method), "{code}: {r}");
+        assert_eq!(r["json"]["body"], json!(body), "{code}: {r}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

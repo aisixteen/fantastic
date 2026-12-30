@@ -188,6 +188,21 @@ test("frames that land while an attach runs are held and drawn after it, not bef
   assert.deepEqual(t.written, ["R", "early"]);
 });
 
+test("a frame that is in the replay already is not drawn or acked again; the one after it is", async () => {
+  const [before, after] = ["a".repeat(5000), "b".repeat(5000)];
+  const t = make({ replies: { status: RUNNING, output: { output: `ring ${before}` }, resize: {}, ack: {} } });
+  const open = t.vm.open();
+  t.kernel.emit("t1", { type: "output", job_id: 7, data: before });
+  t.kernel.emit("t1", { type: "output", job_id: 7, data: after });
+  await flush();
+  await flush();
+  t.clock.tick(300);
+  await open;
+  assert.deepEqual(t.written, [`ring ${before}`, after]);
+  for (const done of t.acks) done?.();
+  assert.deepEqual(sent(t.kernel, "ack"), [{ job_id: 7, chars: 5000 }], "the replayed chars are owed no more");
+});
+
 test("the socket coming back attaches again: the screen is cleared, and the job found anew", async () => {
   const t = make({ replies: { status: { jobs: [] }, start: { job_id: 3 } }, placed: { start: true, argv: [] } });
   await t.vm.open();

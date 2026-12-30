@@ -388,6 +388,62 @@ async fn an_image_larger_than_the_model_takes_is_scaled_down_and_the_original_si
     );
 }
 
+/// An image whose format changes while it is made to fit is stored under the type of its new
+/// bytes: a gif over the pixel limit goes on as a png, a png still too large in bytes as a jpeg.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rewritten_image_is_stored_under_the_type_of_its_new_bytes() {
+    let as_format = |img: image::DynamicImage, format| {
+        let mut out = Vec::new();
+        img.write_to(&mut Cursor::new(&mut out), format).unwrap();
+        out
+    };
+    let gif = as_format(
+        image::load_from_memory(&png(200, 100)).unwrap(),
+        image::ImageFormat::Gif,
+    );
+    // noise: no png of it is small, whatever its size in pixels
+    let mut seed = 1_u32;
+    let noise = image::RgbImage::from_fn(400, 300, |_, _| {
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        };
+        image::Rgb([next(), next(), next()])
+    });
+    let noise = as_format(
+        image::DynamicImage::ImageRgb8(noise),
+        image::ImageFormat::Png,
+    );
+    for (tag, file, raw, max_bytes, max_pixels, want) in [
+        ("img_gif", "a.gif", gif, 5_000_000, 1_000, "image/png"),
+        (
+            "img_noise",
+            "a.png",
+            noise,
+            150_000,
+            1_150_000,
+            "image/jpeg",
+        ),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, chat, _script) =
+            chat_with(&tmp, tag, caps(true, 5, max_bytes, max_pixels)).await;
+        put_file(&tmp, file, &raw);
+        let r = say(&kernel, &chat, "look", json!([{"path": file}])).await;
+        assert!(r.get("error").is_none(), "{file}: {r}");
+        let part = user_rows(&rows(&kernel, &chat).await).remove(0)["images"][0].clone();
+        assert_eq!(part["media_type"], json!(want), "{file}: {part}");
+        let bytes = stored(&kernel, &chat, part["ref"].as_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            image::guess_format(&bytes).unwrap().to_mime_type(),
+            want,
+            "{file}: the bytes are of the type the row names"
+        );
+    }
+}
+
 // ── the capability map ────────────────────────────────────────────────────────
 
 /// A provider that answers `capabilities` with the `capabilities_reply` of its record and

@@ -207,6 +207,14 @@ test("while the pointer is down on the list its rows stay; what changed is drawn
   late.splice(0).forEach((f) => f());
   assert.ok(!same(), "then the change is drawn");
   assert.ok(glyphOf(tree, "chat_b").className.includes("active"));
+  // the press takes the focus from the control that had it (a chat's input): that is no end of the press
+  on.pointerdown({ button: 0 });
+  ends.blur({ type: "blur", target: {} });
+  late.splice(0).forEach((f) => f());
+  assert.equal(vm.held.peek(), true, "a control's lost focus lets nothing go");
+  ends.blur({ type: "blur", target: win });
+  late.splice(0).forEach((f) => f());
+  assert.equal(vm.held.peek(), false, "the window's does");
   // another button holds nothing; a press taken away by a scroll or a drag lets go
   on.pointerdown({ button: 2 });
   assert.equal(vm.held.peek(), false);
