@@ -21,7 +21,7 @@ pub const PROBE: Probe = Probe { id: "calc", endpoints: &[], roster: &[], run: |
 
 const FNS: [&str; 6] = ["det", "factor", "simpson", "roots", "fib_mod", "gcd_lcm"];
 
-const ASK: &str = "The panel `calc` has six buttons; each runs `python3 calc.py <fn> <json input>` on the exec agent `calc_exec` and shows the last line printed. Write calc.py (stdlib only) so every button works — each call prints ONE JSON line:\n- det: an integer matrix → its exact integer determinant\n- factor: an integer n ≥ 2 → [[p, e], …], primes ascending\n- simpson: {\"f\": a python expression in x (math names: sin, cos, exp, log, sqrt, pi), \"a\", \"b\", \"n\" (even)} → the composite Simpson integral, a float\n- roots: polynomial coefficients, highest power first → its distinct real roots, ascending, floats\n- fib_mod: [n, m] with n up to 10^18 → F(n) mod m (F(0)=0, F(1)=1)\n- gcd_lcm: a list of integers → [gcd, lcm]\nAlso write test_calc.py testing every function; `python3 test_calc.py` must exit 0. Run it.";
+const ASK: &str = "The panel `calc` has six buttons; each runs `python3 calc.py <fn> <json input>` on the exec agent `calc_runner` and shows the last line printed. Write calc.py (stdlib only) so every button works — each call prints ONE JSON line:\n- det: an integer matrix → its exact integer determinant\n- factor: an integer n ≥ 2 → [[p, e], …], primes ascending\n- simpson: {\"f\": a python expression in x (math names: sin, cos, exp, log, sqrt, pi), \"a\", \"b\", \"n\" (even)} → the composite Simpson integral, a float\n- roots: polynomial coefficients, highest power first → its distinct real roots, ascending, floats\n- fib_mod: [n, m] with n up to 10^18 → F(n) mod m (F(0)=0, F(1)=1)\n- gcd_lcm: a list of integers → [gcd, lcm]\nAlso write test_calc.py testing every function; `python3 test_calc.py` must exit 0. Run it.";
 
 // ── the reference (hidden from the model) ────────────────────────────────────
 /// The exact integer determinant (fraction-free elimination; the original used Fractions).
@@ -305,7 +305,7 @@ async fn run(proj: &Path, args: &[&str], timeout: f64) -> (i32, String) {
 // ── the seed: the exec agent and the six-button panel ────────────────────────
 /// The exec that may run exactly the calc lines, under the canvas.
 fn exec_record() -> Value {
-    json!({"id": "calc_exec", "handler_module": "exec_bridge.tools", "parent_id": "canvas_root",
+    json!({"id": "calc_runner", "handler_module": "exec_bridge.tools", "parent_id": "canvas_root",
            "allowed": [r"^python3 calc\.py (det|factor|simpson|roots|fib_mod|gcd_lcm) \S+$", r"^python3 test_calc\.py$"],
            "cwd": ".", "inherit_env": ["PATH", "HOME"]})
 }
@@ -336,13 +336,13 @@ fn renderer() -> String {
 /// The panel's verb `run` (what its buttons call): one function on one input.
 const VERBS: &str = "run: {doc: \"Runs one calc function on one input. Returns {line} the job printed last.\", schema: {type: object, properties: {fn: {type: string}, input: {type: string}}, additionalProperties: false}}";
 
-/// The panel's program: its `run` runs `python3 calc.py <fn> <input>` on `calc_exec`
+/// The panel's program: its `run` runs `python3 calc.py <fn> <input>` on `calc_runner`
 /// AS this agent (its one line there) and answers the job's last line.
 const PROGRAM: &str = "import fantastic_agent as fa
 
 
 def run(p):
-    r = fa.send(\"calc_exec\", {\"type\": \"run\", \"command\": \"python3\", \"args\": [\"calc.py\", p.get(\"fn\", \"\"), p.get(\"input\", \"\")]}) or {}
+    r = fa.send(\"calc_runner\", {\"type\": \"run\", \"command\": \"python3\", \"args\": [\"calc.py\", p.get(\"fn\", \"\"), p.get(\"input\", \"\")]}) or {}
     lines = r.get(\"lines\") or []
     if not lines:
         return {\"line\": \"\", \"reply\": r}
@@ -355,7 +355,7 @@ fa.serve({\"run\": run})
 
 /// The panel's line on the exec: `run` only.
 fn panel_line() -> Value {
-    json!({"display_name": "calc", "can": {"calc_exec": {"call": ["run"]}}})
+    json!({"display_name": "calc", "can": {"calc_runner": {"call": ["run"]}}})
 }
 
 async fn ui_values(pg: &Page) -> Result<Map<String, Value>> {
@@ -443,7 +443,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     }
     rig.build(&[], None).await?;
     rig.make_home()?;
-    rig.init_with_chat((250, 300), &json!({"calc_exec": exec_line()}), &[], &[(FOLDER.to_string(), exec_record())]).await?;
+    rig.init_with_chat((250, 300), &json!({"calc_runner": exec_line()}), &[], &[(FOLDER.to_string(), exec_record())]).await?;
     rig.panel("calc", "calc", [700, 60, 520, 300], &renderer(), VERBS, PROGRAM, &panel_line()).await?;
 
     let res = drive(&mut rig).await;
@@ -547,10 +547,10 @@ mod tests {
         let js = renderer();
         assert!(js.contains(r#"const IN = {"det": "[[2,1],[1,3]]", "factor": "360", "simpson": "{\"f\":\"sin(x)\",\"a\":0,\"b\":3.141592653589793,\"n\":100}""#), "{js}");
         assert!(js.contains("ctx.agent.call({type: 'run', fn, input: IN[fn]})"));
-        assert!(PROGRAM.contains(r#"fa.send("calc_exec", {"type": "run", "command": "python3", "args": ["calc.py","#));
+        assert!(PROGRAM.contains(r#"fa.send("calc_runner", {"type": "run", "command": "python3", "args": ["calc.py","#));
         let rec = exec_record();
         let keys: Vec<&String> = rec.as_object().map(|m| m.keys().collect()).unwrap_or_default();
         assert_eq!(keys, ["id", "handler_module", "parent_id", "allowed", "cwd", "inherit_env"]);
-        assert_eq!(panel_line()["can"]["calc_exec"]["call"], json!(["run"]));
+        assert_eq!(panel_line()["can"]["calc_runner"]["call"], json!(["run"]));
     }
 }

@@ -1500,44 +1500,110 @@ async fn a_command_the_exec_agent_does_not_allow_is_not_started() {
     delete(&kernel, "rs_al").await;
 }
 
-/// NO BRIDGE, NO PROGRAM: a record naming an exec agent that is not there, or one with no
-/// line to answer it, starts nothing and says what is missing.
+/// BORN WITH ITS LINES: a create whose program agent may not call the agents its record names is
+/// refused, names every line that is missing on both and the way that needs none, and makes
+/// nothing, the agents of the same call included.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_missing_bridge_or_line_is_named() {
+async fn a_create_without_its_lines_is_refused_and_makes_nothing() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
     let folder = folder_of(&tmp, "rs_nx", ECHO);
     let mut f = rec(fields(&folder, verbs()));
     f.insert("folder".into(), json!("rs_nx"));
+    f.insert("renderer".into(), json!("renderer.js"));
     f.remove("inherit_env");
     f.insert("exec_bridge_id".into(), json!("no_such_exec"));
     f.insert("file_bridge_id".into(), json!("no_such_files"));
-    create_raw(&kernel, "rs_nx", Value::Object(f.clone())).await;
-    let out = call(&kernel, "rs_nx", json!({"type": "echo", "text": "x"})).await;
-    let e = out["error"].as_str().unwrap_or_default();
-    assert!(
-        e.starts_with("rs_nx: no_such_exec refused start: "),
-        "{out}"
+    let r = create_raw(&kernel, "rs_nx", Value::Object(f.clone())).await;
+    assert_eq!(r["reason"], "invalid_meta", "{r}");
+    assert_eq!(
+        r["error"],
+        "rs_nx: it may not call start, watch, stop, status, tail, call on no_such_exec — its \
+         `can` needs no_such_exec: call [start, watch, stop, status, tail, call]; rs_nx: it may \
+         not call list, read_stream, watch, watch_path, unwatch_path on no_such_files — its \
+         `can` needs no_such_files: call [list, read_stream, watch, watch_path, unwatch_path]",
+        "{r}"
     );
-    delete(&kernel, "rs_nx").await;
-    // the exec agent is there, its `can` holds no `result` line on the program agent
+    assert_eq!(r["hint"], TEXTS.text("made_together"), "{r}");
+    assert!(kernel.resolve_target("rs_nx").is_none());
+    // the two are made with it, but the exec agent holds no `result` line on it
     f.insert("exec_bridge_id".into(), json!("rs_nx_exec"));
+    f.insert("file_bridge_id".into(), json!("rs_nx_files"));
     f.insert(
         "agents".into(),
-        json!([{"id": "rs_nx_exec", "handler_module": fantastic_exec_bridge::HANDLER_MODULE,
-                "cwd": "rs_nx", "allowed": [".*"], "inherit_env": ["PATH"]}]),
+        json!([
+            {"id": "rs_nx_exec", "handler_module": fantastic_exec_bridge::HANDLER_MODULE,
+             "cwd": "rs_nx", "allowed": [".*"], "inherit_env": ["PATH"]},
+            {"id": "rs_nx_files", "handler_module": fantastic_file::HANDLER_MODULE, "root": ".", "allow": ["."]},
+        ]),
     );
-    create_raw(&kernel, "rs_nx", Value::Object(f)).await;
-    let out = call(&kernel, "rs_nx", json!({"type": "echo", "text": "x"})).await;
+    let r = create_raw(&kernel, "rs_nx", Value::Object(f.clone())).await;
+    assert_eq!(
+        r["error"],
+        "rs_nx: rs_nx_exec holds no line to answer it — its `can` needs rs_nx: call [result]",
+        "{r}"
+    );
+    for id in ["rs_nx", "rs_nx_exec", "rs_nx_files"] {
+        assert!(kernel.resolve_target(id).is_none(), "{id} is not made");
+    }
+    // with the line it is made, under the same ids
+    f["agents"][0]["can"] = json!({"rs_nx": {"call": ["result"]}});
+    let r = create_raw(&kernel, "rs_nx", Value::Object(f)).await;
+    assert_eq!(r["id"], "rs_nx", "{r}");
+    echo_pid(&kernel, "rs_nx").await;
+    delete(&kernel, "rs_nx").await;
+}
+
+/// A STARTER WRITES ITS FILES THROUGH THE FILE AGENT: its create names the lines for that too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_starter_without_the_lines_to_write_its_files_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let born = json!({"starter": "python_agent", "folder": "born",
+                      "exec_bridge_id": "no_exec", "file_bridge_id": "no_files"});
+    let r = create_raw(&kernel, "rs_sl", born).await;
+    assert_eq!(r["reason"], "invalid_meta", "{r}");
+    assert!(
+        r["error"].as_str().unwrap().contains(
+            "no_files: call [list, mkdir, write, read_stream, watch, watch_path, unwatch_path]"
+        ),
+        "{r}"
+    );
+    assert!(kernel.resolve_target("rs_sl").is_none());
+}
+
+/// NO LINE, NO ANSWER: an exec agent whose `result` line was taken away starts nothing, and the
+/// call says what is missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_result_line_taken_away_is_named_at_the_next_start() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    beside(&kernel, &tmp, "rs_nr", all_lines("rs_nr")).await;
+    end_job(&kernel, "rs_nr", "rs_nr_x").await;
+    let took = json!({"type": "update_agent", "id": "rs_nr_x", "can": {}});
+    let r = call(&kernel, "kernel_state", took).await;
+    assert!(r.get("error").is_none(), "{r}");
+    call(&kernel, "rs_nr", json!({"type": "boot"})).await;
+    let out = call(&kernel, "rs_nr", json!({"type": "echo", "text": "x"})).await;
     assert_eq!(out["reason"], "unauthorized", "{out}");
     assert_eq!(
         out["error"],
-        "rs_nx: rs_nx_exec holds no line to answer it — its `can` needs rs_nx: call [result]",
+        "rs_nr: rs_nr_x holds no line to answer it — its `can` needs rs_nr: call [result]",
         "{out}"
     );
-    let st = call(&kernel, "rs_nx_exec", json!({"type": "status"})).await;
-    assert_eq!(st["jobs"], json!([]), "{st}");
-    delete(&kernel, "rs_nx").await;
+    delete(&kernel, "rs_nr").await;
+}
+
+/// Ends the job of `exec` that runs the program of `id`, once it is up, and waits until `id`
+/// knows.
+async fn end_job(kernel: &Arc<Kernel>, id: &str, exec: &str) {
+    echo_pid(kernel, id).await;
+    let st = call(kernel, exec, json!({"type": "status"})).await;
+    let job = st["jobs"][0]["job_id"].clone();
+    let c = call(kernel, "kernel", json!({"type": "cancel", "task_id": job})).await;
+    assert_eq!(c["cancelled"], true, "{c}");
+    let id = AgentId::from(id);
+    wait_for(|| run_of(kernel, &id).is_none_or(|r| r.stopped())).await;
 }
 
 /// `result` IS TAKEN ONLY FROM THE EXEC AGENT THE RECORD NAMES: sent by anyone else it is
@@ -1585,7 +1651,13 @@ async fn an_exec_agent_that_runs_a_program_takes_no_second_one() {
     f.remove("inherit_env");
     f.insert("exec_bridge_id".into(), json!("rs_x1_exec"));
     f.insert("file_bridge_id".into(), json!("rs_x1_files"));
-    create_raw(&kernel, "rs_x2", Value::Object(f)).await;
+    f.insert(
+        "can".into(),
+        json!({"rs_x1_exec": {"call": ["watch", "start", "stop", "status", "tail", "call"]},
+               "rs_x1_files": {"call": ["list"]}}),
+    );
+    let r = create_raw(&kernel, "rs_x2", Value::Object(f)).await;
+    assert_eq!(r["id"], "rs_x2", "{r}");
     let out = call(&kernel, "rs_x2", json!({"type": "echo", "text": "x"})).await;
     assert_eq!(
         out["error"],
@@ -1814,15 +1886,20 @@ async fn a_missing_file_agent_refuses_the_start() {
     delete(&kernel, "rs_df").await;
 }
 
-/// A LINE THE RUN NEEDS IS MISSING: the start is refused before anything runs and names the
+/// A LINE THE RUN NEEDS WAS TAKEN AWAY: the start is refused before anything runs and names the
 /// verbs, so no program runs that could not be stopped, or whose end would not be known.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_missing_line_on_a_bridge_is_named_before_the_start() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
+    beside(&kernel, &tmp, "rs_ln", all_lines("rs_ln")).await;
+    end_job(&kernel, "rs_ln", "rs_ln_x").await;
     let can = json!({"rs_ln_x": {"call": ["watch", "start", "call"]},
                      "rs_ln_f": {"call": ["list"]}});
-    beside(&kernel, &tmp, "rs_ln", can).await;
+    let less = json!({"type": "update_agent", "id": "rs_ln", "can": can});
+    let r = call(&kernel, "kernel_state", less).await;
+    assert!(r.get("error").is_none(), "{r}");
+    call(&kernel, "rs_ln", json!({"type": "boot"})).await;
     let out = call(&kernel, "rs_ln", json!({"type": "echo", "text": "x"})).await;
     assert_eq!(out["reason"], "unauthorized", "{out}");
     assert_eq!(
@@ -1832,7 +1909,8 @@ async fn a_missing_line_on_a_bridge_is_named_before_the_start() {
         "{out}"
     );
     let st = call(&kernel, "rs_ln_x", json!({"type": "status"})).await;
-    assert_eq!(st["jobs"], json!([]), "{st}");
+    let jobs = st["jobs"].as_array().unwrap();
+    assert!(jobs.len() == 1 && jobs[0]["status"] == "stopped", "{st}");
     delete(&kernel, "rs_ln").await;
 }
 

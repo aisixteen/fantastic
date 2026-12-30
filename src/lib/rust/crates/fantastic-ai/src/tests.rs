@@ -4532,9 +4532,10 @@ async fn a_model_send_to_a_peer_names_the_client_of_its_pass() {
 }
 
 /// STRICT SENT ORDER (owner, 2026-12-03): messages that arrive while a pass works (here,
-/// during its re-ask) were in no request of that pass. The next pass's request is the last
-/// request of the pass, then its answer, then what arrived: it extends the cached prefix
-/// byte for byte (the arrivals' ids are older than the pass's rows).
+/// during its re-ask) were in no request of that pass. The next pass's request is the pass's
+/// first request (its wrong answer was corrected and is out, #1333), then its answer, then what
+/// arrived: it extends the cached prefix byte for byte (the arrivals' ids are older than the
+/// pass's rows).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_next_request_extends_the_last_one_when_messages_arrive_mid_pass() {
     let tmp = TempDir::new().unwrap();
@@ -4578,9 +4579,9 @@ async fn the_next_request_extends_the_last_one_when_messages_arrive_mid_pass() {
         3,
         "the bad call re-asked, then one more pass for the two"
     );
-    let reask = s.request_messages(1);
+    let first = s.request_messages(0);
     let next = s.request_messages(2);
-    assert!(next.len() > reask.len() + 1, "{next:#?}");
+    assert!(next.len() > first.len() + 1, "{next:#?}");
     // `cache_mark` is the provider's breakpoint flag: it moves to the newest message
     let bare = |v: &[Value]| -> Vec<Value> {
         v.iter()
@@ -4593,18 +4594,18 @@ async fn the_next_request_extends_the_last_one_when_messages_arrive_mid_pass() {
             })
             .collect()
     };
-    let (reask, next) = (bare(&reask), bare(&next));
+    let (first, next) = (bare(&first), bare(&next));
     assert_eq!(
-        next[..reask.len()],
-        reask[..],
-        "the next request extends the re-ask byte for byte"
+        next[..first.len()],
+        first[..],
+        "the next request extends the pass's first one byte for byte"
     );
     assert_eq!(
-        next[reask.len()]["role"],
+        next[first.len()]["role"],
         json!("assistant"),
         "then the pass's answer: {next:#?}"
     );
-    let after = serde_json::to_string(&next[reask.len() + 1..]).unwrap();
+    let after = serde_json::to_string(&next[first.len() + 1..]).unwrap();
     assert!(
         after.contains("arrival-two-x") && after.contains("arrival-three-x"),
         "then what arrived: {after}"
@@ -4614,7 +4615,9 @@ async fn the_next_request_extends_the_last_one_when_messages_arrive_mid_pass() {
         "and the wake notice: {after}"
     );
     assert!(
-        !serde_json::to_string(&reask).unwrap().contains("arrival-"),
+        [0, 1].iter().all(|k| !serde_json::to_string(&s.request_messages(*k))
+            .unwrap()
+            .contains("arrival-")),
         "no request of the pass held them"
     );
 }

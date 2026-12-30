@@ -68,10 +68,10 @@ pub struct CurrentEntry {
     pub(crate) request: u64,
 }
 
-/// THE ATTEMPTS STAY (owner, 2026-12-03): each wrong answer and its re-ask (`reask`) were sent
+/// THE ATTEMPTS ARE STORED (owner, 2026-12-03): each wrong answer and its re-ask (`reask`) were sent
 /// to the model, so they are kept as rows, in the order sent and before the row that ends the
-/// pass. Their ids are minted here, before that row's. A chat with `drop_corrected` leaves them
-/// out of the model's view once they are corrected ([`crate::machine::without_corrected`]).
+/// pass. Their ids are minted here, before that row's. They leave the model's view once they are
+/// corrected ([`crate::machine::without_corrected`]).
 pub(crate) fn attempt_rows(kernel: &Kernel, reask: &[Value], parent: i64) -> Vec<Value> {
     reask
         .iter()

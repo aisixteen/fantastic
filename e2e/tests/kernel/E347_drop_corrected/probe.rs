@@ -3,7 +3,7 @@
 //!
 //! Why whole product: what the model's server has cached is what it received, so only the requests of the packaged host, before and after a restart on a durable store, show that dropping an answer breaks nothing.
 //!
-//! One chat with `drop_corrected: true` reads a file, answers once in a form that is not its own
+//! One chat reads a file, answers once in a form that is not its own
 //! and is asked again, reads the file again, writes a report with a call in that other form and is
 //! asked again; the kernel stops and starts; it reads once more. Each right answer after a wrong one
 //! is text with no call (#1359).
@@ -75,14 +75,7 @@ async fn steps(spec: &KernelSpec, work: &Path, c: &mut Checks) -> Result<()> {
     let call = json!({"type": "read", "path": "a.txt"});
     let read = format!("Reading.\n{}", own.send("files", &call));
     let wrong = other.send("files", &call);
-    let chat = Chat::open(
-        &hk,
-        own,
-        "chat",
-        json!({"files": all()}),
-        json!({"drop_corrected": true}),
-    )
-    .await?;
+    let chat = Chat::open(&hk, own, "chat", json!({"files": all()}), json!({})).await?;
 
     // requests 0-1: a read and its reply; 2-3: the wrong call and its re-ask; 4-5: a read again;
     // 6-7: the report and its re-ask

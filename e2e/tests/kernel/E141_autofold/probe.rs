@@ -25,7 +25,8 @@
 //!       re-asked inside its pass (#766): request 2 is request 1's messages unchanged, then the
 //!       attempt as written, without its thought, and the report; the store keeps the attempt
 //!       and its report;
-//!   P5. the next request holds the failed attempt and its report as sent, not its thought.
+//!   P5. the next request holds what the failed attempt said, not its call, report or thought
+//!       (#1333).
 
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
@@ -271,14 +272,15 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
         && hist.iter().any(|r| pys(&r["head"]).contains("[malformed call"));
     c.need(heads_bad, "P4: the store keeps the failed attempt and its report");
 
-    // ── P5 · the next request holds the failed attempt and its report, not its thought ──
+    // ── P5 · the next request holds what the failed attempt said and no more ──
     m.clear();
     m.reply(&[DONE]);
     let passes = run(hk, m, c, "P5", "after", 1).await?;
     let seen = Value::Array(passes.first().map(messages_of).unwrap_or_default().into_iter().filter(|x| x["role"] != "system").collect()).to_string();
-    // THE ATTEMPTS STAY (owner, 2026-12-03): the next request holds the attempt and its
-    // report as they were sent; its thought was never sent, so it is not there
-    c.need(seen.contains("Sending it.") && seen.contains("[malformed call") && !seen.contains(&format!("CUT-{token}")),
-           "P5: the next request holds the failed attempt and its report as sent, not its thought");
+    // CORRECTED (#1333): a right answer followed, so the wrong call and its report are out and
+    // what the attempt said stays; its thought was never sent
+    let call = json!(fantastic_e2e::ai::grammar::xml_open("send")).to_string();
+    c.need(seen.contains("Sending it.") && !seen.contains(call.trim_matches('"')) && !seen.contains("[malformed call") && !seen.contains(&format!("CUT-{token}")),
+           "P5: the next request holds what the failed attempt said, not its call, its report or its thought");
     Ok(None)
 }

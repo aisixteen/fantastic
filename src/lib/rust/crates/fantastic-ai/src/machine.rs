@@ -169,22 +169,14 @@ pub(crate) fn is_task_root(r: &Value) -> bool {
 
 // ─── corrected answers: the rows a view is made of ───────────────────────────────────
 
-/// The record field that turns [`without_corrected`] on.
-const DROP_CORRECTED: &str = "drop_corrected";
-
 /// THE HISTORY A VIEW IS MADE OF: the chat's stored `rows` and its stored view, as every reader
-/// of the view takes them. On a record with `drop_corrected` the corrected answers are out of
-/// both ([`without_corrected`], #1333).
+/// of the view takes them. The corrected answers are out of both ([`without_corrected`], #1333).
 pub(crate) fn history_of(
     rows: Vec<Row>,
     agent: &fantastic_kernel::AgentId,
     kernel: &fantastic_kernel::Kernel,
 ) -> (Vec<Row>, Option<Map<String, Value>>) {
     let view = crate::memory::cached_view(agent, kernel);
-    let meta = crate::helpers::agent_meta(agent, kernel);
-    if meta.get(DROP_CORRECTED).and_then(Value::as_bool) != Some(true) {
-        return (rows, view);
-    }
     let (rows, gone) = without_corrected(rows, crate::model_format::dialect_of(agent, kernel));
     let view = view.map(|mut v| {
         // a view written before the correction lists them: it is not stale
