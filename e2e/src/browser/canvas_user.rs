@@ -85,8 +85,8 @@ pub async fn tab(b: &mut Browser, url: &str) -> crate::Result<Page> {
     Ok(p)
 }
 
-/// The canvas is drawn once its world is (nothing floats); then the user picks the free canvas
-/// (the page opens in fit, where a cell is not placed by a double click).
+/// The canvas is drawn once its world is (nothing floats), and the free canvas is up (where a cell is placed by a double
+/// click).
 ///
 /// # Errors
 /// As [`Page::cdp`].
@@ -101,7 +101,7 @@ pub async fn ready(p: &Page) -> crate::Result<bool> {
     {
         return Ok(false);
     }
-    ui.canvas().set_view_mode("spatial").await?;
+    ui.canvas().free().await?;
     Ok(true)
 }
 

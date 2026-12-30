@@ -112,9 +112,9 @@ test("the browser's column tree is read back or is none", () => {
 });
 
 test("the dock's style names no colour of its own: every one is a skin token", () => {
-  const css = readFileSync(new URL("../src/bundles/canvas/dock_styles.js", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, "");
+  const css = readFileSync(new URL("../src/bundles/canvas/dock_styles.js", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, "").replace(/\(#\d+\)/g, "");
   assert.equal(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/.test(css), false);
-  assert.ok(css.includes('tint("color.accent.base"') && css.includes('tok("color.surface.bezel")'));
+  assert.ok(css.includes('tint("color.ink"') && css.includes('tok("color.surface.cell-lit")'));
 });
 
 test("a_column_whose_cell_is_deleted_is_taken_down_gone_and_a_hidden_one_is_not", () => {

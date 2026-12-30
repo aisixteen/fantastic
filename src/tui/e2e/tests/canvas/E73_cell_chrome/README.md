@@ -4,7 +4,7 @@ Owner 2026-10-11: a cell's chrome must show on its REAL border — with the poin
 
 Six file view agents are placed on `canvas_root`; the background is an animated shader picked on the background agent (`plasma-waves`).
 
-1. pointer away → chrome hidden; 10px above the cell / 10px right of it → its head shows;
+1. pointer away → the controls in its head hidden; 10px above the cell / 10px right of it → they show;
 2. each corner handle (nw, ne, sw, se) dragged → the size changes and the OPPOSITE corner stays put;
 3. six cells over an animated background: frame rate and the GPU process's CPU with the pointer at rest vs sweeping over the cells.
 4. ▁ minimizes c1 to its bar and back; ⤢ views it full and back;

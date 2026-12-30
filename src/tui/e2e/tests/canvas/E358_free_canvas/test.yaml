@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. Scripted: a stub vLLM model (no key, no GPU).
+id: free_canvas
+group: canvas
+title: "the shipped canvas page is the free canvas alone (#1366): no lists and no view switch; a cell is chosen, far cells are cards, a popup adds at the press, a hidden agent comes back from the file tree; questions are answered in the asking chat and one key walks them (#1260); on a phone the cells stand one under another and scroll"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 300
+env: {}

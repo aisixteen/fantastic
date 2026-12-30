@@ -49,6 +49,9 @@ const BACKGROUND: &str = "background";
 const BG: &str = "plasma-waves";
 const PANEL: &str = "export function mount(ctx) {\n  ctx.body.innerHTML = '<p>A</p>';\n  return () => {};\n}\n";
 
+/// The plate of a cell in the dark skin, where its gradient begins and where it ends.
+const DARK_CELL: [&str; 2] = ["rgb(61, 36, 112)", "rgb(42, 21, 78)"];
+
 /// The skin the page installed, from its semantic state (#922: the debug page hook, so the rig
 /// builds a debug CLI); the computed styles below check that it reached the screen.
 async fn skin(pg: &Page) -> Result<Value> {
@@ -114,7 +117,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         }
         info.insert("3_refused".into(), Value::Object(refused));
         pg.settled().await?; // an absence check: the refused calls had their frames and transitions to change the skin
-        let bezel_kept = json!(ui.bezel("a").await? == "rgba(15, 15, 25, 0.88)");
+        let bezel_kept = json!(ui.bezel("a").await? == json!(DARK_CELL));
         info.insert("3_unchanged".into(), json!(skin(&pg).await? == "dark" && bezel_kept == json!(true)));
         // 4: the skin agent's record picks none (a plain tab writes none)
         info.insert("4_record".into(), rig.page_call(CANVAS, SKIN, json!({"type": "reflect"})).await?);
@@ -154,11 +157,11 @@ fn score(info: &Map<String, Value>, r: &mut Checks, fit: bool, case: &str) {
     set("1 a plain tab is dark on the web backdrop", g(info, "1_skin") == "dark" && g(info, "1_backdrop") == "web");
     set(
         "2 dark's computed styles are the dark tokens'",
-        g(info, "2_body") == "rgb(6, 6, 12)"
-            && g(info, "2_bezel") == "rgba(15, 15, 25, 0.88)"
-            && g(info, "2_accent") == "rgb(183 140 255)"
+        g(info, "2_body") == "rgb(18, 7, 38)"
+            && g(info, "2_bezel") == &json!(DARK_CELL)
+            && g(info, "2_accent") == "rgb(180 140 255)"
             && g(info, "2_drawn") == "drawn"
-            && term("2_term_fg", "#e5e5e5"),
+            && term("2_term_fg", "#f0e9ff"),
     );
     let refused = g(info, "3_refused").as_object().cloned().unwrap_or_default();
     let stock: Vec<&str> = g(info, "3_get")["stock"].as_array().map(|a| a.iter().filter_map(|s| s["name"].as_str()).collect()).unwrap_or_default();
@@ -176,7 +179,7 @@ fn score(info: &Map<String, Value>, r: &mut Checks, fit: bool, case: &str) {
         g(info, "6_skin") == "glass"
             && g(info, "6_backdrop") == "native"
             && g(info, "6_body") == "rgba(0, 0, 0, 0)"
-            && alpha(g(info, "6_bezel")) < 0.6
+            && g(info, "6_bezel").as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|c| alpha(c) < 0.6))
             && g(info, "6_drawn") == "none"
             && g(info, "6_bg_record") == BG
             && term("6_term_fg", "#ececec"),
@@ -289,6 +292,8 @@ fn launch(_: &str) -> Fut<'_, World> {
         rig.build(&[], None).await?;
         rig.make_home()?;
         let first: Result<(BTreeSet<String>, Value, Value)> = async {
+            // its cases draw the lists beside the canvas, the view switch and fit
+            rig.lists = true;
             rig.init(&[], &[], false).await?;
             Ok((reset::children(&rig, CANVAS).await?, picked(&rig, SKIN).await?, picked(&rig, BACKGROUND).await?))
         }
@@ -366,7 +371,7 @@ mod tests {
             ("6_skin", json!("glass")),
             ("6_backdrop", json!("native")),
             ("6_body", json!("rgba(0, 0, 0, 0)")),
-            ("6_bezel", json!("rgba(15, 15, 25, 0.4)")),
+            ("6_bezel", json!(["rgba(31, 27, 48, 0.5)", "rgba(20, 18, 30, 0.42)"])),
             ("6_drawn", json!("none")),
             ("6_bg_record", json!(BG)),
             ("6_term_fg", json!("#ececec")),
@@ -389,7 +394,7 @@ mod tests {
         score(&dark_native(), &mut r, false, "E87");
         assert!(!r.failed().contains(&"E87: 6 native: glass, a transparent page, translucent bezels, no background drawn, its record kept, the terminal's glass fg"));
         let mut opaque = dark_native();
-        opaque.insert("6_bezel".into(), json!("rgba(15, 15, 25, 0.9)"));
+        opaque.insert("6_bezel".into(), json!(["rgba(31, 27, 48, 0.5)", "rgba(20, 18, 30, 0.9)"]));
         let mut r = Checks::new();
         score(&opaque, &mut r, false, "E87_fit");
         assert!(r.failed().iter().any(|n| n.starts_with("E87_fit: 6 native")));

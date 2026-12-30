@@ -6,7 +6,9 @@ import { tint, tok } from "../skin/css.js";
 
 const CSS = `
   .preview-view { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden;
-    color: ${tint("color.text.cool", 85)}; font: 12px ${tok("font.family.mono")}; background: ${tok("color.surface.well")}; }
+    color: ${tint("color.text.cool", 85)}; font: 12.5px ${tok("font.family.mono")}; }
+  /* a host with a head of its own over the view names the file there (#1366) */
+  :host([data-host-head]) .preview-view .pv-head, :host([data-host-head]) .preview-view .pv-kind { display: none; }
   .preview-view .pv-bar { display: flex; align-items: center; gap: 6px; padding: 5px 8px; flex: none; border-bottom: 1px solid ${tok("color.line.faint")}; }
   .preview-view .pv-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: ${tint("color.text.cool", 75)}; }
   .preview-view .pv-live { color: ${tok("color.status.ok")}; background: ${tok("color.status.ok-surface")}; border-radius: ${tok("radius.pill")}; padding: 0 6px; }
@@ -33,7 +35,7 @@ const CSS = `
   .preview-view .pv-card .big { color: ${tok("color.text.bright")}; }
   /* text: a gutter and the highlighted source */
   .preview-view .pv-scroll { flex: 1; min-height: 0; display: grid; grid-template-columns: auto 1fr; overflow: auto; align-content: start; }
-  .preview-view .pv-gutter { position: sticky; left: 0; text-align: right; user-select: none; color: ${tok("color.text.faint")}; background: ${tok("color.surface.well")}; padding-right: 8px; }
+  .preview-view .pv-gutter { position: sticky; left: 0; text-align: right; user-select: none; color: ${tok("color.text.faint")}; background: linear-gradient(${tok("color.surface.cell")}, ${tok("color.surface.cell")}), ${tok("color.surface.raised")}; padding-right: 8px; }
   .preview-view .pv-code { white-space: pre; color: ${tok("color.text.code")}; }
   .preview-view .pv-stack { position: relative; min-width: max-content; }
   /* a picture and a PDF: each in a box that scrolls once a pinch made it larger than the pane (at its edge the browser does not swipe a page back) */

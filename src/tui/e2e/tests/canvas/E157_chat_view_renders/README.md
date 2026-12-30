@@ -47,3 +47,4 @@ whose models write calls in the `xml` form and in a model family's own.
 | 13b | Following (#1289): a small wheel scroll up (30 px) while a pass streams leaves the end, and the view stays off it through the pass's head changes, the text it adds below and its end; Down then brings the last message back |
 | 14 | Clear (#923): a press stores a clear row in the history |
 | 15 | in the `xml` chat, an answer with a call that runs and two the chat refuses: once the reply and the report are answered and the view has drawn that answer, the live status line is gone and the header says `done` (#1358) |
+| 16 | the report of those calls is one closed line, "2 broken calls · the other calls ran"; a press on it opens its text in a colour of its own, another closes it (#1452) |

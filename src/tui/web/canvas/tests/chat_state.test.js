@@ -82,7 +82,7 @@ test("the status row: thinking, writing, a call's target and verb, asks you, wai
   m.calls = [];
   assert.equal(api.cmStatus(m), "", "the replies came: no row");
   m["asks"] = 1;
-  assert.equal(api.cmStatus(m), "asks you");
+  assert.equal(api.cmStatus(m), "", "open questions: the line over the composer counts them");
   m["asks"] = 0;
   api.cmRan(m, [{ reply: { target: "shell", verb: "run", text: '{"job_id":12,"status":"running"}' } }]);
   assert.equal(api.cmStatus(m), "waiting on job 12");
@@ -139,6 +139,20 @@ test("content that shrinks pulls the view to the new end: still following; scrol
   assert.equal(m.following, false);
   api.cmScrolled(m, 300, 1500, 400);
   assert.equal(m.following, false);
+});
+
+test("following: a view that got shorter as its content shrank is still at its end; a reader's scroll up is one all the same (#1260)", () => {
+  // a question comes: the live row goes, the browser pulls the view up to the end, and the line that counts the
+  // questions takes its room from the view before the scroll is told
+  const m = api.cmNew();
+  api.cmScrolled(m, 76, 414, 338);
+  api.cmScrolled(m, 44, 382, 264);
+  assert.equal(m.following, true);
+  api.cmScrolled(m, 353, 617, 264);
+  api.cmScrolled(m, 300, 617, 264);
+  assert.equal(m.following, false, "the reader's");
+  api.cmScrolled(m, 310, 617, 200);
+  assert.equal(m.following, false, "a shorter view brings nobody back to the end");
 });
 
 test("what the reader opens in the view moves nothing: it follows only while the end is in view", () => {

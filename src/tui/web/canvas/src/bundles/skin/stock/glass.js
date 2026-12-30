@@ -13,7 +13,7 @@ export default {
           "colorSpace": "srgb",
           "components": [0.0, 0.0, 0.0],
           "hex": "#000000",
-          "alpha": 0.0
+          "alpha": 0
         }
       },
       "text": {
@@ -137,6 +137,20 @@ export default {
           "colorSpace": "srgb",
           "components": [0.5569, 0.4863, 0.9569],
           "hex": "#8e7cf4"
+        }
+      },
+      "deep-on": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [1.0, 1.0, 1.0],
+          "hex": "#ffffff"
+        }
+      },
+      "deep-end": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.5412, 0.3098, 0.8157],
+          "hex": "#8a4fd0"
         }
       }
     },
@@ -313,7 +327,7 @@ export default {
       "keyword": {
         "$value": {
           "colorSpace": "srgb",
-          "components": [0.8314, 0.6588, 0.9490],
+          "components": [0.8314, 0.6588, 0.949],
           "hex": "#d4a8f2"
         }
       },
@@ -528,6 +542,22 @@ export default {
           "hex": "#080a12",
           "alpha": 0.38
         }
+      },
+      "cell": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.0784, 0.0706, 0.1176],
+          "hex": "#14121e",
+          "alpha": 0.42
+        }
+      },
+      "cell-lit": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1216, 0.1059, 0.1882],
+          "hex": "#1f1b30",
+          "alpha": 0.5
+        }
       }
     },
     "line": {
@@ -570,7 +600,7 @@ export default {
           "colorSpace": "srgb",
           "components": [0.0, 0.0, 0.0],
           "hex": "#000000",
-          "alpha": 0.0
+          "alpha": 0
         }
       },
       "fg": {
@@ -585,6 +615,80 @@ export default {
           "colorSpace": "srgb",
           "components": [1.0, 1.0, 1.0],
           "hex": "#ffffff"
+        }
+      }
+    },
+    "light": {
+      "a": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1647, 0.1294, 0.251],
+          "hex": "#2a2140"
+        }
+      },
+      "b": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1098, 0.1294, 0.251],
+          "hex": "#1c2140"
+        }
+      },
+      "c": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.2, 0.1255, 0.2275],
+          "hex": "#33203a"
+        }
+      },
+      "d": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1333, 0.1098, 0.2118],
+          "hex": "#221c36"
+        }
+      }
+    },
+    "face": {
+      "a": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9137, 0.651, 0.949],
+          "hex": "#e9a6f2"
+        }
+      },
+      "b": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.6549, 0.5451, 0.9804],
+          "hex": "#a78bfa"
+        }
+      },
+      "c": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.6471, 0.7059, 0.9882],
+          "hex": "#a5b4fc"
+        }
+      },
+      "d": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9569, 0.6039, 0.7843],
+          "hex": "#f49ac8"
+        }
+      },
+      "e": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.8275, 0.7529, 0.9843],
+          "hex": "#d3c0fb"
+        }
+      },
+      "ink": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1412, 0.0392, 0.2902],
+          "hex": "#240a4a"
         }
       }
     }
@@ -1157,13 +1261,28 @@ export default {
     "$type": "fontFamily",
     "family": {
       "sans": {
-        "$value": ["system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "sans-serif"]
+        "$value": [
+          "system-ui",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "Segoe UI",
+          "sans-serif"
+        ]
       },
       "mono": {
-        "$value": ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"]
+        "$value": [
+          "ui-monospace",
+          "SFMono-Regular",
+          "Menlo",
+          "monospace"
+        ]
       },
       "terminal": {
-        "$value": ["SF Mono", "Menlo", "monospace"]
+        "$value": [
+          "SF Mono",
+          "Menlo",
+          "monospace"
+        ]
       }
     }
   },
@@ -1191,10 +1310,10 @@ export default {
   "easing": {
     "$type": "cubicBezier",
     "standard": {
-      "$value": [0.25, 0.1, 0.25, 1]
+      "$value": [0.25, 0.1, 0.25, 1.0]
     },
     "in-out": {
-      "$value": [0.42, 0, 0.58, 1]
+      "$value": [0.42, 0.0, 0.58, 1.0]
     }
   },
   "blur": {

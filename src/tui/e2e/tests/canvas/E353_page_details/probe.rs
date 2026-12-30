@@ -68,6 +68,8 @@ async fn up(rig: &mut Rig) -> Result<(Mock, BTreeSet<String>)> {
     let stub = Mock::vllm("stub").await?;
     rig.make_home()?;
     let (cells, agents) = e353::seeds(&stub.url());
+    // a case reads the list beside the canvas
+    rig.lists = true;
     rig.init(&cells, &agents, false).await?;
     let launched = reset::children(rig, CANVAS).await?;
     Ok((stub, launched))

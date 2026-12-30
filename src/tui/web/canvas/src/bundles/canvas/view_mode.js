@@ -4,6 +4,9 @@
 //   col      the cells as the columns of one dock (`dock_page.js`)
 //   spatial  the free canvas
 //
+// A canvas whose record names no sidebar is the free canvas alone (#1366): `spatial`, and `col` on a tab
+// narrower than 768px; it draws no switch and keeps no choice.
+//
 // The choice is the browser's: it lives in `localStorage`, under a key of the canvas, never in a
 // record. A tab narrower than 768px is forced to `col`, whatever was chosen (the choice is kept).
 
@@ -45,9 +48,9 @@ export function writeMode(store, canvas, mode) {
 /** The mode a tab `width` px wide draws: portrait width forces `col`. */
 export const effectiveMode = (chosen, width) => (layoutFor(width) === "column" ? "col" : chosen);
 
-/** The box fit gives the selected agent: the pane less the switch's strip. */
-export function fitRect(width, height) {
-  return { x: 0, y: SWITCH_H, width: Math.max(0, width), height: Math.max(0, height - SWITCH_H) };
+/** The box fit gives the selected agent: the pane less the switch's strip (`strip`: 0 with no switch). */
+export function fitRect(width, height, strip = SWITCH_H) {
+  return { x: 0, y: strip, width: Math.max(0, width), height: Math.max(0, height - strip) };
 }
 
 /** The agent a `sidebar` bus message selects (null: it selects none). */

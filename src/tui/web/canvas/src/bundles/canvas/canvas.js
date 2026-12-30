@@ -1,11 +1,16 @@
 import { FANTASTIC_DEBUG } from "../../debug.js";
+import { drawFrameHead, frameHtml } from "./cell_frame.js";
+import { faceIn } from "./cell_face.js";
+import { canGlide, cellAt, chosenDrawn, drawFar, emptyText, glideAlong, mountLight, onChoose, oncePressed, scrollIsCamera, seeThrough } from "./canvas_light.js";
+import { addHere } from "./add_here.js";
+import { onNextQuestion } from "./next_question.js";
 import { CANVAS_CSS } from "./styles.js";
 import { PROGRAMS_ARGV, codingOf, openActionPopup, withCoding } from "./action_popup.js";
 import { onMac } from "./viewer.js";
 import { CELL_MENU, closeIntent } from "./cell_menu.js";
 import { trackDrag } from "./frame_controls.js";
 import { SIDEBAR_TOPIC, VIEW_MODES, effectiveMode, fitSelect } from "./view_mode.js";
-import { DROP_SLOT, cellsCame, hostOpenOf, openedBar, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf, wentWith } from "./canvas_state.js";
+import { DROP_SLOT, cellsCame, hostOpenOf, openedBar, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf, wentWith } from "./canvas_state.js";
 import { CanvasVM } from "./canvas_vm.js";
 import { mountFileHistory } from "./opened_file.js";
 import { createDocking } from "./dock_page.js";
@@ -45,41 +50,12 @@ export const PARTS = [
   "side-open",
   "full-hint",
   "frame",
-  "frame-head",
-  "frame-title",
-  "frame-body",
-  "lock",
-  "reload",
-  "min",
-  "max",
-  "close",
-  "resize:",
   "cell-menu",
   "menu:",
 ];
 
-/** A frame's inner markup: its head (name, lock, reload, min, max, close; `drawHead` fills the lock),
- * its body (the renderer's shadow host) and a handle on each corner. */
-export const frameHtml = () => `
-      <div class="frame-head" data-part="frame-head">
-        <span class="id" data-part="frame-title"></span>
-        <span class="actions">
-          <span class="lock" data-part="lock"></span>
-          <span class="reload" data-part="reload" title="reload">⟳</span>
-          <span class="min" data-part="min" title="minimize to its bar (again: back)">▁</span>
-          <span class="max" data-part="max" title="view full (again: back)">⤢</span>
-          <span class="close" data-part="close" title="hide — the agent keeps running (Shift+×: delete it)">×</span>
-        </span>
-      </div>
-      <div class="frame-body" data-part="frame-body"></div>
-      <div class="resize-handle se" data-part="resize:se" data-corner="se"></div>
-      <div class="resize-handle sw" data-part="resize:sw" data-corner="sw"></div>
-      <div class="resize-handle ne" data-part="resize:ne" data-corner="ne"></div>
-      <div class="resize-handle nw" data-part="resize:nw" data-corner="nw"></div>
-    `;
-
-
-/** The canvas page: `o` is {ws, bus, canvas, mount, state, open?, skin, background} (`skin`,
+/** The canvas page: `o` is {ws, bus, canvas, mount, state, lists?, open?, skin, background} (`lists`: the canvas has the
+ *  lists beside it and the view switch; false: it is the free canvas alone, #1366; `skin`,
  *  `background`, `terminal` (mounts the page's terminal) and `gl` (the GL host owner) are the
  *  page's pieces, owned by the entrypoint). */
 export async function mountCanvas(o) {
@@ -92,7 +68,8 @@ export async function mountCanvas(o) {
       return null;
     }
   })();
-  const vm = new CanvasVM({ kernel: ws, canvas: CANVAS, bus, storage: store, clock: globalThis, width: innerWidth, pane: { width: innerWidth, height: innerHeight } });
+  const LISTS = o.lists !== false;
+  const vm = new CanvasVM({ kernel: ws, canvas: CANVAS, bus, storage: store, clock: globalThis, width: innerWidth, pane: { width: innerWidth, height: innerHeight }, lists: LISTS, glides: canGlide });
   const controls = vm.controls;
   const ask = (payload) => vm.ask(payload);
   const toast = (t) => vm.toast(t);
@@ -117,7 +94,8 @@ export async function mountCanvas(o) {
   const world = document.createElement("div");
   world.className = "canvas-world";
   world.dataset["part"] = "world";
-  canvas.appendChild(world);
+  const light = mountLight(canvas);
+  canvas.append(emptyText(vm), world);
   // THE SWITCH `fit | col | spatial` (#905), beside the sidebar's show/hide controls (the same strip): one button a mode
   const switchEl = document.createElement("div");
   switchEl.className = "view-switch";
@@ -187,9 +165,11 @@ export async function mountCanvas(o) {
     const c = vm.camera.value;
     // WHOLE PIXELS (owner 2026-10-13, the flicker)
     world.style.transform = `translate(${Math.round(c.ox)}px, ${Math.round(c.oy)}px) scale(${c.z})`;
+    light.dots(c);
     gl.now()?.applyCamera();
   });
 
+  drawFar(canvas, world, vm);
   // The GL host (shared THREE renderer/scene) is made on the first GL part, so a
   // canvas that draws none never loads three.
   const ensureGlHost = () => {
@@ -243,6 +223,12 @@ export async function mountCanvas(o) {
     clearTimeout(restTimer);
     restTimer = setTimeout(() => canvas.classList.remove("moving"), 200);
   };
+  // THE CAMERA ON ITS WAY: a few frames, then nothing
+  effect(() => {
+    vm.glide.value;
+    untracked(() => glideAlong(vm, moving));
+  });
+
   let ticking = false;
   const tick = () => {
     ticking = false;
@@ -264,15 +250,18 @@ export async function mountCanvas(o) {
   canvas.addEventListener(
     "wheel",
     (e) => {
-      if (e.target.closest(".agent-frame")) return;
+      if (!vm.zooms(cellAt(e) !== null)) return;
       e.preventDefault();
       // BACK TO 1 EXACTLY (owner 2026-10-13, the flicker): `wheelZoom` snaps to 1
-      vm.wheel(e.deltaY);
+      const box = canvas.getBoundingClientRect();
+      vm.wheel(e.deltaY, { x: e.clientX - box.left, y: e.clientY - box.top });
     },
     { passive: false },
   );
+  onChoose(canvas, vm);
+  scrollIsCamera(canvas, vm);
   canvas.addEventListener("mousedown", (e) => {
-    if (e.target.closest(".agent-frame")) return;
+    if (!vm.pans(cellAt(e) !== null)) return;
     if (e.button !== 0 && e.button !== 1) return;
     e.preventDefault();
     const sx = e.clientX;
@@ -341,6 +330,7 @@ export async function mountCanvas(o) {
     gl: (ctx, part) => {
       let gone = false;
       const key = `part:${ctx.id}`;
+      seeThrough(ctx.root?.host);
       void ensureGlHost().then((h) => {
         if (!gone) h.installPart(key, part, { agent_id: ctx.id, call: ctx.agent.call, on: ctx.agent.on, bus: ctx.bus });
       });
@@ -401,6 +391,7 @@ export async function mountCanvas(o) {
   let sidebar = null;
   // is a path there: asked of the agents list (the page's file list), once it said it is ready
   const stat = pageStat({
+    lists: LISTS,
     list: () => vm.whenList(),
     reflect: (id) => ws.reflect(id),
     call: (id, payload) => ws.call(id, payload),
@@ -414,10 +405,12 @@ export async function mountCanvas(o) {
   });
   // ─── the sidebar: the agent the presets name, its own renderer, when the page may draw it ───
   // until it is known whether a list comes, a view that asks for an agent's picture (`ctx.page.face`) is told nothing yet
+  // with no list the canvas's own pictures stand by a sender's name
+  const faces = faceIn(() => vm.model.value.cells);
   renderers.awaitList();
   void (async () => {
-    const id = (await presets())?.sidebar;
-    if (id === undefined) return renderers.noList();
+    const id = LISTS ? (await presets())?.sidebar : undefined;
+    if (id === undefined) return renderers.noList(faces);
     sidebar = id;
     const r = await ws.call(KERNEL, { type: "renderer", id });
     if (r === null || typeof r !== "object" || typeof r["source"] !== "string") return renderers.noList();
@@ -473,24 +466,20 @@ export async function mountCanvas(o) {
     // the list said `ready`: it is told the agent fit shows
     else if (!remote && from !== null && msg?.type === "ready") vm.listReady(from), dock.tell();
   });
-  const drawHead = (el, c) => {
-    const h = headOf(c);
-    const idEl = el.querySelector(".frame-head .id");
-    idEl.textContent = h.name;
-    if (h.id !== null) {
-      const code = document.createElement("code");
-      code.style.cssText = "opacity:0.6;font-size:10px";
-      code.textContent = h.id;
-      idEl.appendChild(code);
-    }
-    const lockEl = el.querySelector(":scope > .frame-head .lock");
-    lockEl.classList.toggle("locked", h.locked);
-    lockEl.textContent = h.lock;
-    lockEl.title = h.lockTitle;
-  };
+  const drawHead = (el, c) => drawFrameHead(el, c, renderers.heads.peek().get(c.id));
+  const drawChosen = chosenDrawn({ frames, vm, light, boxOf, heads: renderers.heads });
+  // a view said something of its agent (`ctx.page.head`): the heads over it say it
+  effect(() => {
+    renderers.heads.value;
+    untracked(() => {
+      for (const f of frames.values()) drawHead(f.el, f.cell);
+    });
+  });
+  effect(() => {
+    canvas.classList.toggle("lit", background.shown.value.light === true);
+  });
 
-  // THE FRAME, as it always was: its head (name, lock, reload, min, max,
-  // close), its body (the renderer's shadow host) and a handle on each corner
+  // THE FRAME: its head, its body (the renderer's shadow host), its card from far away and a handle on each corner
   const makeShell = (cell, key, rect, came = false) => {
     const el = document.createElement("div");
     el.className = "agent-frame";
@@ -512,11 +501,12 @@ export async function mountCanvas(o) {
     world.appendChild(el);
     const id = cell.id;
     const head = el.querySelector(".frame-head");
-    head.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return; // a right click opens the head's menu
-      if (e.target.closest(".actions")) return;
-      startDrag(e, id, el);
-    });
+    for (const h of [head, el.querySelector(".far-card")])
+      h.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return; // a right click opens the head's menu
+        if (e.target.closest(".actions")) return;
+        startDrag(e, id, el);
+      });
     // MINIMIZE TO ITS BAR (owner 2026-10-12): a double click on the head; again: back
     head.addEventListener("dblclick", (e) => {
       if (e.target.closest(".actions")) return;
@@ -545,6 +535,9 @@ export async function mountCanvas(o) {
       openCellMenu(id, e.clientX, e.clientY);
     });
     const body = el.querySelector(".frame-body");
+    // the frame's head says who the agent is: its view draws none of its own (`:host([data-host-head])`), but where
+    // the frame's head is not drawn (fit)
+    body.toggleAttribute("data-host-head", !vm.plan.peek().fit);
     // a guest (no cell here) is mounted under its own key: the page may hold that agent already (the sidebar)
     const f = { el, body, cell, key, unreg: dock.register(cell, el) };
     frames.set(id, f);
@@ -639,13 +632,13 @@ export async function mountCanvas(o) {
       f.el.classList.toggle("minimized", v.minimized);
       f.el.classList.toggle("full", v.full);
       for (const [part, on] of pressedOf(v)) f.el.querySelector(`:scope > .frame-head [data-part="${part}"]`)?.setAttribute("aria-pressed", String(on));
-      const max = f.el.querySelector(":scope > .frame-head .max");
-      if (max) max.textContent = v.max;
+      f.body.toggleAttribute("data-host-head", !plan.fit);
       // the opened file beside the chat (#1374)
       f.el.classList.toggle("beside", v.id === plan.besideId);
       // what the opened file is drawn over stays mounted under it, unseen
       f.el.classList.toggle("covered", v.covered);
     }
+    untracked(drawChosen);
     canvas.classList.toggle("file-over", plan.overId !== null);
     canvas.classList.toggle("full-view", plan.fullView);
     canvas.classList.toggle("fit", plan.fit);
@@ -697,6 +690,8 @@ export async function mountCanvas(o) {
       if (typeof id === "string" && argv !== null) placedNow.set(id, argv);
       return id;
     });
+    // the person made it: the camera shows it
+    void p.then((id) => vm.added(id));
     placing.add(p);
     void p.finally(() => placing.delete(p));
     return p;
@@ -724,7 +719,7 @@ export async function mountCanvas(o) {
       presets: withCoding(got, coding),
       // the first open: the coding tiles fill in when the finder answers
       ...(coding === undefined && got?.programs !== undefined ? { programs: findCoding(got.programs) } : {}),
-      title: "add to the canvas",
+      title: "Add to the canvas",
       onMove: (nx, ny) => {
         w = screenToWorld(nx, ny);
       },
@@ -732,7 +727,7 @@ export async function mountCanvas(o) {
     });
   };
   canvas.addEventListener("dblclick", (e) => {
-    if (e.target.closest(".agent-frame")) return;
+    if (cellAt(e) !== null) return;
     void openPopup(e.clientX, e.clientY);
   });
 
@@ -776,6 +771,9 @@ export async function mountCanvas(o) {
     ask,
     toast,
     embed: (id, el) => renderers.embed(id, el),
+    said: (id) => renderers.heads.value.get(id),
+    lists: LISTS,
+    tail: (host) => addHere(host, LISTS, (x, y) => void openPopup(x, y)),
     land,
     redraw: () => vm.dockedNow(dock.track(vm.model.value.cells)),
     tell: (marks) => bus.post(SIDEBAR_TOPIC, { type: "groups", marks }),
@@ -825,6 +823,12 @@ export async function mountCanvas(o) {
     }
   });
 
+  onNextQuestion({ heads: () => renderers.heads.peek(), at: () => vm.at.value ?? vm.viewed.value, go: (id) => flash(vm.moveTo(id)) });
+  effect(() => {
+    const to = vm.toLeaf.value;
+    untracked(() => oncePressed(() => dock.show(to?.id)));
+  });
+
   vm.took(o.state);
   measured();
   // the cells the view groups draw follow the cells; the plan is drawn on each change
@@ -851,8 +855,8 @@ export async function mountCanvas(o) {
       order: () => vm.model.value.order,
       frames: () => [...frames.keys()],
       picked: () => vm.model.value.picked,
-      chosenMode: () => vm.mode.value,
-      shownMode: (width) => effectiveMode(vm.mode.value, width),
+      chosenMode: () => vm.chosenMode.value,
+      shownMode: (width) => effectiveMode(vm.chosenMode.value, width),
       skin: () => skin.name.value,
       skins: () => skin.stock.value.map((s) => s.name),
       openFiles: filesShown,

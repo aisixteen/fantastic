@@ -61,7 +61,7 @@ function draw(h, vm) {
   if (group !== null) {
     const g = document.createElement("li");
     g.className = "ft-group";
-    g.textContent = "◆ agents";
+    g.textContent = "Agents";
     if (group.title !== null) g.title = group.title;
     out.push(g, ...group.rows.map(rowEl));
   }

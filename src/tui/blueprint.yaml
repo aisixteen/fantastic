@@ -370,9 +370,9 @@ agents:
     main: true
     # the store its kept dialogs and its document live in
     memory_store_id: memory
-    # what the page beside it consumes (#920): the left column's agent, the coding agents'
-    # finder the '+' popup runs, and the project's file bridge a dropped file's view sits on
-    sidebar_id: sidebar
+    # what the page beside it consumes (#920): the coding agents' finder the "add" popup runs, and the
+    # project's file bridge a dropped file's view sits on. Its page has no left column (#1366): a canvas
+    # that names one (`sidebar_id`) draws it, with the view switch over the canvas
     programs_id: programs
     files_id: files
     # the look of the page that opens it: the skin and the background it shows
@@ -433,7 +433,6 @@ agents:
         handler_module: canvas.tools
         main: false
         memory_store_id: memory
-        sidebar_id: sidebar
         programs_id: programs
         files_id: files
         skin_id: skin

@@ -8,9 +8,7 @@ import { DockVM, GroupVM } from "./dock_vm.js";
 import { createDnd } from "./dock_dnd.js";
 import { columnLeaf, isGroup, ofCells } from "./dock_state.js";
 import { mountDock } from "./dock_view.js";
-
-/** The strip at the canvas's top the view switch sits in. */
-const STRIP = 28;
+import { columnsTop, leafHead } from "./canvas_state.js";
 
 /** `f(value)` on each change of `sig` after now; returns the way out. */
 const changes = (sig, f) => {
@@ -22,8 +20,8 @@ const changes = (sig, f) => {
   });
 };
 
-/** The page's dock: `o` is {ws, canvas, store, el, cells(), ask(payload), toast(text), embed(id, el), land(items, x, y), redraw(), tell(marks), group()}
- *  (`group()`: the canvas's `group` preset, the record a new view group is made from). */
+/** The page's dock: `o` is {ws, canvas, store, el, cells(), ask(payload), toast(text), embed(id, el), land(items, x, y), redraw(), tell(marks), group(), said(id), lists, tail?(host)}
+ *  (`said(id)`: what agent `id`'s view says of it, a signal's read; `lists`: the page has the view switch over the columns; `tail(host)`: draws what stands after the columns; `group()`: the canvas's `group` preset, the record a new view group is made from). */
 export function createDocking(o) {
   const dnd = createDnd();
   const vm = new DockVM({ ...o, dnd });
@@ -55,6 +53,12 @@ export function createDocking(o) {
     edit,
     leaf,
     title: (id) => vm.title(id),
+    // what stands at the head of a leaf, drawn again when its agent's name or state changed
+    head: (id, draw) =>
+      effect(() => {
+        const h = leafHead([vm.cells.value, o.cells()], id, o.said(id));
+        untracked(() => draw(h));
+      }),
     drop: (d) => void vm.drop(d.id, d.target, d.zone),
     out,
   });
@@ -63,7 +67,7 @@ export function createDocking(o) {
   const service = (ctx) => {
     const group = new GroupVM({ agent: ctx.agent, reflect: ctx.reflect, onReconnect: ctx.page.onReconnect });
     const backend = backendOf(group.tree, (t) => group.edit(t), (id, el) => ctx.page.mount(id, el), (d) => void vm.out(d));
-    const unmount = mountDock({ host: ctx.body, root: ctx.root, backend: ofCells(backend, o.cells), dnd, id: ctx.id });
+    const unmount = mountDock({ host: ctx.body, root: ctx.root, backend: ofCells(backend, o.cells), dnd, id: ctx.id, empty: "nothing docked" });
     return () => {
       unmount();
       group.dispose();
@@ -74,7 +78,7 @@ export function createDocking(o) {
   const colHost = document.createElement("div");
   colHost.dataset.part = "col-dock";
   colHost.hidden = true;
-  colHost.style.cssText = `position: absolute; left: 0; right: 0; top: ${STRIP}px; bottom: 0; z-index: 2; overflow: hidden;`;
+  colHost.style.cssText = `position: absolute; left: 0; right: 0; top: ${columnsTop(o.lists)}px; bottom: 0; z-index: 2; overflow: hidden;`;
   o.el.appendChild(colHost);
   const startColumns = () => {
     const shadow = colHost.shadowRoot ?? colHost.attachShadow({ mode: "open" });
@@ -83,7 +87,7 @@ export function createDocking(o) {
     shadow.appendChild(box);
     // a column whose cell was deleted is taken down gone (`columnLeaf`), as a deleted cell's frame is
     const backend = backendOf(vm.colTree, (t) => vm.editColumns(t), columnLeaf(o.embed, o.cells), () => {});
-    const unmount = mountDock({ host: box, root: shadow, backend, dnd, cols: true });
+    const unmount = mountDock({ host: box, root: shadow, backend, dnd, cols: true, empty: "", tail: o.tail });
     return () => {
       unmount();
       box.remove();
@@ -102,8 +106,15 @@ export function createDocking(o) {
     });
   });
 
+  /** The column view goes to agent `id`'s column (a phone's: down to it). */
+  const show = (id) => {
+    const leaf = colHost.shadowRoot?.querySelector(`[data-part="leaf"][data-agent="${CSS.escape(id)}"]`);
+    leaf?.closest(".dock-part")?.scrollIntoView({ block: "start", inline: "nearest" });
+  };
+
   return {
     dnd,
+    show,
     track: (cells) => vm.track(cells),
     reread: () => vm.reread(),
     columns: (ids) => vm.columns(ids),

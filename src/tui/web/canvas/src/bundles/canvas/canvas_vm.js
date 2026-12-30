@@ -1,10 +1,10 @@
 import { ViewModel, batch, computed, signal, untracked } from "../../client/vm.js";
 import { frameControls } from "./frame_controls.js";
-import { SIDEBAR_TOPIC, effectiveMode, isMode, readMode, writeMode } from "./view_mode.js";
+import { SIDEBAR_TOPIC, SWITCH_H, effectiveMode, isMode, readMode, writeMode } from "./view_mode.js";
 import { layoutFor } from "./layout.js";
 import {
   EMPTY,
-  centreOn,
+  FAR,
   closedOf,
   deleted,
   escapes,
@@ -19,6 +19,8 @@ import {
   openedOf,
   pathAsk,
   readerMake,
+  followed,
+  revealed,
   planOf,
   showsItem,
   stateOf,
@@ -37,11 +39,15 @@ import { zoomAbout } from "../files/drag.js";
 //   inputs     model (the canvas as its reply and events say, and fit's pick), docked (the
 //              members the view groups draw), mode (the view switch's choice, kept in storage),
 //              width and pane (the tab's width, the canvas pane's box), camera and zoomTarget,
-//              title, toasts, sideOpen (the lists opened over the column under 768px, #1288)
+//              title, toasts, sideOpen (the lists opened over the column under 768px, #1288), chosen (the
+//              cell the person is at on the free canvas, #1366), glide (the camera on its way: {from, to}),
+//              toLeaf (the column a pick goes to: {id, n}),
+//              lists (whether this canvas has the lists beside it; without them it is the free canvas alone)
 //   outputs    shownMode, narrow (under 768px), plan (what is drawn: `planOf`), switchState, terminal,
-//              viewed (the agent the page shows), opened (the file opened and what was before it, #1374)
+//              viewed (the agent the page shows), opened (the file opened and what was before it, #1374),
+//              at (the chosen cell while it is shown), far (the cells are cards), empty (nothing is on the canvas)
 //   commands   took(state), heard(event), select(id), remove(id), setMode(mode), resized(...), toggleSide(),
-//              wheel(deltaY), zoomTick(centre), panTo(ox, oy), reveal(r), moveTo(id),
+//              wheel(deltaY, at), zoomTick(centre), panTo(ox, oy), scrolled(x, y), glideTick(p), choose(id), added(id), reveal(r), moveTo(id),
 //              view(id, focus), open(item, make, how), openPath(target, make), openAmong(path, make), back(), readerOf(dir, presets), escape(popupOpen, typing), listReady(from), whenList(), toast(text), and the
 //              frame controls (`controls`: move, lock, hide, show, min, max, delete)
 //   services   kernel (the page's socket: call, reflect, watch), canvas (its id), bus, storage, clock
@@ -67,15 +73,26 @@ export class CanvasVM extends ViewModel {
   toasts = signal([]);
   remount = signal(null);
   sideOpen = signal(false);
+  chosen = signal(null);
+  glide = signal(null);
+  toLeaf = signal(null);
 
-  shownMode = computed(() => effectiveMode(this.mode.value, this.width.value));
+  chosenMode = computed(() => (this.lists ? this.mode.value : "spatial"));
+  shownMode = computed(() => effectiveMode(this.chosenMode.value, this.width.value));
   narrow = computed(() => layoutFor(this.width.value) === "column");
-  plan = computed(() => planOf({ ...this.model.value, docked: this.docked.value }, this.shownMode.value, this.pane.value, this.narrow.value));
-  switchState = computed(() => switchOf(this.mode.value, this.width.value));
+  plan = computed(() => planOf({ ...this.model.value, docked: this.docked.value }, this.shownMode.value, this.pane.value, this.narrow.value, this.lists ? SWITCH_H : 0));
+  switchState = computed(() => switchOf(this.chosenMode.value, this.width.value, this.lists));
   terminal = computed(() => this.model.value.terminal);
   viewed = computed(() => viewedOf(this.model.value, this.plan.value.fitId, this.canvas));
   /** the file opened from a chat or the file list (`canvas_state.js`, "a file opened"); null: none */
   opened = computed(() => this.model.value.opened);
+  /** the cell the person is at: the one chosen last, while the free canvas shows it (a docked one: its group); null: none */
+  at = computed(() => {
+    const id = this.docked.value.get(this.chosen.value) ?? this.chosen.value;
+    return this.shownMode.value === "spatial" && this.model.value.cells.get(id)?.place.hidden === false ? id : null;
+  });
+  far = computed(() => this.shownMode.value === "spatial" && !this.plan.value.fullView && this.camera.value.z < FAR);
+  empty = computed(() => this.shownMode.value !== "fit" && ![...this.model.value.cells.values()].some((c) => !c.place.hidden));
 
   #layoutShown = null;
   #beforeCol = null;
@@ -85,14 +102,19 @@ export class CanvasVM extends ViewModel {
   #coming = null;
   #opening = new Set();
   #toastSeq = 0;
+  // the point of the pane the zoom keeps in place (null: its centre), and the cell just made that is not here yet
+  #zoomAt = null;
+  #adding = null;
   // the views this page's `show` is on its way for, and the state reads on their way, each with what is newer than its
   // answer: the views shown since it was asked (`shown`: what is older than the `show` still says hidden, `#sent`) and
   // the canvas's events heard since (`news`, each with the view whose `show` was on its way then)
   #showing = new Map();
   #reads = new Set();
 
-  constructor({ kernel, canvas, bus = null, storage = null, clock = globalThis, width = 1280, pane = { width: 1280, height: 800 } }) {
+  constructor({ kernel, canvas, bus = null, storage = null, clock = globalThis, width = 1280, pane = { width: 1280, height: 800 }, lists = true, glides = () => false }) {
     super();
+    this.lists = lists;
+    this.glides = glides;
     this.kernel = kernel;
     this.canvas = canvas;
     this.bus = bus;
@@ -125,6 +147,7 @@ export class CanvasVM extends ViewModel {
       this.model.value = news.reduce((was, p) => heard(was, p).model, m);
       this.title.value = s.display_name;
       this.#showComing();
+      this.#showAdded();
     });
   }
 
@@ -137,6 +160,7 @@ export class CanvasVM extends ViewModel {
       if (r.model !== this.model.value) this.model.value = r.model;
       if (r.remount !== null) this.remount.value = { id: r.remount, n: (this.remount.value?.n ?? 0) + 1 };
       this.#showComing();
+      this.#showAdded();
     });
   }
 
@@ -177,6 +201,7 @@ export class CanvasVM extends ViewModel {
   select(id) {
     this.#coming = null;
     this.model.value = { ...fitPicked(this.model.value, id, this.shownMode.value, this.narrow.value).model, opened: null };
+    this.#goTo(id);
     // a guest picked under 768px opens as the column (#1288): the lists opened over it close, so it shows
     if (this.sideOpen.value && this.plan.value.fitId === id) this.sideOpen.value = false;
   }
@@ -195,9 +220,32 @@ export class CanvasVM extends ViewModel {
     this.model.value = r.model;
   }
 
-  /** The view switch: a mode chosen is kept (storage) and drawn; the same mode again is no change. */
+  /** The camera is the free canvas's alone: whether a press at a place (`onCell`: on a cell) moves it, and whether the
+   *  wheel there zooms. Far away a cell is a card: nothing in it scrolls. */
+  pans(onCell) {
+    return this.shownMode.peek() === "spatial" && !onCell;
+  }
+
+  zooms(onCell) {
+    return this.shownMode.peek() === "spatial" && (!onCell || this.far.peek());
+  }
+
+  /** The person is at cell `id` of the free canvas (a press on it, a pick); null: at none (a press beside the cells). */
+  choose(id) {
+    this.chosen.value = id;
+  }
+
+  /** The person added agent `id`: once its cell is here, the camera shows it and the person is at it. */
+  added(id) {
+    if (typeof id !== "string") return;
+    this.#adding = id;
+    this.#showAdded();
+  }
+
+  /** The view switch: a mode chosen is kept (storage) and drawn; the same mode again is no change. A canvas with no
+   *  lists has no switch. */
   setMode(next) {
-    if (!isMode(next) || next === this.mode.value) return;
+    if (!this.lists || !isMode(next) || next === this.mode.value) return;
     writeMode(this.storage, this.canvas, next);
     batch(() => {
       // another view of the canvas: a file opened is opened no more
@@ -217,27 +265,47 @@ export class CanvasVM extends ViewModel {
     });
   }
 
-  /** A wheel turn over the empty canvas: the zoom the camera moves to. */
-  wheel(deltaY) {
+  /** A wheel turn over the empty canvas: the zoom the camera moves to, about the pane's point `at` (null: its centre). */
+  wheel(deltaY, at = null) {
+    this.glide.value = null;
+    this.#zoomAt = at;
     this.zoomTarget.value = wheelZoom(this.zoomTarget.value, deltaY);
   }
 
-  /** One animation step of the zoom about `centre` (pane px); true while it still moves. */
+  /** One animation step of the zoom about the wheel's point, else `centre` (pane px); true while it still moves. */
   zoomTick(centre) {
     const c = this.camera.value;
     const target = this.zoomTarget.value;
     if (c.z === target) return false;
-    this.camera.value = { ...c, ...zoomAbout(c, centre, zoomStep(c.z, target)) };
+    this.camera.value = { ...c, ...zoomAbout(c, this.#zoomAt ?? centre, zoomStep(c.z, target)) };
     return true;
   }
 
   /** The camera panned to (ox, oy). */
   panTo(ox, oy) {
+    this.glide.value = null;
     this.camera.value = { ...this.camera.value, ox, oy };
   }
 
+  /** The browser scrolled the pane by (x, y) to show a field of the cell the person is at: the free canvas's camera
+   *  follows (`followed`); another view stands. */
+  scrolled(x, y) {
+    if (this.shownMode.peek() !== "spatial" || this.plan.peek().fullView) return;
+    const { ox, oy } = followed(this.plan.peek().rects[this.at.peek()], this.pane.peek(), this.camera.peek(), x, y);
+    this.panTo(ox, oy);
+  }
+
+  /** The camera at part `p` (0 to 1) of its way; at 1 it is there. */
+  glideTick(p) {
+    const g = this.glide.value;
+    if (g === null) return;
+    const on = (k) => g.from[k] + (g.to[k] - g.from[k]) * p;
+    this.camera.value = p >= 1 ? { ...g.to } : { z: on("z"), ox: on("ox"), oy: on("oy") };
+    if (p >= 1) this.glide.value = null;
+  }
+
   /** A camera move the tree asks for (`moveToOf` / `viewOf`): fit picks, a full view maxes, else
-   *  the camera centres the rect. Returns the id to flash, or null. */
+   *  the camera goes as far as needed to show the rect and the person is at that cell. Returns the id to flash, or null. */
   reveal(r) {
     if (r.kind === "none") return null;
     if (r.kind === "pick") {
@@ -245,12 +313,13 @@ export class CanvasVM extends ViewModel {
       return null;
     }
     if (r.show) this.controls.show(r.id);
+    this.choose(r.id);
     if (r.kind === "full") {
       if (r.max) this.controls.max(r.id);
       return null;
     }
-    const c = this.camera.value;
-    this.camera.value = { ...c, ...centreOn(r.rect, this.pane.value, c.z) };
+    if (this.#goTo(r.id)) return r.id;
+    this.#cameraTo(revealed(r.rect, this.pane.value, this.camera.value));
     return r.id;
   }
 
@@ -287,10 +356,11 @@ export class CanvasVM extends ViewModel {
 
   /** A renderer asks to open a path (`ctx.page.open({path, dir?, among?, line?})`, #1374). A file opens beside the chat
    *  that asked (`open`), at `line` when it is text; a folder is shown in the page's file list: the agents list is told (`show_dir`), and under 768px
-   *  the lists open over the column. Returns the id to flash, or null. */
+   *  the lists open over the column. On a canvas with no lists the folder opens as a cell. Returns the id to flash, or null. */
   async openPath(t, make) {
     const ask = pathAsk(t);
     if ("file" in ask) return this.open({ kind: "file", path: ask.file }, make, ask.how);
+    if (!this.lists) return this.open({ kind: "dir", path: ask.dir }, make);
     if (this.#listId !== null && this.bus !== null) this.bus.post(SIDEBAR_TOPIC, { type: "show_dir", to: this.#listId, path: ask.dir });
     if (this.narrow.value) this.sideOpen.value = true;
     return null;
@@ -328,7 +398,7 @@ export class CanvasVM extends ViewModel {
     batch(() => {
       this.#coming = null;
       this.model.value = m;
-      if (this.shownMode.value !== "fit" && !this.narrow.value) this.camera.value = { ...op.before.camera };
+      if (this.shownMode.value !== "fit" && !this.narrow.value) this.#cameraTo({ ...op.before.camera });
       if (tidy) for (const id of op.showed) this.controls.hide(id);
     });
     // a file opened from the list left the list's selection on its row: the list selects what is shown again
@@ -430,11 +500,42 @@ export class CanvasVM extends ViewModel {
     return flash;
   }
 
+  // in the column view a pick scrolls to its column; false: another view is drawn
+  #goTo(id) {
+    if (this.shownMode.peek() !== "col") return false;
+    this.toLeaf.value = { id: this.docked.peek().get(id) ?? id, n: (this.toLeaf.peek()?.n ?? 0) + 1 };
+    return true;
+  }
+
+  // the cell the person added is here: it is shown, once
+  #showAdded() {
+    if (this.#adding === null || !this.model.value.cells.has(this.#adding)) return;
+    const id = this.#adding;
+    this.#adding = null;
+    if (this.shownMode.value !== "fit") this.moveTo(id);
+  }
+
+  // the camera goes to `cam`: at once, or on its way there while the page glides
+  #cameraTo(cam) {
+    const from = this.camera.value;
+    batch(() => {
+      this.#zoomAt = null;
+      this.zoomTarget.value = cam.z;
+      if (from.z === cam.z && from.ox === cam.ox && from.oy === cam.oy) this.glide.value = null;
+      else if (this.glides()) this.glide.value = { from, to: cam };
+      else {
+        this.glide.value = null;
+        this.camera.value = cam;
+      }
+    });
+  }
+
   #layoutTo(layout) {
     const cam = layoutCamera(this.#layoutShown, layout, { ...this.camera.value }, this.#beforeCol);
     this.#beforeCol = cam.before;
     this.#layoutShown = layout;
     batch(() => {
+      this.glide.value = null;
       this.camera.value = cam.view;
       if (cam.zoom !== null) this.zoomTarget.value = cam.zoom;
     });

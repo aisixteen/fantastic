@@ -451,6 +451,10 @@ pub struct Rig {
     /// drawn for the free canvas keeps the stock `spatial`; the view probe sets `None` (the
     /// page's default) and chooses by the switch.
     pub view: Option<String>,
+    /// The canvas names a left column (`sidebar_id`): the page draws the agents and kernels lists
+    /// beside it and the view switch over it. Off: the blueprint's own page, the free canvas alone
+    /// (#1366). Set before [`Rig::init`], which writes it to the canvas's record.
+    pub lists: bool,
     /// The probe reads the page's semantic state through the debug page hook (#922: `Ui::state()`):
     /// [`Rig::build`] then takes the run's prebuilt debug CLI, or builds one here, even when the
     /// run gives a prebuilt `FANTASTIC_BIN` (the CI e2e run's is a release build, whose page has
@@ -554,6 +558,7 @@ impl Rig {
             summary: Map::from_iter([("id".to_string(), json!(id))]),
             misses: Vec::new(),
             view: Some("spatial".to_string()),
+            lists: false,
             page_hook: false,
         })
     }
@@ -847,8 +852,11 @@ impl Rig {
             cells.insert(0, json!({"id": TREE_CELL.0, "handler_module": TREE_MODULE, "x": x, "y": y, "w": w, "h": h}));
         }
         let closing = if tree { Vec::new() } else { trees };
-        if !cells.is_empty() || !host_agents.is_empty() || !closing.is_empty() {
+        if self.lists || !cells.is_empty() || !host_agents.is_empty() || !closing.is_empty() {
             self.stop().await;
+            if self.lists {
+                self.patch_host_agent(CANVAS, &json!({"sidebar_id": "sidebar"}))?;
+            }
             for id in &closing {
                 if let Some(d) = self
                     .host_files(id)
@@ -940,8 +948,8 @@ impl Rig {
             .iter()
             .filter(|c| c["id"] != GARAGE)
             .count();
-        // the page's own default (fit, no view remembered) draws the first agent alone
-        let want = if self.view.is_none() {
+        // the page's own default with lists (fit, no view remembered) draws the first agent alone
+        let want = if self.view.is_none() && self.lists {
             children.min(1)
         } else {
             children
@@ -1625,8 +1633,8 @@ impl Rig {
             .map(|(k, _)| k)
             .collect();
         // (a canvas of many cells draws the ones in view: its first frame is the mark)
-        if self.view.is_none() && !shown.is_empty() {
-            // the page's own default (fit): the first agent alone is drawn
+        if self.view.is_none() && self.lists && !shown.is_empty() {
+            // the page's own default with lists (fit): the first agent alone is drawn
             pg.until(
                 &format!("{COLUMN_VIEW_UP} || !!document.querySelector('.agent-frame')"),
                 15.0,

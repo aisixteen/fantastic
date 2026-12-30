@@ -356,6 +356,8 @@ async fn boot(rig: &mut Rig) -> Result<()> {
     rig.binary = debug_binary(rig).await?;
     std::fs::write(rig.proj.join(NOTE), "# notes\n\nA file for the preview state.\n")?;
     rig.make_home()?;
+    // its cases draw the lists beside the canvas, the view switch and fit
+    rig.lists = true;
     rig.init(&[], &[], false).await?;
     std::fs::create_dir_all(rig.art.join("capture"))?;
     Ok(())

@@ -122,6 +122,8 @@ fn launch(_: &str) -> Fut<'_, World> {
         rig.make_home()?;
         let (cells, agents) = seeds();
         let up: Result<(BTreeSet<String>, Value)> = async {
+            // its cases draw the lists beside the canvas, the view switch and fit
+            rig.lists = true;
             rig.init(&cells, &agents, false).await?;
             Ok((children(&rig, CANVAS).await?, skin_of(&rig).await?))
         }

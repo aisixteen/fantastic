@@ -595,7 +595,7 @@ pub async fn restart(
     reopen(page, url).await
 }
 
-/// Open the page again: it opens in fit (#905), so the free canvas is picked again with the view switch.
+/// Open the page again, until its free canvas is up.
 async fn reopen(page: &Page, url: &str) -> crate::Result<()> {
     page.open(url).await?;
     super::canvas_user::ready(page).await?;
@@ -1309,8 +1309,8 @@ pub async fn run_all(sc: &Value, tmp: &Path) -> crate::Result<bool> {
                 Ui::new(&page).canvas().present().await
             })
             .await?;
-        // the page opens in fit (#905); the scenario places, drags and closes cells on the free canvas, which a person picks with the view switch
-        Ui::new(&page).canvas().set_view_mode("spatial").await?;
+        // the scenario places, drags and closes cells on the free canvas
+        Ui::new(&page).canvas().free().await?;
         // the blueprint's garage is a cell of the main canvas: hidden, as the frame's own
         // control hides it, so the runs' clicks land on the bare canvas (`Rig::hide_garage`)
         let hid = page_call(

@@ -6,7 +6,9 @@ import { inRoot, nameOf, norm, parentOf, wire } from "./paths.js";
 // The answer comes from what the page holds already: the agents list's `reflect` (the folder its
 // file agent serves, `files_root`, and that agent, `files_id`) and the list's own `list` of a folder,
 // asked by the page's leg. No file is read. A path the listing does not name is `null`: so is one
-// outside the folder, and every path where the page has no list to ask.
+// outside the folder, and every path where the page has no list to ask. A page that draws no list at all
+// (`lists`: false, #1366) asks the file agent the canvas makes its views on: its `reflect` names the folder, its
+// `list` the entries.
 //
 //   stat(paths) -> Promise<[{path, size, dir, picture} | null]>     one entry per path given, in order
 //
@@ -41,6 +43,7 @@ export function projectPath(p, root) {
  *   list()        the agents list's id, or a promise of it for one that is not ready yet (null: this page has none)
  *   reflect(id)   that agent's plain reflect
  *   call(id, p)   one of its verbs, as the page's leg
+ *   lists         false: this page has no agents list at all, the file agent itself is asked
  *   filesId()     the file agent the canvas makes its views on (its presets' `records.file.bridge`)
  */
 export function pageStat(o) {
@@ -51,6 +54,11 @@ export function pageStat(o) {
   /** The list and the folder it serves: null when there is none to ask, or the canvas's views are another file agent's. */
   const readWhere = async () => {
     try {
+      if (o.lists === false) {
+        const id = await o.filesId();
+        const root = typeof id === "string" ? (await o.reflect(id))?.["root"] : undefined;
+        return typeof root === "string" && root.startsWith("/") ? { list: id, root } : null;
+      }
       const list = await o.list();
       if (list === null) return null;
       const [r, canvasFiles] = await Promise.all([o.reflect(list), o.filesId()]);

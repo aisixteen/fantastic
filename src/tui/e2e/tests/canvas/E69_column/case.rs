@@ -73,12 +73,12 @@ async fn phone(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
     info.insert(format!("{tag} frames_drawn"), json!(frames));
     let has = |v: &Value| fantastic_e2e::value::truthy(v);
     r.set(&format!("{tag}: mobile_layout_made"), has(&a) && has(&b) && frames == 0);
-    // a split row: the columns side by side (one top), the first on the left, each at least the dock's minimum wide
+    // the columns stand one under another (one left edge, #1366), the first on top, each at least the dock's minimum wide
     r.set(
-        &format!("{tag}: one_row_of_columns"),
-        num_of(&a, "y") == num_of(&b, "y") && num_of(&a, "x") < num_of(&b, "x") && num_of(&a, "width") >= COLUMN_MIN_W && num_of(&b, "width") >= COLUMN_MIN_W,
+        &format!("{tag}: one_under_another"),
+        num_of(&a, "x") == num_of(&b, "x") && num_of(&a, "y") < num_of(&b, "y") && num_of(&a, "width") >= COLUMN_MIN_W && num_of(&b, "width") >= COLUMN_MIN_W,
     );
-    // the order of the columns is `one_row_of_columns` on the screen (a left of b); the dock's ids in
+    // the order of the columns is `one_under_another` on the screen (a over b); the dock's ids in
     // the canvas's order are the unit tests' (`canvas_state.test.js`, #923)
     // the desktop half of canvas_kept reads a frame's place, which the column view does not draw:
     // here the canvas state alone, read after the columns were drawn (never written back)

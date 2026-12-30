@@ -54,8 +54,13 @@ async fn body(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run
     r.set(&format!("{tag}: 1 the column view is one dock"), ui.until(30.0, || dock.present()).await?);
     let both = ui.until(30.0, || async { Ok(ui.leaves().await? == [ca, cb]) }).await?;
     let (a, b) = (ui.leaf(ca).rect().await?, ui.leaf(cb).rect().await?);
-    let side_by_side = a.zip(b).is_some_and(|(a, b)| (a.y - b.y).abs() < 1.0 && a.x < b.x);
-    r.set(&format!("{tag}: 2 every cell is a column, side by side, in the canvas's order"), both && side_by_side && ui.frames().await?.is_empty());
+    // under 768 px the columns stand one under another (#1366)
+    let (stand, how) = if run == Run::Narrow {
+        (a.zip(b).is_some_and(|(a, b)| (a.x - b.x).abs() < 1.0 && a.y + a.h <= b.y), "one under another")
+    } else {
+        (a.zip(b).is_some_and(|(a, b)| (a.y - b.y).abs() < 1.0 && a.x < b.x), "side by side")
+    };
+    r.set(&format!("{tag}: 2 every cell is a column, {how}, in the canvas's order"), both && stand && ui.frames().await?.is_empty());
     info.insert(format!("{tag} columns"), json!([a.map(|r| [r.x, r.y, r.w, r.h]), b.map(|r| [r.x, r.y, r.w, r.h])]));
     // the second column's head dragged onto the centre of the first column, from the middle of
     // the part of the head on the page (in narrow the row of columns scrolls past the page's edge)

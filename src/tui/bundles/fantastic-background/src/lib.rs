@@ -1,8 +1,8 @@
 //! THE BACKGROUND AGENT (`background.tools`, #845): ONE per kernel, seeded by `blueprint.yaml`
 //! with the id `background`, which the page addresses. ITS LIST IS THE PAGE'S ONE EMBEDDED LIST
-//! of backgrounds (`web/canvas/src/bundles/backgrounds/list.js`, read here at build time):
-//! each stock scene in each of its colour sets, named `<scene>-<colour set>` (`isoline-ember`),
-//! then each plain shader and each image by its own name. Its record's one field, `background`,
+//! of backgrounds (`web/canvas/src/bundles/backgrounds/list.js`, read here at build time): the
+//! light (css, in the skin's own colours), then each stock scene in each of its colour sets,
+//! named `<scene>-<colour set>` (`isoline-ember`), then each plain shader and each image by its own name. Its record's one field, `background`,
 //! names the one drawn (absent: the first). A person or an AI picks one with
 //! `update_agent background background=<name>`; a name the list lacks is refused at the write.
 //!
@@ -45,10 +45,11 @@ fn text(key: &str, params: &[(&str, &str)]) -> String {
     TEXTS.render(key, params)
 }
 
-/// The page's list: the stock scenes, the plain shaders and the images (their sources and files
-/// are the page's).
+/// The page's list: the light the page draws by css, the stock scenes, the plain shaders and the
+/// images (their sources and files are the page's).
 #[derive(Deserialize)]
 struct ListFile {
+    lights: Vec<Entry>,
     stock: Vec<Scene>,
     shaders: Vec<Entry>,
     images: Vec<Entry>,
@@ -62,7 +63,7 @@ struct Scene {
     sets: Vec<Entry>,
 }
 
-/// A named entry: a colour set of a scene, a plain shader or an image.
+/// A named entry: the light, a colour set of a scene, a plain shader or an image.
 #[derive(Deserialize)]
 struct Entry {
     name: String,
@@ -78,8 +79,8 @@ pub struct Background {
     pub note: String,
 }
 
-/// THE BACKGROUNDS, in the page's order: each scene in each of its colour sets, then each shader,
-/// then each image.
+/// THE BACKGROUNDS, in the page's order: the light, each scene in each of its colour sets, then
+/// each shader, then each image.
 ///
 /// # Panics
 /// A list file that does not parse (a build that ships a broken page).
@@ -101,11 +102,15 @@ pub fn list() -> &'static [Background] {
                 note: scene.note.clone(),
             })
         });
-        let named = file.shaders.iter().chain(&file.images).map(|s| Background {
+        let named = |s: &Entry| Background {
             name: s.name.clone(),
             note: s.note.clone(),
-        });
-        scenes.chain(named).collect()
+        };
+        let plain = file.shaders.iter().chain(&file.images).map(named);
+        (file.lights.iter().map(named))
+            .chain(scenes)
+            .chain(plain)
+            .collect()
     })
 }
 

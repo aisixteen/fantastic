@@ -6,7 +6,8 @@
 //   layout()            the tree now
 //   edit(tree)          the page's own edit (a tab picked, a split resized)
 //   leaf(id, el)        mount agent `id`'s view in `el`; returns its way out
-//   title(id)           the name a tab or a leaf head shows
+//   title(id)           the name a tab shows
+//   head(id, draw)      draw({name, sub, state, handler}) now and on each change: what a leaf's head shows; the way out
 //   drop({id, target, zone})   a leaf or tab dragged onto agent `target`'s zone
 //   out({id, x, y})     a leaf or tab dragged out of the box onto the screen point
 //
@@ -16,9 +17,10 @@
 
 import { members, resize, show } from "./dock.js";
 import { DOCK_CSS } from "./dock_styles.js";
+import { faceHtml, put } from "./cell_face.js";
 
 /** The parts this draws (a keyed part is its name and a colon). */
-export const PARTS = ["dock", "leaf", "leaf-head", "leaf-body", "tab:", "dock-handle"];
+export const PARTS = ["dock", "leaf", "leaf-head", "leaf-title", "leaf-line", "leaf-body", "tab:", "dock-handle"];
 
 const make = (tag, cls, part) => {
   const e = document.createElement(tag);
@@ -46,6 +48,8 @@ export function mountDock(o) {
   const top = make("div", `dock${o.cols ? " cols" : ""}`, "dock");
   if (o.id !== undefined) top.dataset.agent = o.id;
   host.appendChild(top);
+  // under the last column of a phone: where a cell is added
+  o.tail?.(host);
   const panes = new Map();
   let tree = null;
   let shape = "";
@@ -57,11 +61,22 @@ export function mountDock(o) {
     const el = make("div", "dock-leaf", "leaf");
     el.dataset.agent = id;
     const head = make("div", "dock-leaf-head", "leaf-head");
-    head.textContent = backend.title(id);
+    const face = make("span", "dock-face");
+    const name = make("b", "", "leaf-title");
+    const line = make("small", "", "leaf-line");
+    head.append(face, name, line);
     head.addEventListener("pointerdown", (e) => drag(e, id));
     const body = make("div", "dock-leaf-body", "leaf-body");
     el.append(head, body);
-    p = { el, head, off: backend.leaf(id, body), unreg: dnd.register(id, el) };
+    // the leaf's head says who the agent is, so its view draws no head of its own; in tabs there is no such head
+    const offHead = backend.head(id, (h) => {
+      name.textContent = h.name;
+      line.textContent = h.sub;
+      line.className = h.state;
+      put(face, `${h.handler} ${h.state}`, faceHtml(id, h.handler, h.state));
+    });
+    const off = backend.leaf(id, body);
+    p = { el, head, body, off: (...gone) => (offHead(), off?.(...gone)), unreg: dnd.register(id, el) };
     panes.set(id, p);
     return p;
   };
@@ -129,6 +144,7 @@ export function mountDock(o) {
     if (n.kind === "leaf") {
       const p = paneOf(n.id);
       p.el.classList.toggle("in-tabs", inTabs);
+      p.body.toggleAttribute("data-host-head", !inTabs);
       return p.el;
     }
     if (n.kind === "split") return buildSplit(n, path);
@@ -199,7 +215,7 @@ export function mountDock(o) {
       patchers = [];
       if (tree === null) {
         const empty = make("div", "dock-empty");
-        empty.textContent = "nothing docked";
+        empty.textContent = o.empty;
         top.replaceChildren(empty);
       } else top.replaceChildren(build(tree, [], false));
     }

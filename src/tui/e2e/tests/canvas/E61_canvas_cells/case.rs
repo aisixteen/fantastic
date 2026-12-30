@@ -58,10 +58,10 @@ const MARK: &str = "FAKE-CODER-READY";
 const ROOT: &str = "canvas_root";
 
 /// Where a run's two double-clicks land: on the bare canvas, then (a column or a frame there) on
-/// empty canvas still.
+/// empty canvas still; a phone's second one is under its last cell (`Popup::end_of_phone`).
 fn spots(run: Run) -> [(f64, f64); 2] {
     if run == Run::Narrow {
-        [(195.0, 400.0), (195.0, 14.0)]
+        [(195.0, 400.0), (195.0, 400.0)]
     } else {
         [(800.0, 300.0), (1250.0, 80.0)]
     }
@@ -205,7 +205,7 @@ struct Made {
 
 async fn first(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>, cfg: &ui_registry::Config, run: Run) -> Result<Made> {
     let tag = run.name();
-    let [(cx, cy), (tx, ty)] = spots(run);
+    let [(cx, cy), (mut tx, mut ty)] = spots(run);
     let secs = SECS;
     let rp = rig.run_page(cfg, run, &[]).await?;
     let pg: &Page = &rp;
@@ -251,6 +251,10 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String
     r.set(&format!("{ID}: {tag}: coding_exact"), literal && unescape(&pats[0]) == line);
     // d) a file tree cell from the double-click: the backend is a folder in it
     let before = drawn(&ui, run).await?;
+    if run == Run::Narrow {
+        // under the terminal: the page scrolls there
+        (tx, ty) = popup.end_of_phone().await?;
+    }
     popup.spot(tx, ty, "file tree").await?;
     ui.until(15.0, || async { Ok(new_tree(&ui, &before, run).await?.is_some()) }).await?;
     let tree = new_tree(&ui, &before, run).await?;

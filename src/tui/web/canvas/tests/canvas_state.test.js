@@ -19,7 +19,7 @@ import {
   fitPicked,
   fullCell,
   guestOf,
-  headOf,
+  FAR, isNextKey, nextAsker, revealed, headOf,
   heard,
   keyOf,
   layoutCamera,
@@ -236,12 +236,35 @@ test("what the page shows: fit's agent, else the cell viewed full, else the canv
 
 // ─── the frame's head ─────────────────────────────────────────────
 
-test("the head: the id alone when there is no name; the name, a dot and the id beside it otherwise; the lock both ways", () => {
+test("the head: the name, its id as the tip; what the agent's view says, else its kind; the lock both ways", () => {
   assert.equal(titleOf(cell("a")), "a");
   assert.equal(titleOf(cell("a", {}, { display_name: "Alpha" })), "Alpha");
-  assert.deepEqual(headOf(cell("a")), { name: "a", id: null, locked: false, lock: "🔓", lockTitle: "lock (refuse delete)" });
-  assert.deepEqual(headOf(cell("a", {}, { display_name: "Alpha", delete_lock: true })), { name: "Alpha · ", id: "a", locked: true, lock: "🔒", lockTitle: "unlock (allow delete)" });
-  assert.deepEqual(headOf(cell("a", {}, { display_name: "a" })).id, null, "a name equal to the id shows once");
+  const chat = { handler_module: "ai_chat.tools" };
+  assert.deepEqual(headOf(cell("a", {}, chat)), { name: "a", tip: "", sub: "Idle", state: "", locked: false, lockTitle: "lock (refuse delete)" });
+  const said = { state: "asks", label: "asks you · 4 min" };
+  assert.deepEqual(headOf(cell("a", {}, { ...chat, display_name: "Alpha", delete_lock: true }), said), { name: "Alpha", tip: "a", sub: "Asks you · 4 min", state: "asks", locked: true, lockTitle: "unlock (allow delete)" });
+  assert.equal(headOf(cell("a", {}, { handler_module: "exec_bridge.tools" })).sub, "terminal");
+});
+
+test("the next question: of the agents that ask, the longest waiting first; after the one at hand the next, then from the first (#1260)", () => {
+  const heads = new Map([["a", { state: "asks", since: 30 }], ["b", { state: "working" }], ["c", { state: "asks", since: 10 }], ["d", { state: "asks", since: 20 }]]);
+  assert.deepEqual(["b", "c", "d", "a", undefined].map((at) => nextAsker(heads, at)), ["c", "d", "a", "c", "c"]);
+  assert.equal(nextAsker(new Map([["b", { state: "done" }]]), "b"), null, "nobody asks");
+  const key = (more) => ({ altKey: true, metaKey: false, ctrlKey: false, code: "KeyN", ...more });
+  assert.deepEqual([key(), key({ code: "KeyM" }), key({ ctrlKey: true }), key({ altKey: false })].map((e) => isNextKey(e, false)), [true, false, false, false]);
+  assert.equal(isNextKey(key(), true), false, "in a terminal the key is the terminal's");
+});
+
+test("the camera goes only as far as a cell needs to be seen whole; one larger than the pane shows its start; from far it comes near (#1366)", () => {
+  const pane = { width: 1000, height: 700 };
+  const at = (x, y, width = 300, height = 200) => ({ x, y, width, height });
+  const cam = { z: 1, ox: 0, oy: 0 };
+  assert.deepEqual(revealed(at(100, 100), pane, cam), cam, "in view: it stays");
+  const right = revealed(at(1200, 100), pane, cam);
+  assert.deepEqual([right.z, right.oy, 1200 + 300 + right.ox < 1000, 1200 + right.ox > 600], [1, 0, true, true]);
+  const large = revealed(at(0, 2000, 3000, 2000), pane, cam);
+  assert.ok(large.oy + 2000 * large.z >= 0 && large.oy + 2000 * large.z < 60, JSON.stringify(large));
+  assert.ok(revealed(at(100, 100), pane, { z: 0.2, ox: 0, oy: 0 }).z >= FAR, "a card is no view of it");
 });
 
 test("a frame's key: the id for a cell, guest:<id> otherwise; a guest has a renderer and the default place", () => {

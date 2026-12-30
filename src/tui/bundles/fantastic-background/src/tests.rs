@@ -57,7 +57,7 @@ fn world(meta: Value) -> Arc<Kernel> {
 }
 
 #[tokio::test]
-async fn reflect_lists_the_stock_scenes_then_the_plain_shaders_and_the_one_picked() {
+async fn reflect_lists_the_light_and_the_stock_scenes_then_the_plain_shaders_and_the_one_picked() {
     let kernel = world(json!({}));
     let r = op(&kernel, "background", json!({"type": "reflect"})).await;
     let names: Vec<&str> = r["list"]
@@ -68,12 +68,13 @@ async fn reflect_lists_the_stock_scenes_then_the_plain_shaders_and_the_one_picke
         .collect();
     assert_eq!(
         names.len(),
-        20,
-        "four scenes in four colour sets, then three shaders and one image: {names:?}"
+        21,
+        "the light, four scenes in four colour sets, then three shaders and one image: {names:?}"
     );
     assert_eq!(
-        &names[..5],
+        &names[..6],
         [
+            "light",
             "isoline-ember",
             "isoline-lagoon",
             "isoline-damson",
@@ -82,11 +83,11 @@ async fn reflect_lists_the_stock_scenes_then_the_plain_shaders_and_the_one_picke
         ]
     );
     assert_eq!(
-        &names[16..],
+        &names[17..],
         ["raymarch-rings", "plasma-waves", "violet-pulse", "halftone"]
     );
     assert_eq!(
-        r["list"][0]["note"],
+        r["list"][1]["note"],
         "topographic hairlines · one burning contour"
     );
     assert!(r.get("source").is_none(), "the sources are the page's: {r}");

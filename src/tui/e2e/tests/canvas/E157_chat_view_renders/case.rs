@@ -18,7 +18,8 @@
 //!    the pass settles the bubble shows the words alone, with no reload (#951); two calls in that
 //!    form are ONE row `2 tool calls`, as in a);
 //! j) in the `xml` chat of f), an answer with a call that runs and two the chat refuses: once the
-//!    reply of the one and the report of the others are answered, the view waits for no call (#1358).
+//!    reply of the one and the report of the others are answered, the view waits for no call (#1358); that
+//!    report is one closed line, opened and closed by a press (#1452).
 //!
 //! Then the view's history controls (#923, one wiring check each), read back from the chat's history:
 //! g) Earlier: messages from outside fill the history past the rows the view keeps; the control
@@ -41,6 +42,7 @@ use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::lines::{create_any, ROOT};
 use fantastic_e2e::mocks::{newest_message, Mock, Plan};
+use fantastic_e2e::ui::chat::Chat;
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::Result;
@@ -336,7 +338,12 @@ async fn in_its_form(
     chat.say("please settle first").await?;
     let first = streamed_and_ended(pg, id, &settled(f, "Warmed up."), 25.0).await?;
     // the answer's call came back in a pass of its own: a message sent before it would share that pass
-    let backs = |g: &Value| strings(&g["agent"]).iter().filter(|m| m.trim() == BACK).count();
+    let backs = |g: &Value| {
+        strings(&g["agent"])
+            .iter()
+            .filter(|m| m.trim() == BACK)
+            .count()
+    };
     chat.rows_until(25.0, |g| backs(g) >= 1).await?;
     chat.say("please settle now").await?;
     let ended = streamed_and_ended(pg, id, &settled(f, "All set."), 25.0).await?;
@@ -508,6 +515,42 @@ async fn refused(
         "E157: 15 calls refused beside one that ran are not waited for: the view says done",
         ended && quiet,
     );
+    correction(pg, &chat, r, info).await
+}
+
+/// The correction of those calls (#1452): one closed line; a press opens its text in the warning's colours,
+/// another closes it.
+async fn correction(
+    pg: &Page,
+    chat: &Chat<'_>,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    const SEEN: &str = "(e) => { const t = e.querySelector('[data-part=\"tool-text\"]'); return {open: e.open, line: e.querySelector('summary').textContent, text: t.checkVisibility() ? t.textContent.slice(0, 40) : '', own: getComputedStyle(t).backgroundColor !== getComputedStyle(e).backgroundColor}; }";
+    let (report, line) = (chat.part("report")?, chat.part("report-line")?);
+    let says = |v: &Value| v["line"] == "2 broken callsthe other calls ran";
+    // the two come one by one, and are one line once the answer after them is drawn from the store
+    let one = pg
+        .until_fn(10.0, || async { Ok(says(&report.eval(SEEN).await?)) })
+        .await?;
+    let mut seen = vec![report.eval(SEEN).await?];
+    for _ in 0..2 {
+        line.eval("(e) => (e.scrollIntoView({block: 'center'}), true)")
+            .await?;
+        line.click().await?;
+        seen.push(report.eval(SEEN).await?);
+    }
+    let closed = |v: &Value| v["open"] == false && v["text"] == "";
+    let opened = seen[1]["open"] == true
+        && seen[1]["own"] == true
+        && seen[1]["text"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("[malformed call"));
+    r.set(
+        "E157: 16 a correction of broken calls is one closed line; a press opens its text in its own colour, another closes it (#1452)",
+        one && seen.iter().all(says) && closed(&seen[0]) && opened && closed(&seen[2]),
+    );
+    info.insert("correction".into(), json!(seen));
     Ok(())
 }
 
@@ -880,7 +923,7 @@ pub async fn case(w: &mut super::World) -> Result<()> {
         info,
         ..
     } = w;
-    let rp = page.insert(rig.page(1600, 1000, &[]).await?);
+    let rp = page.insert(rig.page(2060, 1000, &[]).await?);
     let res = drive(rig, stub, rp, r, info).await;
     if let Some(rp) = page.take() {
         reset::clear_page(rig, rp).await?;
@@ -901,18 +944,12 @@ mod tests {
         assert!(pick("hello there").starts_with("Listing with `ls` now.\n"));
         assert_eq!(pick("hello").matches(r#""name":"send""#).count(), 2);
         assert_eq!(pick("please ask me"), ASK);
-        assert_eq!(
-            pick("[reply to 3]\nx"),
-            "Both calls are back.".to_string()
-        );
+        assert_eq!(pick("[reply to 3]\nx"), "Both calls are back.".to_string());
         assert_eq!(
             pick("[reply to 4 · user inquiry]\nred"),
             "Thanks, noted.".to_string()
         );
-        assert_eq!(
-            pick("[from web_1 · re 4]\nred"),
-            format!("{ANSWERED}")
-        );
+        assert_eq!(pick("[from web_1 · re 4]\nred"), format!("{ANSWERED}"));
         assert_eq!(pick("something"), "ok".to_string());
         // what came during a pass is picked past the harness's own notice of it
         let notice = "[1 message(s) arrived while you were working — they are above.]";

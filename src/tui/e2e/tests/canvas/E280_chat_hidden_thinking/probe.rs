@@ -149,6 +149,8 @@ async fn up(
         cells.extend(c);
         agents.extend(a);
     }
+    // E298 picks an agent in the list beside the canvas
+    rig.lists = true;
     rig.init(&cells, &agents, false).await?;
     let launched = reset::children(rig, CANVAS).await?;
     Ok((stubs, own, launched))

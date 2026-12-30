@@ -163,7 +163,7 @@ async fn away(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
 /// The page could not be opened or driven.
 pub async fn case(w: &mut super::World) -> Result<()> {
     let super::World { rig, page, r, info, .. } = w;
-    let rp = page.insert(rig.page(1600, 1000, &[]).await?);
+    let rp = page.insert(rig.page(1700, 1000, &[]).await?);
     let mut res: Result<()> = Ok(());
     for (name, cut) in [("cut", true), ("dropped", false)] {
         if let Err(e) = variant(rig, rp, r, info, name, cut).await {

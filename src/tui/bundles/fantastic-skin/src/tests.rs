@@ -68,12 +68,12 @@ async fn reflect_carries_the_stock_skins_by_name_and_the_one_picked() {
         .collect();
     assert_eq!(names, ["day", "dark", "glass", "ember"], "{r}");
     assert_eq!(
-        r["stock"][1]["tokens"]["color"]["page"]["bg"]["$value"]["hex"], "#06060c",
+        r["stock"][1]["tokens"]["color"]["page"]["bg"]["$value"]["hex"], "#120726",
         "each skin carries its tokens"
     );
     assert_eq!(
         r["stock"][1]["note"],
-        "the canvas's own look: deep blue-black, a lilac accent (the web default)"
+        "the canvas's own look: deep violet cells, a lilac accent (the web default)"
     );
     assert_eq!(r["skin"], Value::Null, "none picked: the backdrop's");
     assert_eq!(r["sentence"], MAN);
