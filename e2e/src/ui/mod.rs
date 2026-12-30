@@ -218,7 +218,7 @@ const IS_FOCUSED: &str = "(e) => e === focused()";
 /// The Shift bit of a CDP mouse event's modifiers.
 const SHIFT: u32 = 8;
 
-/// The frame controls a cell's head carries (parts of `canvas.js`).
+/// The frame controls a cell's head carries (parts of `cell_frame.js`).
 pub const FRAME_CONTROLS: &[&str] = &["lock", "reload", "min", "max", "close"];
 
 /// ONE STEP OF A QUERY: an agent, a part, or both on one element. Its selector holds the two

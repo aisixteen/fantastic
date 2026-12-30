@@ -33,6 +33,18 @@ pub struct Chat<'p> {
 }
 
 impl<'p> Ui<'p> {
+    /// The open question the keyboard is at, in any chat: the text of the inquiry card that holds the focus; empty
+    /// with none.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn question_in_focus(&self) -> crate::Result<String> {
+        let v = self
+            .run("question_in_focus", "(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e?.closest?.('[data-part=\"inquiry\"]')?.querySelector('[data-part=\"inquiry-question\"]')?.textContent ?? ''; })()")
+            .await?;
+        Ok(v.as_str().unwrap_or("").to_string())
+    }
+
     /// The `n`th chat view on the page (by order of its dialog).
     #[must_use]
     pub fn chat(&self, n: usize) -> Chat<'p> {
@@ -478,6 +490,17 @@ impl<'p> Chat<'p> {
             );
         }
         self.ui.page().click_at(x, y).await
+    }
+
+    /// The line of a correction the kernel wrote (its `report`): `{open, line, text, own}`, its text as far as it
+    /// shows (40 characters), and whether that text has a ground of its own.
+    ///
+    /// # Errors
+    /// The chat has no such line, or the page's.
+    pub async fn correction(&self) -> crate::Result<Value> {
+        self.part("report")?
+            .eval("(e) => { const t = e.querySelector('[data-part=\"tool-text\"]'); return {open: e.open, line: e.querySelector('summary').textContent, text: t.checkVisibility() ? t.textContent.slice(0, 40) : '', own: getComputedStyle(t).backgroundColor !== getComputedStyle(e).backgroundColor}; }")
+            .await
     }
 
     /// Open every tool-call run (its details), as a click on each head would.

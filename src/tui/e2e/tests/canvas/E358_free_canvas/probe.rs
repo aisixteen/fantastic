@@ -5,7 +5,7 @@
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
-use fantastic_e2e::browser::rig::{chat_pair, open_tree, with, Rig, FOLDER};
+use fantastic_e2e::browser::rig::{chat_pair, with, Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -87,14 +87,6 @@ async fn all_chosen(ui: &Ui<'_>) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// The open question the keyboard is at: the text of the card that holds the focus.
-async fn asked_at(pg: &Page) -> Result<String> {
-    let v = pg
-        .js("(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e?.closest?.('[data-part=\"inquiry\"]')?.querySelector('[data-part=\"inquiry-question\"]')?.textContent ?? ''; })()")
-        .await?;
-    Ok(v.as_str().unwrap_or("").to_string())
-}
-
 /// The key to the next question.
 async fn next_question(pg: &Page) -> Result<()> {
     for typ in ["rawKeyDown", "keyUp"] {
@@ -108,7 +100,7 @@ async fn goes_to(pg: &Page, ui: &Ui<'_>, id: &str, n: &str) -> Result<bool> {
     next_question(pg).await?;
     let want = question(id, n);
     ui.until(10.0, || async {
-        Ok(asked_at(pg).await? == want && chosen(ui, id).await?)
+        Ok(ui.question_in_focus().await? == want && chosen(ui, id).await?)
     })
     .await
 }
@@ -142,7 +134,7 @@ async fn questions(
     shown &= asks(ui, a, "2", 2).await?;
     // the person writes in the last chat while the first one asks: the keyboard stays where they are
     shown &= asks(ui, c, "1", 1).await?;
-    let at = asked_at(pg).await?;
+    let at = ui.question_in_focus().await?;
     r.set("wide: 3 a chat that asks says so in its head and counts its open questions, and takes no focus", shown && at.is_empty());
     info.insert("asked".into(), json!({"shown": shown, "focus at": at, "line": ui.cell(a).part("frame-line").text().await?, "count": ui.chat_of(a).part("inquiry-count")?.text().await?}));
     let mut walk = Vec::new();
@@ -296,9 +288,19 @@ async fn wide(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
     })
     .await?;
     pg.settled().await?;
-    let tree = open_tree(pg, SPOT.0, SPOT.1)
-        .await?
-        .ok_or("no file tree came from the popup")?;
+    let before = canvas.cells().await?;
+    ui.popup().pick(SPOT.0, SPOT.1, "file tree").await?;
+    ui.expect("the popup's file tree", 10.0, || async {
+        Ok(canvas.cells().await?.len() > before.len())
+    })
+    .await?;
+    let tree = canvas.cells().await?;
+    let tree = tree.into_iter().find(|c| !before.contains(c));
+    let tree = tree.ok_or("no file tree came from the popup")?;
+    ui.expect("the tree lists the project", 15.0, || async {
+        ui.tree(&tree).lists_anything().await
+    })
+    .await?;
     ui.until(5.0, || chosen(&ui, &tree)).await?;
     pg.settled().await?;
     let at = ui.cell(&tree).placed().await?;

@@ -102,12 +102,12 @@ fn the_parts_the_driver_addresses_are_declared_by_their_renderers() {
             );
         }
     }
-    let canvas = std::fs::read_to_string(repo().join(PAGE_PARTS[0].0)).expect("canvas.js");
-    let have = declared(&canvas);
+    let frame = "src/tui/web/canvas/src/bundles/canvas/cell_frame.js";
+    let have = declared(&std::fs::read_to_string(repo().join(frame)).expect("cell_frame.js"));
     for c in FRAME_CONTROLS {
         assert!(
             have.iter().any(|d| d == c),
-            "canvas.js does not declare the control {c:?}"
+            "cell_frame.js does not declare the control {c:?}"
         );
     }
 }
@@ -173,8 +173,6 @@ const MARKUP: &[&str] = &[
     "frame_eval",
     "XTERM_TEXT",
     "screen_head",
-    "rig::spot",
-    "open_tree",
     "reveal(",
     "click_button",
 ];

@@ -526,19 +526,18 @@ async fn correction(
     r: &mut Checks,
     info: &mut Map<String, Value>,
 ) -> Result<()> {
-    const SEEN: &str = "(e) => { const t = e.querySelector('[data-part=\"tool-text\"]'); return {open: e.open, line: e.querySelector('summary').textContent, text: t.checkVisibility() ? t.textContent.slice(0, 40) : '', own: getComputedStyle(t).backgroundColor !== getComputedStyle(e).backgroundColor}; }";
-    let (report, line) = (chat.part("report")?, chat.part("report-line")?);
+    let line = chat.part("report-line")?;
     let says = |v: &Value| v["line"] == "2 broken callsthe other calls ran";
     // the two come one by one, and are one line once the answer after them is drawn from the store
     let one = pg
-        .until_fn(10.0, || async { Ok(says(&report.eval(SEEN).await?)) })
+        .until_fn(10.0, || async { Ok(says(&chat.correction().await?)) })
         .await?;
-    let mut seen = vec![report.eval(SEEN).await?];
+    let mut seen = vec![chat.correction().await?];
     for _ in 0..2 {
         line.eval("(e) => (e.scrollIntoView({block: 'center'}), true)")
             .await?;
         line.click().await?;
-        seen.push(report.eval(SEEN).await?);
+        seen.push(chat.correction().await?);
     }
     let closed = |v: &Value| v["open"] == false && v["text"] == "";
     let opened = seen[1]["open"] == true
