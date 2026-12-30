@@ -1611,16 +1611,16 @@ async fn answered(
         ));
         m
     };
-    // THE ATTEMPTS STAY (owner, 2026-12-03): each failed answer and its re-ask were sent
+    // THE ATTEMPTS ARE STORED (owner, 2026-12-03): each failed answer and its re-ask were sent
     // to the model, so they are kept as rows, in the order sent and before the accepted
     // answer: the next request extends exactly what the model's cache holds (a local
     // server keeps ONE running prefix per slot; dropping them re-reads all after). Their
-    // ids are minted first, so ids keep the store's order. A chat with `drop_corrected`
-    // leaves them out of the next request on, their words kept on the accepted answer
+    // ids are minted first, so ids keep the store's order. Once an answer is right, the
+    // requests after it leave them out, their words kept on the accepted answer
     // (`machine::without_corrected`): that answer is new to the server either way.
     // WHY KEEPING IS AFFORDABLE: with the per-model-family mapper (each model writes and
     // reads its own trained call form) re-asks are expected to be rare, so the few failed
-    // attempts kept in the history cost little next to a cache that never breaks.
+    // attempts a pass is sent cost little next to a cache that never breaks.
     let mut rows = attempts(run);
     // THE ROW ID IS MINTED AT THE APPEND: ids agree with the store's order only while
     // they are minted as rows are appended.

@@ -20,8 +20,9 @@
 //!      the BOSS, the sender, is told that reason;
 //!   B. nine passes in a row that each fail twice and then answer with a real call,
 //!      then a pass that fails twice and ends with no call: no count runs across passes
-//!      — 30 requests, no stop; each later pass's first request still holds the earlier
-//!      passes' failed attempts and reports (kept, owner 2026-12-03); the first request shows A's stored stop call;
+//!      — 30 requests, no stop; each later pass's first request holds what the
+//!      earlier passes' failed attempts said, without their calls and reports, for a right answer
+//!      followed them (#1333); the first request shows A's stored stop call;
 //!   C. a malformed answer after thinking: its re-ask holds the attempt, not the
 //!      thought; the stored row is the accepted attempt's, with its own thinking
 //!      (`has_thinking`); the failed attempt and its report are kept;
@@ -222,10 +223,10 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     c.need(passes.len() == 30, format!("B: exactly 30 requests (10 passes of 3 attempts): {}", passes.len()));
     c.need((0..10).all(|k| reasked(&passes, 3 * k, 3)), "B: in each pass requests 2-3 are re-asks of its first request");
     let firsts: Vec<String> = (0..10).filter(|k| passes.len() > 3 * k).map(|k| convo(&passes[3 * k])).collect();
-    // THE ATTEMPTS STAY (owner, 2026-12-03): a later pass's first request holds the earlier
-    // passes' failed attempts and reports, as sent
-    c.need(firsts.iter().skip(1).all(|s| s.contains(ATTEMPT) && s.contains(REPORT)),
-           "B: each later pass's first request still holds the earlier passes' failed attempts and reports");
+    // CORRECTED (#1333): a right answer came since, so the wrong calls and the reports are out;
+    // what the attempts said stays
+    c.need(firsts.len() == 10 && firsts.iter().skip(1).all(|s| s.contains(ATTEMPT) && !s.contains("</call>") && !s.contains(REPORT)),
+           "B: each later pass's first request holds what the earlier passes' failed attempts said, no wrong call and no report");
     c.need((1..10).filter(|k| passes.len() > 3 * k).all(|k| last_user(&passes[3 * k]).contains(fantastic_e2e::ai::header::header("reply"))),
            "B: each later pass starts from the reflect reply of the pass before");
     c.need(firsts.first().is_some_and(|f| f.contains(&stop_reason)), "B: request 1 shows A's stored stop call");

@@ -38,8 +38,8 @@ use async_trait::async_trait;
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
-    refusal, refusal_hint, BAD_ARG, MISSING_ARG, NOT_FOUND, TRANSPORT_CLOSED, TRANSPORT_ERROR,
-    UNAUTHORIZED,
+    refusal, refusal_hint, BAD_ARG, INVALID_META, MISSING_ARG, NOT_FOUND, TRANSPORT_CLOSED,
+    TRANSPORT_ERROR, UNAUTHORIZED,
 };
 use fantastic_kernel::{AgentId, Item, Kernel, Outcome, Status, SubscriberToken, TaskId};
 use fantastic_kernel::{DynVerb, Verb};
@@ -587,6 +587,30 @@ const EXEC_VERBS: [&str; 5] = ["watch", "stop", "status", "tail", MAIL_VERB];
 /// What this agent calls on its file agent to draw its renderer.
 const RENDERER_VERBS: [&str; 4] = ["read_stream", "watch", "watch_path", "unwatch_path"];
 
+/// What a starter's agent calls on its file agent, beside the rest, to write its files.
+const STARTER_VERBS: [&str; 2] = ["mkdir", "write"];
+
+/// The text that names each of `verbs` this agent may not call on `bridge`; none when it may
+/// call them all.
+fn lines_missing(
+    kernel: &Kernel,
+    id: &AgentId,
+    bridge: &AgentId,
+    verbs: &[&str],
+) -> Option<String> {
+    let missing: Vec<&str> = verbs
+        .iter()
+        .copied()
+        .filter(|v| !kernel.may_call(id, v, bridge))
+        .collect();
+    let of = [
+        ("name", id.as_str()),
+        ("bridge", bridge.as_str()),
+        ("verbs", &missing.join(", ")),
+    ];
+    (!missing.is_empty()).then(|| TEXTS.render("no_line", &of))
+}
+
 /// Refused when this agent may not call each of `verbs` on `bridge`: it names them.
 fn holds_lines(
     kernel: &Kernel,
@@ -594,25 +618,55 @@ fn holds_lines(
     bridge: &AgentId,
     verbs: &[&str],
 ) -> Result<(), Value> {
-    let missing: Vec<&str> = verbs
-        .iter()
-        .copied()
-        .filter(|v| !kernel.may_call(id, v, bridge))
-        .collect();
-    if missing.is_empty() {
-        return Ok(());
+    match lines_missing(kernel, id, bridge, verbs) {
+        None => Ok(()),
+        Some(why) => Err(refusal(UNAUTHORIZED, why)),
     }
-    Err(refusal(
-        UNAUTHORIZED,
-        TEXTS.render(
-            "no_line",
-            &[
-                ("name", id.as_str()),
-                ("bridge", bridge.as_str()),
-                ("verbs", &missing.join(", ")),
-            ],
-        ),
-    ))
+}
+
+/// The text that names `result`, the line `exec` needs to answer this agent; none when it
+/// holds it.
+fn result_line_missing(kernel: &Kernel, id: &AgentId, exec: &AgentId) -> Option<String> {
+    let of = [("name", id.as_str()), ("exec", exec.as_str())];
+    (!kernel.may_call(exec, "result", id)).then(|| TEXTS.render("no_result_line", &of))
+}
+
+/// BORN WITH ITS LINES: the refusal of a create whose program agent may not call the two agents
+/// it goes through. It names every line that is missing, on both, and the way that needs none.
+/// Without it the agent is made and fails later, where its maker does not look: its view is
+/// empty, and only the kernel's log says why.
+fn born_without_lines(kernel: &Kernel, id: &AgentId, record: &Map<String, Value>) -> Option<Value> {
+    let (_, exec, files) = places(record).ok()?;
+    let (exec, files) = (AgentId::from(exec), AgentId::from(files));
+    let mut on_exec = vec!["start"];
+    on_exec.extend(EXEC_VERBS);
+    let mut on_files = vec!["list"];
+    let starter = starter::renders(record);
+    if starter.is_some() {
+        on_files.extend(STARTER_VERBS);
+    }
+    if starter == Some(true) || text_of(record, "renderer").is_some() {
+        on_files.extend(RENDERER_VERBS);
+    }
+    let mut missing: Vec<String> = [(&exec, &on_exec), (&files, &on_files)]
+        .into_iter()
+        .filter_map(|(bridge, verbs)| lines_missing(kernel, id, bridge, verbs))
+        .collect();
+    // an exec agent made with this one can hold its line on it already; one that stood before
+    // can only be given it once this agent is there
+    let below = kernel
+        .resolve_target(exec.as_str())
+        .is_some_and(|e| e.parent_id.as_ref() == Some(id));
+    if below {
+        missing.extend(result_line_missing(kernel, id, &exec));
+    }
+    (!missing.is_empty()).then(|| {
+        refusal_hint(
+            INVALID_META,
+            missing.join("; "),
+            TEXTS.text("made_together"),
+        )
+    })
 }
 
 /// BEFORE ANYTHING STARTS: both bridges are there and every line the run needs is held, or
@@ -631,9 +685,8 @@ async fn may_run(
     holds_lines(kernel, id, &exec, &EXEC_VERBS)?;
     // the program answers as its exec agent: with no `result` line there, no call of this
     // agent would ever be answered
-    if !kernel.may_call(&exec, "result", id) {
-        let of = [("name", id.as_str()), ("exec", exec.as_str())];
-        return Err(refusal(UNAUTHORIZED, TEXTS.render("no_result_line", &of)));
+    if let Some(why) = result_line_missing(kernel, id, &exec) {
+        return Err(refusal(UNAUTHORIZED, why));
     }
     let (folder, _, files) =
         places(record).map_err(|e| refusal(MISSING_ARG, format!("{}: {e}", id.as_str())))?;
@@ -1154,6 +1207,10 @@ impl Handler for PyAgentBundle {
             return starter::check(&next).err();
         }
         Spec::of(&next).err()
+    }
+
+    fn refuse_made(&self, kernel: &Kernel, agent: &fantastic_kernel::Agent) -> Option<Value> {
+        born_without_lines(kernel, &agent.id, &agent.record().meta)
     }
 
     /// The file the record's `renderer` names inside its `folder`, as the file agent

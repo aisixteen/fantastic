@@ -264,7 +264,8 @@ async fn stopped_row_is_a_stop_call() {
         .collect::<Vec<_>>();
     assert!(shown.contains(&stop_call(&reason)), "{shown:?}");
 
-    // the same row under a qwen model
+    // the same row under a qwen model; a right answer came since, so the wrong ones are out of
+    // the view and what they said stands on top of the row that ended their pass (#1333)
     set_model(&kernel, &a, QWEN).await;
     *s.model.lock().unwrap() = QWEN.to_string();
     let _ = crate::tests::settled(
@@ -286,7 +287,10 @@ async fn stopped_row_is_a_stop_call() {
         .map(|c| c.to_string())
         .collect::<Vec<_>>();
     assert!(
-        shown.contains(&crate::tests::qwen_text(&stop_call(&reason))),
+        shown.contains(&crate::tests::qwen_text(&format!(
+            "Sending.\n\n{}",
+            stop_call(&reason)
+        ))),
         "{shown:?}"
     );
 }

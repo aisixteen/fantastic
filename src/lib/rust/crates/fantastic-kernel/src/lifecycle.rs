@@ -801,7 +801,8 @@ fn unstage(kernel: &Kernel, staged: &[Staged]) {
 /// `args.agents` makes more agents in the same call, each a child of the new agent
 /// (an entry's own `agents` nest). Every agent is first STAGED — checked as a create
 /// of its own, in order, with the creator's lines, then wired into the tree but
-/// silent — and only when all of them are staged do the `added` events and boots run;
+/// silent — and only when all of them are staged and no bundle refuses the agent it got
+/// ([`crate::bundle::Handler::refuse_made`]) do the `added` events and boots run;
 /// a refusal of any one unwires the staged ones and makes nothing. A `can` line given
 /// in the call reaches, besides what the creator holds, the ids the call makes.
 pub(crate) async fn create_agent(
@@ -849,6 +850,15 @@ pub(crate) async fn create_agent(
                 return refused;
             }
         }
+    }
+    // ALL STAND, NONE HAS BOOTED: what a bundle refuses only then
+    let refused = staged.iter().find_map(|s| {
+        let bundle = kernel.bundles.get(s.agent.handler_module.as_deref()?)?;
+        bundle.refuse_made(kernel, &s.agent)
+    });
+    if let Some(refused) = refused {
+        unstage(kernel, &staged);
+        return refused;
     }
     let mut reply = Value::Null;
     for (i, s) in staged.into_iter().enumerate() {

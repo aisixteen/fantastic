@@ -84,6 +84,16 @@ pub(crate) fn verbs_to_come(record: &Map<String, Value>) -> Option<Value> {
     patch_of(settings).ok()?.remove("verbs")
 }
 
+/// Whether the starter `record` is still to be born from draws a view; none when it names no
+/// starter or its first boot has written the program's settings already.
+pub(crate) fn renders(record: &Map<String, Value>) -> Option<bool> {
+    if record.contains_key("command") {
+        return None;
+    }
+    let (settings, _) = find(record.get("starter")?.as_str()?).ok()?;
+    Some(patch_of(settings).ok()?.contains_key("renderer"))
+}
+
 /// The record a create or an update would leave, born from a starter: the starter is one
 /// py_agent ships, its settings hold, and the record names the `folder` it goes in.
 pub(crate) fn check(record: &Map<String, Value>) -> Result<(), String> {

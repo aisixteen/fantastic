@@ -27,7 +27,7 @@ brings it back as a new row, whole, never refolded.
   is re-asked inside its pass (#766): request 2 is request 1's messages unchanged, then
   the attempt as written, without its thought, and the `[malformed call — nothing ran]`
   report. The store keeps the attempt and its report.
-- P5: the next request holds the failed attempt and its report as sent, not its thought.
+- P5: the next request holds what the failed attempt said, not its call, its report or its thought.
 
 ```sh
 # from the repo root

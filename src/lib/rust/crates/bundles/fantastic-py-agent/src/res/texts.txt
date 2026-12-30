@@ -43,6 +43,9 @@ not started
 @@ exec_gone
 {id}: {exec}, the exec agent that ran its program, was deleted
 
+@@ made_together
+make the three in one `create_agent` of `kernel`, under ids not taken yet: this agent, and in its `agents` the exec agent, with a `can` line on this agent's id: call [result], and the file agent. It may call the agents below it with no line in its `can`
+
 @@ no_result_line
 {name}: {exec} holds no line to answer it — its `can` needs {name}: call [result]
 

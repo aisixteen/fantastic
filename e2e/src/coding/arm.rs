@@ -431,12 +431,16 @@ pub fn descents(msgs: &[Value], aid: &str) -> Vec<Value> {
 }
 
 /// Did this view put the past at less than full resolution — a reply as a stub, a
-/// stretch as a fold?
+/// stretch as a fold — or did its compaction leave rows out? A model may keep every reply it
+/// keeps in full.
 #[must_use]
-pub fn startup_compacted(view: Option<&Value>) -> bool {
+pub fn startup_compacted(view: Option<&Value>, compaction: Option<&Value>) -> bool {
+    let left_out = compaction.is_some_and(|c| c["dropped_messages"].as_i64().unwrap_or(0) > 0);
     view.and_then(|v| v["ids"].as_array()).is_some_and(|ids| {
-        ids.iter()
-            .any(|e| e.is_object() && matches!(e["res"].as_str(), Some("stub" | "fold")))
+        left_out
+            || ids
+                .iter()
+                .any(|e| e.is_object() && matches!(e["res"].as_str(), Some("stub" | "fold")))
     })
 }
 
@@ -542,7 +546,7 @@ pub async fn run_arm(
     Ok(ArmRun {
         // THE STARTUP VIEW: the first view the agent wrote — over a planted past, the one
         // its boot rebuild chose before the first live pass.
-        startup_compacted: startup_compacted(views.first()),
+        startup_compacted: startup_compacted(views.first(), compactions.first()),
         id: aid.to_string(),
         strategy: def.strategy.to_string(),
         body,
@@ -1187,6 +1191,23 @@ mod tests {
         assert!(!self_stub(mixed, "ai_fold"));
         assert!(self_stub(mixed, "notes"));
         assert!(!self_stub("no tags here", "ai_fold"));
+    }
+
+    #[test]
+    fn a_past_is_compacted_by_a_stub_a_fold_or_rows_left_out() {
+        let (whole, stub) = (
+            json!({"ids": [1, 2]}),
+            json!({"ids": [1, {"id": 2, "res": "stub"}]}),
+        );
+        let (none, some) = (
+            json!({"dropped_messages": 0}),
+            json!({"dropped_messages": 12}),
+        );
+        assert!(!startup_compacted(Some(&whole), Some(&none)));
+        assert!(!startup_compacted(Some(&whole), None));
+        assert!(startup_compacted(Some(&stub), None));
+        assert!(startup_compacted(Some(&whole), Some(&some)));
+        assert!(!startup_compacted(None, Some(&some)), "no view, no startup");
     }
 
     #[test]

@@ -21,7 +21,8 @@
 //!   4. attempt 2, a call with text after its JSON: not dispatched; request 5 is
 //!      request 4's messages, then this attempt and its fault;
 //!   5. attempt 3, a call INSIDE the thought and a real call in the answer: accepted;
-//!      the thought's call is not dispatched; nothing of attempts 1 and 2 is stored;
+//!      the thought's call is not dispatched; what attempt 1 said stands on top of the answer, and no later
+//!      request holds the wrong calls or their reports (#1333); the store keeps them;
 //!   6. a plain answer with no call: the chain ends there (#1359), no further request, the
 //!      answer stored as it stands and no attempt kept for it;
 //!   7. a later message answered with a thought and nothing else: the pass fails at once
@@ -192,10 +193,10 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         .map(|r| r.iter().filter(|x| x.0 != "system").collect::<Vec<_>>())
         .collect::<Vec<_>>())
     .to_string();
-    // THE ATTEMPTS STAY (owner, 2026-12-03): every later request still holds them, as sent
+    // CORRECTED (#1333): the wrong calls and their reports leave the view, what was said stays
     let kept = ["I will write it.", "bad.txt", "oops", "[malformed call"];
     let held: Vec<&str> = kept.iter().copied().filter(|g| later.contains(g)).collect();
-    c.need(held.len() == kept.len(), format!("every request after the accepted attempt still holds attempts 1-2 and their reports: {held:?}"));
+    c.need(held == ["I will write it."], format!("the requests after the accepted attempt hold what attempt 1 said, no wrong call and no report: {held:?}"));
     let stored = history().await?.to_string();
     let held: Vec<&str> = kept.iter().copied().filter(|g| stored.contains(g)).collect();
     c.need(held.len() == kept.len(), format!("the store keeps the failed attempts and their reports: {held:?}"));

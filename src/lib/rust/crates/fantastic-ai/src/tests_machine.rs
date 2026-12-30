@@ -130,6 +130,23 @@ fn assert_append_only(s: &MockScript, from: usize) -> Vec<Vec<Value>> {
     reqs
 }
 
+/// The property where answers were corrected (#1333): each request extends the one before it,
+/// but `(k, from)` of `after`: request `k` follows a corrected answer and extends `from`, the
+/// last request sent before the wrong one was in it.
+fn assert_extends(s: &MockScript, after: &[(usize, usize)]) -> Vec<Vec<Value>> {
+    let reqs = chat_requests(s);
+    for k in 1..reqs.len() {
+        let from = after.iter().find(|(n, _)| *n == k).map_or(k - 1, |a| a.1);
+        assert_eq!(
+            first_difference(&reqs[from], &reqs[k]),
+            None,
+            "request {k} of {} extends request {from}",
+            reqs.len()
+        );
+    }
+    reqs
+}
+
 /// The id of the newest `<folded id="N"` marker in a request.
 fn folded_id(msgs: &[Value]) -> Option<i64> {
     msgs.iter().rev().find_map(|m| {
@@ -417,7 +434,8 @@ async fn s4_thinking_rows_stay_as_they_were_sent() {
 }
 
 /// S5 failed attempts and re-asks: an answer with a broken call is re-asked inside its
-/// pass; a pass that gives up leaves its attempts behind.
+/// pass; a pass that gives up leaves its attempts behind, in the next request too, for no right
+/// answer followed them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s5_failed_attempts_and_reasks_are_kept_as_sent() {
     // turn 1: a broken call, re-asked once, then an answer; turn 2: an answer; turn 3:
@@ -438,7 +456,9 @@ async fn s5_failed_attempts_and_reasks_are_kept_as_sent() {
     for t in ["one", "two", "three", "four"] {
         rig.say(t).await;
     }
-    let reqs = assert_append_only(&rig.s, 1);
+    let reqs = assert_extends(&rig.s, &[(2, 0)]);
+    let last = reqs.last().unwrap();
+    assert!(holds_wrong(last), "not corrected, so still there: {last:?}");
     assert!(
         reqs.len() > 5,
         "re-asks are requests of their own: {}",
@@ -476,8 +496,8 @@ async fn accepted(rig: &Rig) -> Vec<String> {
 }
 
 /// S5b foreign answers (#971): an answer of blocks of another form, and one with our `done` next
-/// to them, are each kept as an attempt and re-asked; the `done` does not run; every request
-/// extends the one before; the passes after them are not refused.
+/// to them, are each kept as an attempt and re-asked; the `done` does not run; the request after
+/// a corrected one extends the request before it; the passes after them are not refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s5b_a_foreign_answer_is_an_attempt_and_the_chat_goes_on() {
     // turn 1: invoke only, then a call; turn 2: done + invoke, then a call; turn 3: a call
@@ -494,7 +514,7 @@ async fn s5b_a_foreign_answer_is_an_attempt_and_the_chat_goes_on() {
     for t in ["one", "two", "three"] {
         rig.say(t).await;
     }
-    let reqs = assert_append_only(&rig.s, 1);
+    let reqs = assert_extends(&rig.s, &[(2, 0), (4, 2)]);
     assert_eq!(
         reqs.len(),
         5,
@@ -572,7 +592,7 @@ async fn s5c_foreign_answers_to_the_end_stop_the_pass_and_the_next_runs() {
     assert_eq!(rows[1], done(give_up), "the next pass is not refused");
 }
 
-// ─── corrected answers leave the view (`drop_corrected`, #1333) ─────────────────────
+// ─── corrected answers leave the view (#1333) ───────────────────────────────────────
 
 /// The ids of the stored wrong answers and the notes that asked again.
 async fn attempts(rig: &Rig) -> Vec<i64> {
@@ -590,9 +610,9 @@ fn holds_wrong(req: &[Value]) -> bool {
         .any(|m| text_of(m).contains(&foreign_call()) || text_of(m).starts_with("[malformed call"))
 }
 
-/// A chat with `drop_corrected` on; its n-th answer is a wrong one where `wrong` says so.
+/// A chat whose n-th answer is a wrong one where `wrong` says so.
 async fn dropping(tag: &str, window: Option<i64>, wrong: fn(usize) -> bool) -> Rig {
-    let rig = Rig::new(
+    Rig::new(
         tag,
         window,
         Box::new(move |n, _| {
@@ -603,9 +623,7 @@ async fn dropping(tag: &str, window: Option<i64>, wrong: fn(usize) -> bool) -> R
             }
         }),
     )
-    .await;
-    rig.update(json!({"drop_corrected": true})).await;
-    rig
+    .await
 }
 
 /// S5d a corrected answer leaves the view: the next request is the one from BEFORE the wrong
@@ -1007,7 +1025,7 @@ async fn s6_a_mid_pass_arrival_follows_the_answer_of_the_pass() {
         "the agents never went quiet"
     );
     rig.say("four").await;
-    let reqs = assert_append_only(&rig.s, 1);
+    let reqs = assert_extends(&rig.s, &[(4, 2)]);
     let all = serde_json::to_string(reqs.last().unwrap()).unwrap();
     assert!(
         all.contains("arrival-a") && all.contains("arrival-b"),
