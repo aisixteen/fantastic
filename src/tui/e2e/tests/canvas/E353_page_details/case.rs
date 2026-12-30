@@ -45,10 +45,9 @@ const HELD: &str = "chat_e353_held";
 const TWO_LINES: &str = "the first line of it\nthe rest";
 const PHASE: &str = "streaming";
 const WORD: &str = "writing";
-/// The sidebar, the part of it [`hidden`] hides, and the one it leaves.
+/// The sidebar, whose lists [`hidden`] hides, and the agents list in it.
 const SIDEBAR: &str = "sidebar";
-const HIDDEN: &str = "kernels";
-const LEFT: &str = "agents";
+const LIST: &str = "agents";
 /// The file tree of [`folders`], and the folders of the project it shows: two are opened, the second of them is deleted
 /// later, and the third stays closed.
 const TREE: &str = "e353_tree";
@@ -380,7 +379,7 @@ async fn steady(
     let marked = row.mark().await? && badge.mark().await?;
     let before = told(pg, HELD, PHASE);
     let once_more = json!({"type": "status_changed", "agent": HELD, "phase": PHASE});
-    emit_on(port, &format!("/{CANVAS}/ws"), LEFT, &once_more).await?;
+    emit_on(port, &format!("/{CANVAS}/ws"), LIST, &once_more).await?;
     let again = ui
         .until(30.0, || async { Ok(told(pg, HELD, PHASE) > before) })
         .await?;
@@ -425,55 +424,40 @@ async fn icon(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Resul
     Ok(())
 }
 
-/// #1251: a part of the sidebar is hidden, then the page draws the sidebar again without a reload.
+/// #1251: the sidebar's lists are hidden, then the page draws the sidebar again without a reload.
 async fn hidden(port: u16, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let ui = Ui::new(pg);
     let bar = ui.sidebar();
-    let parts = || async {
-        Ok::<_, fantastic_e2e::Error>((bar.shown(HIDDEN).await?, bar.shown(LEFT).await?))
-    };
     let up = ui
-        .until(30.0, || async {
-            Ok(parts().await? == (Some(true), Some(true)))
-        })
+        .until(30.0, || async { Ok(bar.shown().await? == Some(true)) })
         .await?;
     if !up {
-        return Err("the sidebar never drew its two parts".into());
+        return Err("the sidebar never drew its lists".into());
     }
-    bar.set_shown(HIDDEN, false).await?;
-    // the page itself is marked as well as a control of the sidebar: a reload would take both marks
+    bar.set_shown(false).await?;
+    // the page itself is marked as well as the sidebar's control: a reload would take both marks
     pg.js("window.__e353 = true").await?;
-    let marked = bar.toggle(LEFT).mark().await?;
+    let marked = bar.toggle().mark().await?;
     let redraw = json!({"type": "redraw", "id": SIDEBAR});
     emit_on(port, &format!("/{CANVAS}/ws"), CANVAS, &redraw).await?;
     let anew = marked
         && ui
             .until(30.0, || async {
-                let left = bar.toggle(LEFT);
-                Ok(left.present().await? && !left.marked().await?)
+                let now = bar.toggle();
+                Ok(now.present().await? && !now.marked().await?)
             })
             .await?;
-    // the bar's switches are drawn before the parts they show
-    let drawn = ui
-        .until(30.0, || async {
-            let (hidden, left) = parts().await?;
-            Ok(hidden.is_some() && left.is_some())
-        })
-        .await?;
     pg.settled().await?;
     let same_page = pg.js_true("window.__e353 === true").await?;
     r.set(
         "E353_hidden: 1 the page draws the sidebar again without a reload",
         anew && same_page,
     );
-    let now = parts().await?;
-    info.insert(
-        "E353_hidden: shown".into(),
-        json!({HIDDEN: now.0, LEFT: now.1}),
-    );
+    let now = bar.shown().await?;
+    info.insert("E353_hidden: shown".into(), json!(now));
     r.set(
-        "E353_hidden: 2 the part hidden before is still hidden, and the other one is shown",
-        anew && drawn && now == (Some(false), Some(true)),
+        "E353_hidden: 2 the lists hidden before are still hidden",
+        anew && now == Some(false) && !bar.slot(LIST).shown().await?,
     );
     Ok(())
 }

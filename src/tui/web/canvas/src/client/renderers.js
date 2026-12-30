@@ -63,8 +63,9 @@
 //                               (its own line) → Promise<data>
 //   ctx.page.schedules(id)      scheduler `id`'s schedules: the page's leg's `list` on it
 //                               (its own line) → Promise<data>
-//   ctx.page.head({state, label, since, next})  what the head over this view says of its agent (#1366): `label` a
-//                               few words, `state` asks | working | done | failed | "" (nothing to mark). A page
+//   ctx.page.head({state, label, chat, since, next})  what the head over this view says of its agent (#1366): `label` a
+//                               few words, `state` asks | working | done | failed | "" (nothing to mark), `chat`: it is
+//                               a chat (its picture is a face). A page
 //                               with a head of its own over the view (its host has `data-host-head`) draws it.
 //                               `since`: when its oldest open question was asked; `next()` goes to its next one,
 //                               false past the last (the page's key for the next question, #1260)
@@ -150,6 +151,8 @@ export class Renderers {
   faces = signal(null);
   /** what each agent's view says of it (`ctx.page.head`), by agent id: who draws a head reads it */
   heads = signal(new Map());
+  /** the name and the kind each mounted agent says of itself (its reflect), by agent id */
+  agents = signal(new Map());
   /** whether the host said a list comes (`awaitList`): with none mounted, nothing is known yet */
   listed = false;
   embeds = 0;
@@ -210,10 +213,10 @@ export class Renderers {
   /** Agent `id`'s view says `h` ({state, label}) of it; null: it says nothing any more. */
   said(id, h) {
     const was = this.heads.peek().get(id);
-    if (h === null ? was === undefined : was !== undefined && was.state === h.state && was.label === h.label && was.since === h.since) return;
+    if (h === null ? was === undefined : was !== undefined && was.state === h.state && was.label === h.label && was.since === h.since && was.chat === (h.chat === true)) return;
     const next = new Map(this.heads.peek());
     if (h === null) next.delete(id);
-    else next.set(id, { state: String(h.state ?? ""), label: String(h.label ?? ""), since: h.since, next: h.next });
+    else next.set(id, { state: String(h.state ?? ""), label: String(h.label ?? ""), chat: h.chat === true, since: h.since, next: h.next });
     this.heads.value = next;
   }
 
@@ -289,6 +292,9 @@ export class Renderers {
     if (my !== m.seq || this.mounted.get(key) !== m) return;
     if (readAgain(reflect)) return this.cut(key, m, reflect["error"]);
     if (m.o.card === true) this.hearGone(m, reflect);
+    if (reflect !== null && typeof reflect === "object") {
+      this.agents.value = new Map(this.agents.peek()).set(m.agent, { display_name: String(reflect["display_name"] ?? ""), handler_module: String(reflect["handler_module"] ?? "") });
+    }
     const ctx = this.ctxOf(m, body, reflect);
     try {
       const off = await (mod.mount)(ctx);

@@ -40,6 +40,7 @@ import {
   cellsCame,
   showsItem,
   sideHidden,
+  listsLabel,
   sideOverlayOf,
   stateOf,
   stillOpened,
@@ -51,7 +52,7 @@ import {
   wheelZoom,
   zoomStep,
 } from "../src/bundles/canvas/canvas_state.js";
-import { SWITCH_H, VIEW_MODES } from "../src/bundles/canvas/view_mode.js";
+import { VIEW_MODES } from "../src/bundles/canvas/view_mode.js";
 import { navOf } from "../src/bundles/files/files_vm.js";
 
 // THE CANVAS PAGE'S STATE (#923): the logic `canvas.js` binds to the DOM, as pure functions. The state
@@ -240,9 +241,9 @@ test("the head: the name, its id as the tip; what the agent's view says, else it
   assert.equal(titleOf(cell("a")), "a");
   assert.equal(titleOf(cell("a", {}, { display_name: "Alpha" })), "Alpha");
   const chat = { handler_module: "ai_chat.tools" };
-  assert.deepEqual(headOf(cell("a", {}, chat)), { name: "a", tip: "", sub: "Idle", state: "", locked: false, lockTitle: "lock (refuse delete)" });
+  assert.deepEqual(headOf(cell("a", {}, chat)), { name: "a", tip: "", sub: "Idle", state: "", chat: true, locked: false, lockTitle: "lock (refuse delete)" });
   const said = { state: "asks", label: "asks you · 4 min" };
-  assert.deepEqual(headOf(cell("a", {}, { ...chat, display_name: "Alpha", delete_lock: true }), said), { name: "Alpha", tip: "a", sub: "Asks you · 4 min", state: "asks", locked: true, lockTitle: "unlock (allow delete)" });
+  assert.deepEqual(headOf(cell("a", {}, { ...chat, display_name: "Alpha", delete_lock: true }), said), { name: "Alpha", tip: "a", sub: "Asks you · 4 min", state: "asks", chat: true, locked: true, lockTitle: "unlock (allow delete)" });
   assert.equal(headOf(cell("a", {}, { handler_module: "exec_bridge.tools" })).sub, "terminal");
 });
 
@@ -292,13 +293,13 @@ test("a frame is made again when its key changes, its renderer comes or goes, or
 
 const ids = (p) => p.frames.map((f) => f.id);
 
-test("fit: the first shown cell alone, sized to the pane less the switch, with no hint and no hash", () => {
+test("fit: the first shown cell alone, sized to the pane, with no hint and no hash", () => {
   const m = model([cell("h", { hidden: true }), cell("a", { max: true, x: 50 }), cell("b")]);
   const p = planOf(m, "fit", PANE);
   assert.deepEqual(ids(p), ["a"]);
   assert.equal(p.fitId, "a");
   assert.equal(p.fullId, "a");
-  assert.deepEqual(p.frames[0].rect, { x: 0, y: SWITCH_H, width: 1000, height: 600 - SWITCH_H });
+  assert.deepEqual(p.frames[0].rect, { x: 0, y: 0, width: 1000, height: 600 });
   assert.equal(p.fit, true);
   assert.equal(p.fullView, false, "fit is not the full view, even of a maximized cell");
   assert.equal(p.frames[0].full, false);
@@ -314,7 +315,7 @@ test("fit: the picked cell; a picked agent that is no cell is drawn as a guest; 
   assert.deepEqual(ids(g), ["g"]);
   assert.equal(g.frames[0].key, "guest:g");
   assert.equal(g.frames[0].cell.has_renderer, true);
-  assert.deepEqual(g.frames[0].rect, { x: 0, y: SWITCH_H, width: 1000, height: 600 - SWITCH_H });
+  assert.deepEqual(g.frames[0].rect, { x: 0, y: 0, width: 1000, height: 600 });
   const empty = planOf(model([cell("h", { hidden: true })]), "fit", PANE);
   assert.deepEqual(ids(empty), []);
   assert.equal(empty.fitId, null);
@@ -366,7 +367,7 @@ test("col under 768px (#1288): a picked guest opens as the column, drawn as fit 
   assert.equal(g.fit, true);
   assert.equal(g.layout, "column");
   assert.equal(g.frames[0].key, "guest:g");
-  assert.deepEqual(g.frames[0].rect, { x: 0, y: SWITCH_H, width: 1000, height: 600 - SWITCH_H });
+  assert.deepEqual(g.frames[0].rect, { x: 0, y: 0, width: 1000, height: 600 });
   assert.equal(g.fullView, false);
   assert.equal(g.hash, "");
   const picked = planOf({ ...m, picked: "a" }, "col", PANE, true);
@@ -470,10 +471,16 @@ test("under 768px the sidebar opens over the column by its button (#1288), on an
   // wide, it is beside the canvas whatever the button says
   assert.equal(sideHidden(true, 1200, false), false);
   // the button: only under 768px, once mounted; pressed while open
-  assert.deepEqual(sideOverlayOf(true, 390, false), { over: true, button: { hidden: false, pressed: false } });
-  assert.deepEqual(sideOverlayOf(true, 767, true), { over: true, button: { hidden: false, pressed: true } });
-  assert.deepEqual(sideOverlayOf(false, 390, true), { over: true, button: { hidden: true, pressed: true } });
-  assert.deepEqual(sideOverlayOf(true, 768, true), { over: false, button: { hidden: true, pressed: false } });
+  assert.deepEqual(sideOverlayOf(true, 390, false), { over: true, scrim: false, button: { hidden: false, pressed: false } });
+  assert.deepEqual(sideOverlayOf(true, 767, true), { over: true, scrim: true, button: { hidden: false, pressed: true } });
+  assert.deepEqual(sideOverlayOf(false, 390, true), { over: true, scrim: false, button: { hidden: true, pressed: true } });
+  assert.deepEqual(sideOverlayOf(true, 768, true), { over: false, scrim: false, button: { hidden: true, pressed: false } });
+});
+
+test("the lists' button says how many questions are open", () => {
+  assert.equal(listsLabel(0), "kernels and agents");
+  assert.equal(listsLabel(1), "kernels and agents, 1 open question");
+  assert.equal(listsLabel(3), "kernels and agents, 3 open questions");
 });
 
 // ─── the camera ───────────────────────────────────────────────────
@@ -708,7 +715,7 @@ test("under 768px an opened file is drawn over the column, which stays under it:
   assert.equal(p.besideId, null);
   assert.equal(p.dock, null);
   assert.equal(p.fit, true);
-  assert.deepEqual(p.frames[1].rect, { x: 0, y: SWITCH_H, width: 390, height: 800 - SWITCH_H });
+  assert.deepEqual(p.frames[1].rect, { x: 0, y: 0, width: 390, height: 800 });
   assert.deepEqual(p.frames[0].key, "guest:chat", "the same frame as before the file: it is not made again");
   const back = planOf(closedOf(m), "col", pane, true);
   assert.deepEqual(back.frames.map((f) => [f.id, f.covered]), [["chat", false]]);
@@ -742,8 +749,8 @@ test("fit: a file opened from a chat stands beside it from the breakpoint on, ea
   assert.equal(wide.besideId, "f");
   assert.equal(wide.overId, null);
   assert.deepEqual(wide.frames.map((f) => f.rect), [
-    { x: 0, y: SWITCH_H, width: 384, height: 600 - SWITCH_H },
-    { x: 384, y: SWITCH_H, width: 384, height: 600 - SWITCH_H },
+    { x: 0, y: 0, width: 384, height: 600 },
+    { x: 384, y: 0, width: 384, height: 600 },
   ]);
   assert.equal(wide.frames[0].key, "guest:chat");
   assert.deepEqual(wide.frames.map((f) => [f.full, f.minimized, f.covered]), [[false, false, false], [false, false, false]]);

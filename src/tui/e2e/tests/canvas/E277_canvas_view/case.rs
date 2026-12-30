@@ -33,8 +33,7 @@ pub const ID: &str = "E277";
 const TEST: &str = "E277_canvas_view";
 
 const CANVAS: &str = "canvas_root";
-/// The strip the switch sits in, above a fit agent.
-const STRIP: f64 = 28.0;
+
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1.0
 }
@@ -59,14 +58,14 @@ async fn choose(ui: &Ui<'_>, mode: &str) -> Result<bool> {
     ui.until(10.0, || async { ui.mode_is(mode).await }).await
 }
 
-/// The wait for fit to fill the pane with frame `id` alone (less the switch's strip).
+/// The wait for fit to fill the pane with frame `id` alone.
 async fn fit_fills(ui: &Ui<'_>, id: &str) -> Result<bool> {
     ui.until(10.0, || async {
         if frames(ui).await? != id {
             return Ok(false);
         }
         let (Some(a), Some(b)) = (ui.canvas().pane().rect().await?, ui.cell(id).frame().rect().await?) else { return Ok(false) };
-        Ok((b.x - a.x).abs() < 1.0 && (b.w - a.w).abs() < 1.0 && (b.y - a.y - STRIP).abs() < 1.0 && (b.y + b.h - (a.y + a.h)).abs() < 1.0)
+        Ok((b.x - a.x).abs() < 1.0 && (b.w - a.w).abs() < 1.0 && (b.y - a.y).abs() < 1.0 && (b.y + b.h - (a.y + a.h)).abs() < 1.0)
     })
     .await
 }
@@ -76,10 +75,10 @@ async fn pane_w(ui: &Ui<'_>) -> Result<f64> {
     Ok(ui.canvas().pane().rect().await?.map_or(f64::NAN, |r| r.w))
 }
 
-/// A click on a sidebar child's show/hide control, then the wait for it to say `to`.
-async fn toggle(ui: &Ui<'_>, id: &str, to: bool) -> Result<bool> {
-    ui.sidebar().toggle(id).click().await?;
-    ui.until(10.0, || async { Ok(ui.sidebar().shown(id).await? == Some(to)) }).await
+/// A click on the lists' show/hide control, then the wait for it to say `to`.
+async fn toggle(ui: &Ui<'_>, to: bool) -> Result<bool> {
+    ui.sidebar().toggle().click().await?;
+    ui.until(10.0, || async { Ok(ui.sidebar().shown().await? == Some(to)) }).await
 }
 
 /// The relative luminance of a CSS `rgb(…)` colour (NaN when it reads none).
@@ -147,19 +146,15 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     list.click("b").await?;
     let ok = fit_fills(&ui, "b").await?;
     r.set(&format!("{tag}: 4 fit: a click on b in the agents list shows b"), ok);
-    // 5: a collapsed column refits the agent
+    // 5: the lists hidden: the agent is refitted
     let pane0 = pane_w(&ui).await?;
-    let mut ok = toggle(&ui, "kernels", false).await?;
-    ok &= fit_fills(&ui, "b").await?;
+    let mut ok = toggle(&ui, false).await? && fit_fills(&ui, "b").await?;
     let pane1 = pane_w(&ui).await?;
     ok &= pane1 > pane0 + 10.0;
-    ok &= toggle(&ui, "agents", false).await? && fit_fills(&ui, "b").await?;
-    let pane2 = pane_w(&ui).await?;
-    ok &= pane2 > pane1 + 10.0;
-    ok &= toggle(&ui, "kernels", true).await? && toggle(&ui, "agents", true).await? && fit_fills(&ui, "b").await?;
+    ok &= toggle(&ui, true).await? && fit_fills(&ui, "b").await?;
     ok &= near(pane_w(&ui).await?, pane0);
-    info.insert(format!("{tag} pane_widths"), json!([pane0, pane1, pane2]));
-    r.set(&format!("{tag}: 5 fit: hiding a column refits the agent to the wider pane; showing it gives it back"), ok);
+    info.insert(format!("{tag} pane_widths"), json!([pane0, pane1]));
+    r.set(&format!("{tag}: 5 fit: hiding the lists refits the agent to the wider pane; showing them gives it back"), ok);
     choose(&ui, "spatial").await?;
     // 9 comes with the skins on this page
     let light = skin_ok_in_fit(&ui, rig, "day", true).await?;
@@ -192,7 +187,7 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: R
     r.set(&format!("{tag}: 7 a tab narrower than 768px is forced to col, with no switch"), col && no_switch);
     info.insert(
         format!("{tag} not here"),
-        json!("checks 1, 2, 4, 5 and 8 are the wide run's: under 768px col is forced and the view switch hidden, and no sidebar is drawn (sideHidden, canvas_state.js), so there is no switch to press, no agents list row and no column to hide, and fit is never drawn"),
+        json!("checks 1, 2, 4, 5 and 8 are the wide run's: under 768px col is forced and the view switch hidden, and no sidebar is drawn (sideHidden, canvas_state.js), so there is no switch to press, no agents list row and no lists to hide, and fit is never drawn"),
     );
     Ok(())
 }

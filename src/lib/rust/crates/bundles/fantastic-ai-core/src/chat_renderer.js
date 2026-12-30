@@ -2685,7 +2685,7 @@ export function render(root, vm) {
     // what a head over this view says of the agent (`ctx.page.head`), and how the page's next key steps through its questions
     effect(() => {
       const h = vm.head.value, asks = vm.asks.value;
-      if (vm.page && typeof vm.page.head === "function") vm.page.head({ state: h.state === "idle" ? "" : h.state, label: h.label, since: asks.length ? asks[0].q.ts : 0, next: () => toAsk(vm.nextAsk(false)) });
+      if (vm.page && typeof vm.page.head === "function") vm.page.head({ state: h.state === "idle" ? "" : h.state, label: h.label, chat: true, since: asks.length ? asks[0].q.ts : 0, next: () => toAsk(vm.nextAsk(false)) });
     }),
   );
   $("asks").onclick = () => toAsk(vm.nextAsk(true));

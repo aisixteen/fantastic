@@ -14,8 +14,8 @@ Scripted (a stub vLLM model, no key), with a browser (`costs: free`).
 | | 2 | the phase that comes next is drawn: the row says done |
 | `E353_icon` (#984) | 1 | the page's head links an icon |
 | | 2 | the link, asked for by the page, answers 200 with an image type, and the browser decodes a picture from it |
-| `E353_hidden` (#1251) | 1 | the person hides the kernels part of the sidebar; the canvas says its `redraw` of the sidebar, and the page draws the sidebar anew without a reload |
-| | 2 | the kernels part is still hidden, and the agents part is shown |
+| `E353_hidden` (#1251) | 1 | the person hides the lists of the sidebar; the canvas says its `redraw` of the sidebar, and the page draws the sidebar anew without a reload |
+| | 2 | the lists are still hidden |
 | `E353_folders` (#222) | 1 | two of three folders are open in a file tree; after a reload the same two are open and the third is closed |
 | | 2 | one of the two is deleted while no page is open; the page opened again shows the other one open and no row for the deleted one |
 | | 3 | that page logs no error |

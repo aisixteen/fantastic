@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { memoryStorage } from "./testkit.js";
-import { MIN_WIDTH, REST, SidebarVM, controlsOf, mount, readWidth, widthAt, widthKey, writeWidth } from "../../../bundles/fantastic-sidebar/src/sidebar_renderer.js";
+import { MIN_WIDTH, REST, SidebarVM, mount, readWidth, widthAt, widthKey, writeWidth } from "../../../bundles/fantastic-sidebar/src/sidebar_renderer.js";
 
 // THE SIDEBAR RENDERER (#871): it mounts each child its `reflect` names as `parts`, in that order,
-// each in a part of its own, and takes them all down with it.
+// one under another, and takes them all down with it; one control hides them all.
 
 class El {
   children = [];
@@ -29,6 +29,9 @@ class El {
     this.captured = id;
   }
   parent = null;
+  get parentNode() {
+    return this.parent;
+  }
   hidden = false;
   /** An element has one place: put elsewhere it leaves the one it had, and loses the focus, as in the browser. */
   appendChild(c) {
@@ -55,164 +58,89 @@ class El {
     this.handlers[ev] = fn;
   }
 }
-const named = (el, cls) => el.children.find((c) => c.className === cls);
 const under = (el) => el.children.flatMap((c) => [c, ...under(c)]);
-/** Child `id`'s show/hide control, wherever it stands in `body`: there is one. */
-const control = (body, id) => {
-  const got = under(body).filter((e) => e.attrs["data-part"] === "show-hide" && e.attrs["data-agent"] === id);
-  assert.equal(got.length, 1, `one control for ${id}`);
+const part = (el, name) => under(el).filter((e) => e.attrs["data-part"] === name);
+/** The one control, wherever it stands in `body`. */
+const control = (body) => {
+  const got = part(body, "show-hide");
+  assert.equal(got.length, 1, "one control");
   return got[0];
 };
-/** The controls in `el`, left to right, by the child each is for. */
-const controlsIn = (el) => el.children.map((c) => c.attrs["data-agent"]);
-/** The sidebar of `parts` drawn in a body of its own: {body, row, strip, parts (each child's part), rows() (the controls in each title row)}. */
+/** The sidebar of `parts` drawn in a body of its own: {root, body, col, strip, off}. */
 const drawn = (parts, page = {}) => {
   const root = new El();
   const body = new El();
-  const off = mount({ root, body, reflect: { parts }, page: { keep: (make) => make(), mount: () => () => {}, ...page } });
-  const [row, strip] = body.children;
-  return { root, body, row, strip, off, parts: row.children, rows: () => row.children.map((p) => controlsIn(named(p, "bar"))) };
+  const off = mount({ id: "sidebar", root, body, reflect: { parts }, page: { keep: (make) => make(), mount: () => () => {}, ...page } });
+  const [col, strip] = body.children;
+  return { root, body, col, strip, off };
 };
 // the mounted module draws with this page's document
 globalThis.document = { createElement: () => new El() };
 
-test("the parts are mounted in the order the sidebar names them, and unmounted with it", () => {
+test("the children are mounted one under another in the order the sidebar names them, the last with the height left, and unmounted with it", () => {
   const mounted = [];
   const off = [];
-  const body = new El();
-  const root = new El();
-  const unmount = mount({
-    root,
-    body,
-    reflect: { parts: ["kernels", "agents"] },
-    page: { skin: "", keep: (make) => make(), mount: (id, el) => (mounted.push({ id, el }), () => off.push(id)) },
-  });
+  const s = drawn(["kernels", "agents"], { mount: (id, el) => (mounted.push({ id, el }), () => off.push(id)) });
   assert.deepEqual(mounted.map((m) => m.id), ["kernels", "agents"]);
-  assert.deepEqual(mounted.map((m) => m.el.attrs["data-agent"]), ["kernels", "agents"]);
-  const row = body.children[0];
-  assert.equal(row.children.length, 2, "one part per child, side by side in one row");
-  assert.deepEqual(row.children.map((p) => named(p, "slot")), mounted.map((m) => m.el), "each child draws in the slot of its part");
-  unmount();
+  assert.deepEqual(part(s.col, "slot"), mounted.map((m) => m.el), "each in a slot of its own, in one column");
+  assert.deepEqual(mounted.map((m) => [m.el.attrs["data-agent"], m.el.className]), [["kernels", "part"], ["agents", "part last"]]);
+  s.off();
   assert.deepEqual(off, ["kernels", "agents"]);
 });
 
 test("a reflect with no parts draws an empty column", () => {
   const body = new El();
-  mount({ root: new El(), body, reflect: {}, page: { keep: (make) => make(), mount: () => assert.fail("nothing to mount") } })();
-  assert.equal(body.children[0].children.length, 0);
-});
-
-test("each part has its own show/hide control; one part's control leaves the other as it was", () => {
-  const body = new El();
-  mount({ root: new El(), body, reflect: { parts: ["kernels", "agents"] }, page: { keep: (make) => make(), mount: () => () => {} } });
-  const [kernels, agents] = body.children[0].children;
-  assert.deepEqual([kernels.attrs["data-open"], agents.attrs["data-open"]], ["true", "true"]);
-  assert.equal(control(body, "kernels").attrs["aria-label"], "Hide kernels");
-  control(body, "kernels").handlers["click"]();
-  assert.deepEqual([kernels.attrs["data-open"], agents.attrs["data-open"]], ["false", "true"]);
-  assert.equal(control(body, "kernels").attrs["aria-label"], "Show kernels");
-  control(body, "kernels").handlers["click"]();
-  assert.equal(kernels.attrs["data-open"], "true");
-});
-
-// NO EMPTY STRIP (#1366): a hidden part takes no width; its control stands in the title row beside it.
-test("where the controls stand: a hidden part's at the left of the shown part on its right, else of the one on its left; with none shown all in the strip", () => {
-  const at = (...open) => controlsOf(["a", "b", "c"].map((id, i) => ({ id, open: open[i] })));
-  assert.deepEqual(at(true, true, true), { rows: [["a"], ["b"], ["c"]], strip: [] });
-  assert.deepEqual(at(false, true, true), { rows: [[], ["a", "b"], ["c"]], strip: [] });
-  assert.deepEqual(at(true, false, true), { rows: [["a"], [], ["b", "c"]], strip: [] });
-  assert.deepEqual(at(true, true, false), { rows: [["a"], ["c", "b"], []], strip: [] });
-  assert.deepEqual(at(false, true, false), { rows: [[], ["a", "c", "b"], []], strip: [] });
-  assert.deepEqual(at(false, false, true), { rows: [[], [], ["a", "b", "c"]], strip: [] });
-  assert.deepEqual(at(false, false, false), { rows: [[], [], []], strip: ["a", "b", "c"] });
-  assert.deepEqual(controlsOf([]), { rows: [], strip: [] });
-});
-
-test("a hidden part is not drawn, and its control moves into the title row of the part next to it, at the left; shown again it is back in its own", () => {
-  const s = drawn(["kernels", "agents"]);
-  assert.deepEqual(s.rows(), [["kernels"], ["agents"]]);
-  const kernels = control(s.body, "kernels");
-  kernels.handlers["click"]();
-  assert.deepEqual(s.rows(), [[], ["kernels", "agents"]]);
-  assert.equal(control(s.body, "kernels"), kernels, "the same button, moved");
-  assert.deepEqual([kernels.attrs["aria-label"], kernels.attrs["title"], kernels.attrs["aria-expanded"]], ["Show kernels", "Show kernels", "false"]);
-  kernels.handlers["click"]();
-  assert.deepEqual(s.rows(), [["kernels"], ["agents"]]);
-  // the last part hidden: its control goes to the one on its left, still at the left
-  control(s.body, "agents").handlers["click"]();
-  assert.deepEqual(s.rows(), [["agents", "kernels"], []]);
-  assert.deepEqual([s.row.hidden, s.strip.hidden, controlsIn(s.strip)], [false, true, []]);
-  // the style: a hidden part is taken out, it is no narrow column
-  const css = s.root.children[0].textContent;
-  assert.match(css, /\.part\[data-open="false"\][^{}]*\{display:none\}/);
-  assert.doesNotMatch(css, /\.part\[data-open="false"\][^{}]*\{[^}]*width/);
-});
-
-test("every part hidden: one strip holds the controls; the first one shown takes them into its title row", () => {
-  const s = drawn(["kernels", "agents"]);
-  control(s.body, "kernels").handlers["click"]();
-  control(s.body, "agents").handlers["click"]();
-  assert.deepEqual([s.row.hidden, s.strip.hidden, controlsIn(s.strip), s.rows()], [true, false, ["kernels", "agents"], [[], []]]);
-  control(s.body, "kernels").handlers["click"]();
-  assert.deepEqual([s.row.hidden, s.strip.hidden, controlsIn(s.strip), s.rows()], [false, true, [], [["agents", "kernels"], []]]);
-  // hidden before the page draws it again: the strip at once
-  const again = drawn(["kernels", "agents"], { keep: () => ({ hidden: { kernels: true, agents: true } }) });
-  assert.deepEqual([again.row.hidden, again.strip.hidden, controlsIn(again.strip)], [true, false, ["kernels", "agents"]]);
-  // a sidebar with no parts has no strip
-  assert.equal(drawn([]).strip.hidden, true);
-});
-
-test("the control pressed with the keyboard keeps the focus where it moves, so the same key shows the part again", () => {
-  const s = drawn(["kernels", "agents"]);
-  const kernels = control(s.body, "kernels");
-  kernels.focus();
-  kernels.handlers["click"]();
-  assert.deepEqual(s.rows(), [[], ["kernels", "agents"]]);
-  assert.equal(s.body.activeElement, kernels);
-  kernels.handlers["click"]();
-  assert.equal(s.body.activeElement, kernels);
-  // the other control, focused, is not robbed of it
-  const agents = control(s.body, "agents");
-  agents.focus();
-  kernels.handlers["click"]();
-  assert.equal(s.body.activeElement, agents);
-});
-
-test("the line after a part is drawn only where a shown part follows it", () => {
-  const s = drawn(["kernels", "agents"]);
-  const lines = () => s.parts.map((p) => p.attrs["data-line"]);
-  assert.deepEqual(lines(), ["true", "false"]);
-  control(s.body, "agents").handlers["click"]();
-  assert.deepEqual(lines(), ["false", "false"]);
-});
-
-// THE VIEW-MODEL (#1100): `SidebarVM` with no DOM: every part shows, and each toggles alone.
-test("the view-model: every part shows at first; a toggle hides one part and shows it again", () => {
-  const vm = new SidebarVM({ parts: ["kernels", "agents"] });
-  assert.deepEqual(vm.shown.value, [{ id: "kernels", open: true }, { id: "agents", open: true }]);
-  vm.toggle("agents");
-  assert.deepEqual(vm.shown.value, [{ id: "kernels", open: true }, { id: "agents", open: false }]);
-  vm.toggle("agents");
-  assert.deepEqual(vm.hidden.value, {});
-  assert.deepEqual(new SidebarVM({}).shown.value, [], "no parts named: none");
-});
-
-// THE STATE (#1251): the parts the person hid are the page's model, kept across a remount.
-test("a part hidden before a remount is still hidden after it", () => {
-  let kept;
-  const page = { keep: (make) => (kept ??= make()), mount: () => () => {} };
-  const first = new El();
-  const off = mount({ root: new El(), body: first, reflect: { parts: ["kernels", "agents"] }, page });
-  control(first, "kernels").handlers["click"]();
+  const off = mount({ root: new El(), body, reflect: {}, page: { keep: (make) => make(), mount: () => assert.fail("nothing to mount") } });
+  assert.deepEqual(part(body, "slot"), []);
   off();
-  const again = new El();
-  mount({ root: new El(), body: again, reflect: { parts: ["kernels", "agents"] }, page });
-  const [kernels, agents] = again.children[0].children;
-  assert.deepEqual([kernels.attrs["data-open"], agents.attrs["data-open"]], ["false", "true"]);
-  assert.deepEqual(kept, { hidden: { kernels: true } });
 });
 
-// THE WIDTH (#1364): the last part's edge is dragged; the browser keeps the width.
+test("one control hides the lists and shows them again; hidden, it stands alone in a narrow strip", () => {
+  const s = drawn(["kernels", "agents"]);
+  const tog = control(s.body);
+  const at = () => [s.col.hidden, s.strip.hidden, tog.parent === s.strip, tog.attrs["aria-label"], tog.attrs["title"], tog.attrs["aria-expanded"]];
+  assert.deepEqual(at(), [false, true, false, "Hide the lists", "Hide the lists", "true"]);
+  tog.handlers["click"]();
+  assert.deepEqual(at(), [true, false, true, "Show the lists", "Show the lists", "false"]);
+  assert.equal(control(s.body), tog, "the same button, moved");
+  assert.equal(part(s.col, "slot").length, 2, "the children stay mounted");
+  tog.handlers["click"]();
+  assert.deepEqual(at(), [false, true, false, "Hide the lists", "Hide the lists", "true"]);
+});
+
+test("the control pressed with the keyboard keeps the focus where it moves, so the same key shows the lists again", () => {
+  const s = drawn(["kernels", "agents"]);
+  const tog = control(s.body);
+  tog.focus();
+  tog.handlers["click"]();
+  assert.equal(s.body.activeElement, tog);
+  tog.handlers["click"]();
+  assert.equal(s.body.activeElement, tog);
+});
+
+// THE VIEW-MODEL (#1100): `SidebarVM` with no DOM
+test("the view-model: the lists show at first; a toggle hides them, another shows them", () => {
+  const vm = new SidebarVM();
+  assert.equal(vm.hidden.value, false);
+  vm.toggle();
+  assert.equal(vm.hidden.value, true);
+  vm.toggle();
+  assert.equal(vm.hidden.value, false);
+});
+
+// THE STATE (#1251): whether the person hid the lists is the page's model, kept across a remount.
+test("lists hidden before a remount are still hidden after it", () => {
+  let kept;
+  const page = { keep: (make) => (kept ??= make()) };
+  const first = drawn(["kernels", "agents"], page);
+  control(first.body).handlers["click"]();
+  first.off();
+  const again = drawn(["kernels", "agents"], page);
+  assert.deepEqual([again.col.hidden, again.strip.hidden], [true, false]);
+  assert.deepEqual(kept, { hidden: true });
+});
+
+// THE WIDTH (#1364): the column's edge is dragged; the browser keeps the width.
 test("a drag stays between the least width and what the page leaves; the default is all a 768px page gives", () => {
   assert.equal(widthAt(400.4, 1400), 400, "whole pixels");
   assert.equal(widthAt(20, 1400), MIN_WIDTH);
@@ -239,7 +167,7 @@ test("the width is kept under the sidebar's own key; nonsense, no store or one t
 
 test("the view-model: a drag widens at once and is kept when it ends; the next one starts with it", () => {
   const store = memoryStorage();
-  const vm = new SidebarVM({ parts: ["kernels", "agents"], store, id: "sidebar" });
+  const vm = new SidebarVM({ store, id: "sidebar" });
   assert.equal(vm.width.value, null, "the default");
   vm.widened();
   assert.equal(readWidth(store, "sidebar"), null, "a press with no drag keeps nothing");
@@ -250,19 +178,14 @@ test("the view-model: a drag widens at once and is kept when it ends; the next o
   assert.equal(new SidebarVM({ store, id: "sidebar" }).width.value, 450);
 });
 
-test("the edge of the last part, dragged, draws the new width and keeps it for the next page", () => {
+test("the edge of the column, dragged, draws the new width and keeps it for the next page", () => {
   globalThis.localStorage = memoryStorage();
   globalThis.innerWidth = 1400;
-  const draw = () => {
-    const body = new El();
-    mount({ id: "sidebar", root: new El(), body, reflect: { parts: ["kernels", "agents"] }, page: { keep: (make) => make(), mount: () => () => {} } });
-    return body.children[0];
-  };
+  const draw = () => drawn(["kernels", "agents"]).col;
   const row = draw();
-  const [kernels, agents] = row.children;
-  assert.equal(named(kernels, "edge"), undefined, "only the column's own edge");
-  const edge = named(agents, "edge");
-  assert.equal(edge.attrs["data-part"], "side-edge");
+  const edges = part(row, "side-edge");
+  assert.equal(edges.length, 1);
+  const [edge] = edges;
   assert.deepEqual(row.style.props, {}, "the default width is the style's");
   edge.handlers["pointermove"]({ clientX: 900 });
   assert.deepEqual(row.style.props, {}, "a pointer that only passes drags nothing");

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_MODE, cameraAfterCol, fitSelect, guestKey, pickedAfterDelete, SWITCH_H, effectiveMode, fitRect, fitTarget, modeKey, readMode, selectedBy, writeMode } from "../src/bundles/canvas/view_mode.js";
+import { DEFAULT_MODE, cameraAfterCol, fitSelect, guestKey, pickedAfterDelete, effectiveMode, fitRect, fitTarget, modeKey, readMode, selectedBy, writeMode } from "../src/bundles/canvas/view_mode.js";
 
 // THE VIEW SWITCH `fit | col | spatial` (#905): fit by default; the browser keeps the choice;
 // portrait width forces col; fit shows the selected agent, the first one at the start.
@@ -26,10 +26,10 @@ test("fit is the default, with no memory or a store that fails", () => {
   assert.doesNotThrow(() => writeMode(broken, "c", "col"));
 });
 
-test("fit fills the pane less the switch's strip, and refits when the pane changes", () => {
-  assert.deepEqual(fitRect(900, 700), { x: 0, y: SWITCH_H, width: 900, height: 700 - SWITCH_H });
-  assert.deepEqual(fitRect(1200, 700), { x: 0, y: SWITCH_H, width: 1200, height: 700 - SWITCH_H }, "a column hidden: the wider pane");
-  assert.deepEqual(fitRect(0, 10), { x: 0, y: SWITCH_H, width: 0, height: 0 }, "never negative");
+test("fit fills the pane, and refits when the pane changes", () => {
+  assert.deepEqual(fitRect(900, 700), { x: 0, y: 0, width: 900, height: 700 });
+  assert.deepEqual(fitRect(1200, 700), { x: 0, y: 0, width: 1200, height: 700 }, "a column hidden: the wider pane");
+  assert.deepEqual(fitRect(-5, -1), { x: 0, y: 0, width: 0, height: 0 }, "never negative");
 });
 
 test("fit shows the first agent at the start, then the one the list selects", () => {

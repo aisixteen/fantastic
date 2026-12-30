@@ -1,6 +1,6 @@
 import { FANTASTIC_DEBUG } from "../../debug.js";
 import { drawFrameHead, frameHtml } from "./cell_frame.js";
-import { faceIn } from "./cell_face.js";
+import { faceIn, icon } from "../../client/face.js";
 import { canGlide, cellAt, chosenDrawn, drawFar, emptyText, glideAlong, mountLight, onChoose, oncePressed, scrollIsCamera, seeThrough } from "./canvas_light.js";
 import { addHere } from "./add_here.js";
 import { onNextQuestion } from "./next_question.js";
@@ -9,8 +9,8 @@ import { PROGRAMS_ARGV, codingOf, openActionPopup, withCoding } from "./action_p
 import { onMac } from "./viewer.js";
 import { CELL_MENU, closeIntent } from "./cell_menu.js";
 import { trackDrag } from "./frame_controls.js";
-import { SIDEBAR_TOPIC, VIEW_MODES, effectiveMode, fitSelect } from "./view_mode.js";
-import { DROP_SLOT, cellsCame, hostOpenOf, openedBar, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf, wentWith } from "./canvas_state.js";
+import { MODE_NAMES, SIDEBAR_TOPIC, VIEW_MODES, effectiveMode, fitSelect } from "./view_mode.js";
+import { DROP_SLOT, cellsCame, hostOpenOf, openedBar, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, namedBy, pressedOf, remade, sideHidden, listsLabel, sideOverlayOf, titleOf, wentWith } from "./canvas_state.js";
 import { CanvasVM } from "./canvas_vm.js";
 import { mountFileHistory } from "./opened_file.js";
 import { createDocking } from "./dock_page.js";
@@ -48,6 +48,7 @@ export const PARTS = [
   "view-switch",
   "view:",
   "side-open",
+  "side-scrim",
   "full-hint",
   "frame",
   "cell-menu",
@@ -96,7 +97,7 @@ export async function mountCanvas(o) {
   world.dataset["part"] = "world";
   const light = mountLight(canvas);
   canvas.append(emptyText(vm), world);
-  // THE SWITCH `fit | col | spatial` (#905), beside the sidebar's show/hide controls (the same strip): one button a mode
+  // THE SWITCH `fit | col | spatial` (#905), over the pane's upper right corner: one button a mode
   const switchEl = document.createElement("div");
   switchEl.className = "view-switch";
   switchEl.dataset["part"] = "view-switch";
@@ -108,7 +109,7 @@ export async function mountCanvas(o) {
     b.type = "button";
     b.dataset["mode"] = mode;
     b.dataset["part"] = `view:${mode}`;
-    b.textContent = mode;
+    b.textContent = MODE_NAMES[mode];
     b.addEventListener("click", () => vm.setMode(mode));
     switchBtns.set(mode, b);
     switchEl.appendChild(b);
@@ -123,10 +124,16 @@ export async function mountCanvas(o) {
   // THE PAGE: the sidebar (kernels | agents) beside the canvas, which takes what is left
   const page = document.createElement("div");
   page.id = "page";
+  page.classList.toggle("lists", LISTS);
   const side = document.createElement("div");
   side.id = "side";
   side.hidden = true;
-  page.append(side, canvas);
+  // the lists opened over a phone's page: a press beside them closes them
+  const scrim = document.createElement("div");
+  scrim.id = "scrim";
+  scrim.dataset["part"] = "side-scrim";
+  scrim.addEventListener("click", () => vm.toggleSide());
+  page.append(side, scrim, canvas);
   mount.appendChild(page);
   // the label of an agent viewed full: "<name> · press Esc to return to the canvas"
   const fullHint = document.createElement("div");
@@ -186,8 +193,13 @@ export async function mountCanvas(o) {
   sideBtn.type = "button";
   sideBtn.className = "side-open";
   sideBtn.dataset["part"] = "side-open";
-  sideBtn.textContent = "lists";
-  sideBtn.setAttribute("aria-label", "kernels and agents");
+  sideBtn.innerHTML = `${icon("list")}<i hidden></i>`;
+  effect(() => {
+    const n = vm.asking.value;
+    sideBtn.lastElementChild.hidden = n === 0;
+    sideBtn.lastElementChild.textContent = String(n);
+    sideBtn.setAttribute("aria-label", listsLabel(n));
+  });
   sideBtn.addEventListener("click", () => vm.toggleSide());
   canvas.appendChild(sideBtn);
   const showSide = () => {
@@ -196,6 +208,7 @@ export async function mountCanvas(o) {
     const o = sideOverlayOf(sideMounted, width, open);
     side.hidden = sideHidden(sideMounted, width, open);
     side.classList.toggle("over", o.over);
+    scrim.hidden = !o.scrim;
     sideBtn.hidden = o.button.hidden;
     sideBtn.setAttribute("aria-expanded", String(o.button.pressed));
   };
@@ -465,12 +478,14 @@ export async function mountCanvas(o) {
     if (id !== null) vm.select(id);
     // the list said `ready`: it is told the agent fit shows
     else if (!remote && from !== null && msg?.type === "ready") vm.listReady(from), dock.tell();
+    vm.listAsks(msg, remote);
   });
-  const drawHead = (el, c) => drawFrameHead(el, c, renderers.heads.peek().get(c.id));
+  const drawHead = (el, c) => drawFrameHead(el, namedBy(c, renderers.agents.peek().get(c.id)), renderers.heads.peek().get(c.id));
   const drawChosen = chosenDrawn({ frames, vm, light, boxOf, heads: renderers.heads });
   // a view said something of its agent (`ctx.page.head`): the heads over it say it
   effect(() => {
     renderers.heads.value;
+    renderers.agents.value;
     untracked(() => {
       for (const f of frames.values()) drawHead(f.el, f.cell);
     });
@@ -535,9 +550,8 @@ export async function mountCanvas(o) {
       openCellMenu(id, e.clientX, e.clientY);
     });
     const body = el.querySelector(".frame-body");
-    // the frame's head says who the agent is: its view draws none of its own (`:host([data-host-head])`), but where
-    // the frame's head is not drawn (fit)
-    body.toggleAttribute("data-host-head", !vm.plan.peek().fit);
+    // the frame's head says who the agent is: its view draws none of its own (`:host([data-host-head])`)
+    body.toggleAttribute("data-host-head", true);
     // a guest (no cell here) is mounted under its own key: the page may hold that agent already (the sidebar)
     const f = { el, body, cell, key, unreg: dock.register(cell, el) };
     frames.set(id, f);
@@ -632,7 +646,6 @@ export async function mountCanvas(o) {
       f.el.classList.toggle("minimized", v.minimized);
       f.el.classList.toggle("full", v.full);
       for (const [part, on] of pressedOf(v)) f.el.querySelector(`:scope > .frame-head [data-part="${part}"]`)?.setAttribute("aria-pressed", String(on));
-      f.body.toggleAttribute("data-host-head", !plan.fit);
       // the opened file beside the chat (#1374)
       f.el.classList.toggle("beside", v.id === plan.besideId);
       // what the opened file is drawn over stays mounted under it, unseen

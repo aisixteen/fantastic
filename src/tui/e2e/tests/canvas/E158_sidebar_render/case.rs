@@ -3,8 +3,8 @@
 //!
 //! Why whole product: the agents list is drawn by its renderer in the real page and read through the semantic driver, with two AI chats on a scripted model.
 //!
-//! The page opens in the fit layout `kernels | agents | canvas`; the agents list is the middle
-//! column. Parts 1 to 6 drive the list (its switches, filter, the agent and file rows, a row
+//! The page opens in fit, its lists beside the canvas; the agents list is under the kernels
+//! line. Parts 1 to 6 drive the list (its switches, filter, the agent and file rows, a row
 //! click that opens its view on the canvas); part 8 (#714) drives two AI chats over a scripted
 //! model (the parity OpenAI chat stub, no GPU) through the design's agent states on their real
 //! paths, and checks each chat row's badge in the list.
@@ -92,28 +92,6 @@ pub fn responder(req: &Value) -> (String, Plan) {
     ("ok".to_string(), Plan::default())
 }
 
-fn starts(v: &Value, p: &str) -> bool {
-    v.as_str().is_some_and(|s| s.starts_with(p))
-}
-
-fn words(v: &Value) -> Vec<&str> {
-    v.as_str().unwrap_or("").split_whitespace().collect()
-}
-
-/// The outline round the tile: a plain 1.5px ring 3px outside it, in the state's colour.
-fn ringed(x: &Value, colour: &str) -> bool {
-    truthy(x) && {
-        let gl = words(&x["gl"]);
-        gl.contains(&"ol")
-            && !gl.contains(&"ray")
-            && !gl.contains(&"dash")
-            && x["ol_bg"] == x["tok"][colour]
-            && x["ol_img"] == "none"
-            && x["ol_inset"] == "-3px -3px"
-            && x["ol_pad"] == "1.5px"
-    }
-}
-
 fn look(x: &Value, kind: &str, glyph: &str, bg: &str, fg: &str, sub: &str) -> bool {
     truthy(x)
         && x["kind"] == kind
@@ -122,9 +100,8 @@ fn look(x: &Value, kind: &str, glyph: &str, bg: &str, fg: &str, sub: &str) -> bo
         && x["bg"] == x["tok"][bg]
         && x["fg"] == x["tok"][fg]
         && x["sub"] == sub
-        && x["ring"].as_str().is_some_and(|r| x["tok"]["raised"].as_str().is_some_and(|t| r.starts_with(t)))
+        && x["ring"].as_str().is_some_and(|r| x["tok"]["cell"].as_str().is_some_and(|t| r.starts_with(t)))
         && x["face"] == "none"
-        && ringed(x, bg)
 }
 
 /// The spawned call's answer, or the error that ended it.
@@ -234,22 +211,12 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String
     r.set(&format!("{tag}: 8b Working: the spinner, the word thinking"), p8.state(A, "active", Some("thinking"), 20.0).await?);
     let x = p8.now("thinking", info).await?;
     r.set(
-        &format!("{tag}: 8b2 the spinner is the accent ring that spins (no glyph)"),
+        &format!("{tag}: 8b2 the spinner is the working colour's ring that spins (no glyph)"),
         truthy(&x)
             && x["glyph"] == ""
             && x["anim"] == "spin"
-            && x["border"].as_str().zip(x["tok"]["accent"].as_str()).is_some_and(|(b, a)| b.ends_with(a))
-            && x["ring"].as_str().zip(x["tok"]["raised"].as_str()).is_some_and(|(b, a)| b.starts_with(a)),
-    );
-    let gl = words(&x["gl"]);
-    r.set(
-        &format!("{tag}: 8b3 Working's outline: a ray running round the tile (accent over the faint line)"),
-        truthy(&x)
-            && gl.len() >= 2
-            && gl[gl.len() - 2..] == ["ol", "ray"]
-            && x["ol_anim"] == "ray"
-            && starts(&x["ol_img"], "conic-gradient")
-            && x["ol_img"].as_str().zip(x["tok"]["accent"].as_str()).is_some_and(|(i, a)| i.contains(a)),
+            && x["border"].as_str().zip(x["tok"]["info"].as_str()).is_some_and(|(b, a)| b.ends_with(a))
+            && x["ring"].as_str().zip(x["tok"]["cell"].as_str()).is_some_and(|(b, a)| b.starts_with(a)),
     );
     let second = spawn_send(port, "S_AGAIN");
     r.set(&format!("{tag}: 8c Working: a message sent while a pass runs leaves the tile Working (read by the next pass)"), p8.state(A, "active", None, 20.0).await?);
@@ -424,9 +391,9 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String,
     // the page opens in fit (#905): a row's view is a cell of the free canvas, which a person picks with the view switch
     canvas.set_view_mode("spatial").await?;
     r.set(&format!("{tag}: 1a2 beside the canvas: the column does not cover it"), canvas.present().await? && !canvas.full_view().await?);
-    let parts = [list.has_title().await?, list.has_filter().await?, !list.files_on().await?];
+    let parts = [list.has_filter().await?, !list.files_on().await?];
     info.insert("parts".into(), json!(parts));
-    r.set(&format!("{tag}: 1b title, filter, the Files switch (off)"), parts.iter().all(|p| *p));
+    r.set(&format!("{tag}: 1b the filter, the Files switch (off)"), parts.iter().all(|p| *p));
     r.set(&format!("{tag}: 1c the Waiting for you box is hidden while nothing asks"), !list.waiting_shown().await?);
 
     // the list opens compact (each top-level agent heads a group with its subtree); Full shows the whole kernel tree
@@ -620,33 +587,28 @@ async fn resized(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, V
     Ok(())
 }
 
-/// Part 13 (#1366): the keyboard hides the kernels part and shows it again. Its control keeps the focus where it then
-/// stands, at the left of the agents' title row, so the same key does both; hidden, the part takes no width.
+/// Part 13 (#1366): the keyboard hides the lists and shows them again. Their control keeps the focus in the strip it
+/// then stands in, so the same key does both.
 async fn by_key(pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
     let ui = Ui::new(pg);
     let sidebar = ui.sidebar();
-    let (kernels, agents) = (sidebar.toggle("kernels"), sidebar.toggle("agents"));
-    let (slot, pane) = (ui.at(&[Q::of("kernels", "slot")]), ui.canvas().pane());
-    // the kernels part is shown or not, with the focus on its control
+    let (tog, slot, pane) = (sidebar.toggle(), sidebar.slot("agents"), ui.canvas().pane());
+    // the lists are shown or not, with the focus on their control
     let turned = |on: bool| {
-        let (sidebar, kernels) = (&sidebar, &kernels);
-        async move { Ok::<_, fantastic_e2e::Error>(sidebar.shown("kernels").await? == Some(on) && kernels.eval("(e) => e === focused()").await?.as_bool() == Some(true)) }
+        let (sidebar, tog, slot) = (&sidebar, &tog, &slot);
+        async move { Ok::<_, fantastic_e2e::Error>(sidebar.shown().await? == Some(on) && slot.shown().await? == on && tog.eval("(e) => e === focused()").await?.as_bool() == Some(true)) }
     };
-    let wide = || async { Ok::<_, fantastic_e2e::Error>([slot.rect().await?.map_or(-1.0, |b| b.w.round()), pane.rect().await?.map_or(-1.0, |b| b.w.round())]) };
+    let wide = || async { Ok::<_, fantastic_e2e::Error>(pane.rect().await?.map_or(-1.0, |b| b.w.round())) };
     let first = wide().await?;
-    kernels.focus().await?;
+    tog.focus().await?;
     pg.enter().await?;
-    let hid = pg.until_fn(10.0, || async { Ok(turned(false).await? && wide().await?[0] == 0.0) }).await?;
-    let hidden = wide().await?;
-    let (k, a, name) = (kernels.rect().await?, agents.rect().await?, kernels.attr("aria-label").await?);
+    let hid = pg.until_fn(10.0, || async { Ok(turned(false).await? && wide().await? > first) }).await?;
+    let (hidden, name) = (wide().await?, tog.attr("aria-label").await?);
     info.insert("by_key: hidden".into(), json!({"first": first, "hidden": hidden, "control": name}));
-    let beside = matches!((k, a), (Some(k), Some(a)) if k.x.round() == 0.0 && k.w > 0.0 && (k.x + k.w - a.x).abs() <= 1.0 && k.y == a.y);
-    // the part's width and the line after it
-    let freed = first[0] > 0.0 && (hidden[1] - first[1] - first[0] - 1.0).abs() <= 1.0;
-    r.set(&format!("{tag}: 13a Enter on the kernels' control hides the part: it takes no width, and the control stands at the left of the agents' title row with the focus"), hid && freed && beside && name.as_deref() == Some("Show kernels"));
+    r.set(&format!("{tag}: 13a Enter on their control hides the lists: the canvas is wider, and the control has the focus"), hid && name.as_deref() == Some("Show the lists"));
     pg.enter().await?;
     let back = pg.until_fn(10.0, || async { Ok(turned(true).await? && wide().await? == first) }).await?;
-    r.set(&format!("{tag}: 13b Enter again shows it as it was"), back);
+    r.set(&format!("{tag}: 13b Enter again shows them as they were"), back);
     Ok(())
 }
 
@@ -778,7 +740,7 @@ async fn narrow(pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: 
     let in_column = ui.at(&[Q::of("agents", "slot"), Q::part("agents-list")]);
     r.set(
         &format!("{tag}: 1a the agents column is not drawn under 768px: the page draws col, no sidebar"),
-        col && !in_column.shown().await? && !ui.sidebar().toggle("agents").shown().await?,
+        col && !in_column.shown().await? && !ui.sidebar().toggle().shown().await?,
     );
     let tree = TREE_CELL.0;
     let tree_list = ui.at(&[Q::of(tree, "leaf"), Q::part("agents-list")]);
@@ -993,10 +955,9 @@ mod tests {
     #[test]
     fn a_look_wants_every_part_of_the_design() {
         let x = json!({"kind": "done", "glyph": "\u{2713}", "shown": true, "bg": "rgb(1)", "fg": "rgb(2)", "sub": "done",
-            "ring": "rgb(9) 0px 0px 0px 2px", "face": "none", "gl": "gl ol", "ol_bg": "rgb(1)", "ol_img": "none", "ol_inset": "-3px -3px", "ol_pad": "1.5px",
-            "tok": {"ok": "rgb(1)", "ok_on": "rgb(2)", "raised": "rgb(9)"}});
+            "ring": "rgb(9) 0px 0px 0px 2px", "face": "none",
+            "tok": {"ok": "rgb(1)", "ok_on": "rgb(2)", "cell": "rgb(9)"}});
         assert!(look(&x, "done", "\u{2713}", "ok", "ok_on", "done"));
         assert!(!look(&x, "failed", "\u{2713}", "ok", "ok_on", "done"));
-        assert!(!ringed(&json!({"gl": "gl ol ray"}), "ok"));
     }
 }

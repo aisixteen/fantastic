@@ -1,7 +1,7 @@
 // A CELL'S FRAME ON THE CANVAS (#1366): its markup, and its head and far card drawn from what the page knows of the
 // agent (`headOf`, canvas_state.js). The page (canvas.js) binds the controls.
 
-import { faceHtml, icon, put } from "./cell_face.js";
+import { faceHtml, icon, put } from "../../client/face.js";
 import { headOf } from "./canvas_state.js";
 
 /** The parts this draws (a keyed part is its name and a colon). */
@@ -35,8 +35,8 @@ export const frameHtml = () => `
 export function drawFrameHead(el, c, said) {
   const h = headOf(c, said);
   const part = (name) => el.querySelector(`:scope > [data-part="${name}"], :scope > .frame-head [data-part="${name}"]`);
-  const key = `${c.id} ${c.handler_module} ${h.state} ${h.locked}`;
-  const face = faceHtml(c.id, c.handler_module, h.state);
+  const key = `${c.id} ${c.handler_module} ${h.state} ${h.locked} ${h.chat}`;
+  const face = faceHtml(c.id, c.handler_module, h.state, h.chat);
   put(part("frame-face"), key, face);
   put(part("far-card"), key, `${face}<b></b><small class="${h.state}"></small>`);
   put(part("lock"), key, icon(h.locked ? "lock" : "unlock"));
@@ -48,6 +48,7 @@ export function drawFrameHead(el, c, said) {
   line.textContent = farLine.textContent = h.sub;
   line.className = h.state;
   el.classList.toggle("locked", h.locked);
+  el.classList.toggle("chat", h.chat);
   const lock = part("lock");
   lock.classList.toggle("locked", h.locked);
   lock.title = h.lockTitle;

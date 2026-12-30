@@ -1,6 +1,6 @@
 import { ViewModel, batch, computed, signal, untracked } from "../../client/vm.js";
 import { frameControls } from "./frame_controls.js";
-import { SIDEBAR_TOPIC, SWITCH_H, effectiveMode, isMode, readMode, writeMode } from "./view_mode.js";
+import { SIDEBAR_TOPIC, effectiveMode, isMode, readMode, writeMode } from "./view_mode.js";
 import { layoutFor } from "./layout.js";
 import {
   EMPTY,
@@ -44,9 +44,10 @@ import { zoomAbout } from "../files/drag.js";
 //              toLeaf (the column a pick goes to: {id, n}),
 //              lists (whether this canvas has the lists beside it; without them it is the free canvas alone)
 //   outputs    shownMode, narrow (under 768px), plan (what is drawn: `planOf`), switchState, terminal,
+//              asking (the questions open to the person, as the agents list counts them),
 //              viewed (the agent the page shows), opened (the file opened and what was before it, #1374),
 //              at (the chosen cell while it is shown), far (the cells are cards), empty (nothing is on the canvas)
-//   commands   took(state), heard(event), select(id), remove(id), setMode(mode), resized(...), toggleSide(),
+//   commands   took(state), heard(event), select(id), remove(id), setMode(mode), resized(...), toggleSide(), listAsks(msg, remote),
 //              wheel(deltaY, at), zoomTick(centre), panTo(ox, oy), scrolled(x, y), glideTick(p), choose(id), added(id), reveal(r), moveTo(id),
 //              view(id, focus), open(item, make, how), openPath(target, make), openAmong(path, make), back(), readerOf(dir, presets), escape(popupOpen, typing), listReady(from), whenList(), toast(text), and the
 //              frame controls (`controls`: move, lock, hide, show, min, max, delete)
@@ -73,6 +74,7 @@ export class CanvasVM extends ViewModel {
   toasts = signal([]);
   remount = signal(null);
   sideOpen = signal(false);
+  asking = signal(0);
   chosen = signal(null);
   glide = signal(null);
   toLeaf = signal(null);
@@ -80,7 +82,7 @@ export class CanvasVM extends ViewModel {
   chosenMode = computed(() => (this.lists ? this.mode.value : "spatial"));
   shownMode = computed(() => effectiveMode(this.chosenMode.value, this.width.value));
   narrow = computed(() => layoutFor(this.width.value) === "column");
-  plan = computed(() => planOf({ ...this.model.value, docked: this.docked.value }, this.shownMode.value, this.pane.value, this.narrow.value, this.lists ? SWITCH_H : 0));
+  plan = computed(() => planOf({ ...this.model.value, docked: this.docked.value }, this.shownMode.value, this.pane.value, this.narrow.value));
   switchState = computed(() => switchOf(this.chosenMode.value, this.width.value, this.lists));
   terminal = computed(() => this.model.value.terminal);
   viewed = computed(() => viewedOf(this.model.value, this.plan.value.fitId, this.canvas));
@@ -209,6 +211,11 @@ export class CanvasVM extends ViewModel {
   /** The lists' button under 768px (#1288): the lists open over the column, or close. */
   toggleSide() {
     this.sideOpen.value = this.narrow.value && !this.sideOpen.value;
+  }
+
+  /** The agents list of this page (not another tab's, `remote`) says how many questions are open (`asks {count}`). */
+  listAsks(msg, remote) {
+    if (!remote && msg?.type === "asks") this.asking.value = msg.count;
   }
 
   /** Delete `id`'s agent (Shift+✕, the head's menu): a locked one is said, not sent. */

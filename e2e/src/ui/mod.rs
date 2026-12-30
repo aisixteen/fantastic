@@ -48,6 +48,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "view-switch",
             "view:",
             "side-open",
+            "side-scrim",
             "full-hint",
             "frame",
             "cell-menu",
@@ -1861,14 +1862,6 @@ impl<'p> AgentsList<'p> {
         ])
     }
 
-    /// Whether the list has its title.
-    ///
-    /// # Errors
-    /// The page's.
-    pub async fn has_title(&self) -> crate::Result<bool> {
-        self.ui.at(&[Q::part("title")]).present().await
-    }
-
     /// Whether the list has its filter box.
     ///
     /// # Errors
@@ -2038,6 +2031,20 @@ impl<'p> KernelsList<'p> {
         Ok(strings(&v))
     }
 
+    /// Unfold the connected kernels: a press on this kernel's line, when they are folded.
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn unfold(&self) -> crate::Result<()> {
+        let here = self
+            .ui
+            .at(&[Q::part("kernels-list"), Q::part("kernel:here")]);
+        if here.attr("aria-expanded").await?.as_deref() == Some("false") {
+            here.click().await?;
+        }
+        Ok(())
+    }
+
     /// Click kernel `key`'s row.
     ///
     /// # Errors
@@ -2050,17 +2057,23 @@ impl<'p> KernelsList<'p> {
     }
 }
 
-/// THE SIDEBAR (`sidebar_renderer.js`): a show/hide control per child.
+/// THE SIDEBAR (`sidebar_renderer.js`): the page's lists in one column, and the one control that hides and shows them.
 #[derive(Clone, Copy)]
 pub struct Sidebar<'p> {
     ui: Ui<'p>,
 }
 
 impl<'p> Sidebar<'p> {
-    /// Child `id`'s show/hide control.
+    /// The control that hides the lists and shows them again.
     #[must_use]
-    pub fn toggle(&self, id: &str) -> Part<'p> {
-        self.ui.at(&[Q::of(id, "show-hide")])
+    pub fn toggle(&self) -> Part<'p> {
+        self.ui.at(&[Q::part("show-hide")])
+    }
+
+    /// The slot child `id`'s list is drawn in.
+    #[must_use]
+    pub fn slot(&self, id: &str) -> Part<'p> {
+        self.ui.at(&[Q::of(id, "slot")])
     }
 
     /// The column's edge, dragged to resize it (#1364).
@@ -2069,30 +2082,30 @@ impl<'p> Sidebar<'p> {
         self.ui.at(&[Q::part("side-edge")])
     }
 
-    /// Whether child `id` is shown; `None` when it has no control.
+    /// Whether the lists are shown; `None` when there is no control.
     ///
     /// # Errors
     /// The page's.
-    pub async fn shown(&self, id: &str) -> crate::Result<Option<bool>> {
+    pub async fn shown(&self) -> crate::Result<Option<bool>> {
         Ok(self
-            .toggle(id)
+            .toggle()
             .attr("aria-expanded")
             .await?
             .map(|v| v == "true"))
     }
 
-    /// Show or hide child `id` with its control, then wait for it to say so.
+    /// Show or hide the lists with their control, then wait for it to say so.
     ///
     /// # Errors
     /// As [`Part::click`], or it did not turn in [`ACT_S`].
-    pub async fn set_shown(&self, id: &str, on: bool) -> crate::Result<()> {
-        if self.shown(id).await? == Some(on) {
+    pub async fn set_shown(&self, on: bool) -> crate::Result<()> {
+        if self.shown().await? == Some(on) {
             return Ok(());
         }
-        self.toggle(id).click().await?;
+        self.toggle().click().await?;
         self.ui
-            .expect(&format!("sidebar.set_shown({id}, {on})"), ACT_S, || async {
-                Ok(self.shown(id).await? == Some(on))
+            .expect(&format!("sidebar.set_shown({on})"), ACT_S, || async {
+                Ok(self.shown().await? == Some(on))
             })
             .await
     }

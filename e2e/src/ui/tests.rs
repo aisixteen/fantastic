@@ -58,7 +58,7 @@ fn every_path_the_driver_builds_is_semantic() {
         ],
         vec![Q::part("agents-list"), Q::keyed("file")],
         vec![Q::part("kernels-list"), Q::keyed("kernel")],
-        vec![Q::of("agents", "show-hide")],
+        vec![Q::of("agents", "slot")],
     ];
     for p in paths {
         let arr: Vec<String> = serde_json::from_str(&pg_free(&p)).expect("a JSON array");

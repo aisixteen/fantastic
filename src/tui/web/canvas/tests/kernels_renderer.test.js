@@ -10,18 +10,21 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 test("the rows: this kernel first and marked, then each connected kernel by short guid", () => {
   const rows = plain(api.kernelRows([{ guid: "99aabbccdd", via: "ws" }, { guid: "abcdef123456", name: "demo", here: true }, { guid: "" }, {}, null]));
   assert.equal(rows.length, 2, "a row with no guid is no kernel");
-  assert.deepEqual([rows[0]["here"], rows[0]["mark"], rows[0]["name"]], [true, "de", "demo"]);
-  assert.deepEqual([rows[1]["here"], rows[1]["mark"], rows[1]["name"], rows[1]["guid"], rows[1]["via"]], [false, "99", "99aabb", "99aabbccdd", "ws"]);
-  assert.equal(plain(api.kernelRows([{ guid: "ab", name: "launch-week", here: true }]))[0]["mark"], "lw", "a name of several words: its initials");
+  assert.deepEqual([rows[0]["here"], rows[0]["name"]], [true, "demo"]);
+  assert.deepEqual([rows[1]["here"], rows[1]["name"], rows[1]["guid"], rows[1]["via"]], [false, "99aabb", "99aabbccdd", "ws"]);
   assert.deepEqual(plain(api.kernelRows(undefined)), [], "no list: no rows");
 });
 
-// THE DECLARED VIEW, MOUNTED (#871): the module the bundle serves, in a fake DOM — one button per
-// kernel, this kernel first; read again on `tree_changed`, so a kernel that stopped answering (gone
+// THE DECLARED VIEW, MOUNTED (#871): the module the bundle serves, in a fake DOM — this
+// kernel's line, the connected ones under it once it is pressed; read again on `tree_changed`, so a kernel that stopped answering (gone
 // from the agent's list) leaves the rail; a click on a connected kernel says `select_kernel`.
 class El {
   children = [];
   attrs = {};
+  get tagName() {
+    return this.tag.toUpperCase();
+  }
+  insertAdjacentHTML() {}
   dataset = {};
   className = "";
   type = "";
@@ -71,14 +74,14 @@ function mounted(first, later) {
     id: "kernels",
     root,
     body,
-    page: { skin: "" },
+    page: { skin: "", keep: (make) => make() },
     reflect: { kernels: first },
     // each read answers the next list, or the last one again
     agent: { reflect: () => ({ kernels: reads.length > 1 ? reads.shift() : reads[0] }), on: (fn) => ((ear = fn), () => off++) },
     // each post kept as plain data
     bus: { post: (topic, msg) => posts.push([topic, JSON.parse(JSON.stringify(msg))]) },
   });
-  const tiles = () => strip.children.map((b) => ({ part: b.dataset["part"], here: b.className.includes("here"), text: b.textContent, label: b.attrs["aria-label"] }));
+  const tiles = () => strip.children.map((b) => ({ part: b.dataset["part"], here: b.className.includes("here"), text: b.textContent, label: b.attrs["aria-label"], button: b.tag === "button" }));
   const fire = (ev) => ear(ev);
   return { tiles, strip, posts, fire, unmount, offs: () => off };
 }
@@ -87,17 +90,18 @@ const settle = () => new Promise((r) => setImmediate(r));
 const HERE = { guid: "abcdef123456", name: "demo", here: true };
 const PEER = { guid: "99aabbccdd", via: "ws" };
 
-test("the declared view: this kernel alone is one tile, marked, and says nothing when clicked", async () => {
+test("the declared view: this kernel alone is one line and no button", async () => {
   const v = mounted([HERE], [[HERE]]);
   await settle();
-  assert.deepEqual(v.tiles(), [{ part: "kernel:here", here: true, text: "dedemo", label: "demo" }]);
-  v.strip.children[0].handlers["click"]?.();
-  assert.deepEqual(v.posts, [], "this kernel is no kernel to switch to");
+  assert.deepEqual(v.tiles(), [{ part: "kernel:here", here: true, text: "demothis computer", label: undefined, button: false }]);
+  assert.deepEqual(v.strip.children[0].handlers, {}, "nothing to unfold, no kernel to switch to");
 });
 
-test("the declared view: a connected kernel is a tile; once it stops answering a tree_changed drops it", async () => {
+test("the declared view: the line counts the connected kernels and unfolds them; once one stops answering a tree_changed drops it", async () => {
   const v = mounted([HERE, PEER], [[HERE, PEER], [HERE]]);
   await settle();
+  assert.deepEqual(v.tiles().map((t) => [t.part, t.text, t.button]), [["kernel:here", "demothis computer, 1 more", true]]);
+  v.strip.children[0].handlers["click"]();
   assert.deepEqual(v.tiles().map((t) => [t.part, t.here]), [["kernel:here", true], ["kernel:99aabbccdd", false]]);
   assert.equal(v.tiles()[1].label, "Kernel 99aabb via ws");
   v.strip.children[1].handlers["click"]();
@@ -107,17 +111,25 @@ test("the declared view: a connected kernel is a tile; once it stops answering a
   assert.equal(v.tiles().length, 2, "another event reads nothing again");
   v.fire({ type: "tree_changed" });
   await settle();
-  assert.deepEqual(v.tiles().map((t) => t.part), ["kernel:here"], "the kernel that went away is gone from the rail");
+  assert.deepEqual(v.tiles().map((t) => t.part), ["kernel:here"], "the kernel that went away is gone from the list");
   v.unmount();
   assert.equal(v.offs(), 1, "unmounted: it listens no more");
 });
 
-test("the declared view: a read with no list keeps the rail it has", async () => {
+test("the declared view: a read with no list keeps the one it has", async () => {
   const v = mounted([HERE, PEER], []);
   await settle();
+  v.strip.children[0].handlers["click"]();
   v.fire({ type: "tree_changed" });
   await settle();
   assert.equal(v.tiles().length, 2);
+});
+
+test("unfolded before a remount, unfolded after it", () => {
+  const kept = { open: false };
+  const of = () => new api.KernelsVM({ agent: fakeAgent(fakeKernel({}), "kernels"), bus: { post() {} }, id: "kernels", kernels: [HERE, PEER], kept });
+  of().toggle();
+  assert.equal(of().open.value, true);
 });
 
 // THE VIEW-MODEL (#1100): `KernelsVM` with no DOM: the list it starts with, read again on

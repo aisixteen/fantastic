@@ -69,6 +69,7 @@ export const SKIN_SCHEMA = [
   { path: "color.syntax.punct", type: "color", note: "punctuation in the previewer and editor" },
   { path: "color.tree.fantastic", type: "color", opaque: true, note: "the .fantastic folder in the file tree (via tint)" },
   { path: "color.surface.cell", type: "color", note: "a cell's plate, where its gradient ends" },
+  { path: "color.surface.sheet", type: "color", note: "the pane the lists stand beside, and the row of what it shows" },
   { path: "color.surface.cell-lit", type: "color", note: "a cell's plate, where its gradient begins" },
   { path: "color.surface.bezel", type: "color", note: "a cell's bezel" },
   { path: "color.surface.bezel-flat", type: "color", note: "the mobile bezel" },

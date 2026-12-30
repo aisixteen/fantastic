@@ -4,7 +4,7 @@
 // `canvas.js` reads its inputs off the page, calls these and binds what they return.
 
 import { exactLine } from "./action_popup.js";
-import { sublineOf } from "./cell_face.js";
+import { sublineOf } from "../../client/face.js";
 import { MOBILE_MAX_WIDTH, layoutFor, ordered } from "./layout.js";
 import { SWITCH_H, VIEW_MODES, cameraAfterCol, effectiveMode, fitRect, fitTarget, guestKey } from "./view_mode.js";
 import { nameOf } from "../files/paths.js";
@@ -230,6 +230,13 @@ export function escapes(m, mode, popupOpen, typing) {
 /** A cell's title: its display name, else its id. */
 export const titleOf = (c) => (c.display_name !== "" ? c.display_name : c.id);
 
+/** Cell `c` with the name and the kind its agent says of itself (`r`, its reflect): a guest is no cell of this canvas, so
+ *  its record here holds neither. */
+export function namedBy(c, r) {
+  if (c.handler_module !== "" || r === undefined) return c;
+  return { ...c, display_name: r.display_name, handler_module: r.handler_module };
+}
+
 /** What a frame's head shows: the name (its tip is the id when they differ), the line under it, how the agent does
  *  (`said`: what its view says of itself, `ctx.page.head`) and the lock. */
 export function headOf(c, said = undefined) {
@@ -240,6 +247,7 @@ export function headOf(c, said = undefined) {
     tip: title === c.id ? "" : c.id,
     sub: sublineOf(c.handler_module, said),
     state: said?.state ?? "",
+    chat: said?.chat === true || c.handler_module === "ai_chat.tools",
     locked,
     lockTitle: locked ? "unlock (allow delete)" : "lock (refuse delete)",
   };
@@ -249,14 +257,14 @@ export function headOf(c, said = undefined) {
  *  its id alone. */
 export function leafHead(maps, id, said) {
   const c = maps.map((m) => m.get(id)).find((x) => x !== undefined);
-  return c === undefined ? { name: id, sub: "", state: "", handler: "" } : { ...headOf(c, said), handler: c.handler_module };
+  return c === undefined ? { name: id, sub: "", state: "", chat: false, handler: "" } : { ...headOf(c, said), handler: c.handler_module };
 }
 
 /** Whether a press on the "add here" button adds: its second one (`detail`, two taps as on the bare canvas), or one by
  *  the keyboard (0). */
 export const addsAt = (detail) => detail === 0 || detail === 2;
 
-/** Where the column view starts: under the view switch where the page has lists, else (#1366) at the top. */
+/** Where the column view starts: under the view switch (`SWITCH_H`) where the page has lists, else (#1366) at the top. */
 export const columnsTop = (lists) => (lists ? SWITCH_H : 0);
 
 /** An agent the list selected that is no cell of this canvas: drawn in fit, and under 768px in col as the column (#1288). */
@@ -289,8 +297,8 @@ export const pressedOf = (v) => [
   ["max", v.full],
 ];
 
-/** The drawing of `m` in `mode`, the pane `pane` px, under the view switch's `strip` (0: no switch). */
-export function planOf(m, mode, pane, narrow = false, strip = SWITCH_H) {
+/** The drawing of `m` in `mode`, the pane `pane` px. The view switch lies over the end of a filling view's head. */
+export function planOf(m, mode, pane, narrow = false) {
   const ids = ordered(m.order, m.cells.keys());
   const cell = (id) => m.cells.get(id);
   // a docked cell is drawn by its group (#1099), never as a frame of its own
@@ -330,7 +338,7 @@ export function planOf(m, mode, pane, narrow = false, strip = SWITCH_H) {
     const p = cell(id).place;
     free[id] = { x: p.x, y: p.y, width: p.w, height: p.h };
   }
-  if (fitId !== null) free[fitId] = fitRect(pane.width, pane.height, strip);
+  if (fitId !== null) free[fitId] = fitRect(pane.width, pane.height);
   // the two share the pane's width in halves: the chat the left one, the file the right one
   if (besideId !== null) {
     const all = free[fitId];
@@ -338,7 +346,7 @@ export function planOf(m, mode, pane, narrow = false, strip = SWITCH_H) {
     free[fitId] = { ...all, width: left };
     free[besideId] = { ...all, x: all.x + left, width: all.width - left };
   }
-  if (overId !== null) free[overId] = fitRect(pane.width, pane.height, strip);
+  if (overId !== null) free[overId] = fitRect(pane.width, pane.height);
   const mins = new Set(shown.filter((id) => cell(id).place.min));
   const rects = free;
   // the opened file's frame is the last one: on top of what it is drawn over
@@ -387,11 +395,15 @@ export const sideHidden = (mounted, width, open = false) => !mounted || (layoutF
 
 /** THE SIDEBAR UNDER 768PX (#1288): the page draws it over the column (`over`), opened and closed by its own
  *  button (shown only there, once the sidebar is mounted, `pressed` while it is open), so its lists stay
- *  reachable at any width, on any pointer, while the canvas stays edge to edge. */
+ *  reachable at any width, on any pointer, while the canvas stays edge to edge. While they are open what is beside
+ *  them is covered (`scrim`): a press there closes them. */
 export function sideOverlayOf(mounted, width, open) {
   const over = layoutFor(width) === "column";
-  return { over, button: { hidden: !mounted || !over, pressed: over && open } };
+  return { over, scrim: mounted && over && open, button: { hidden: !mounted || !over, pressed: over && open } };
 }
+
+/** What the lists' button is called, with `n` questions open to the person. */
+export const listsLabel = (n) => (n === 0 ? "kernels and agents" : `kernels and agents, ${n} open ${n === 1 ? "question" : "questions"}`);
 
 // ─── the camera ───────────────────────────────────────────────────
 

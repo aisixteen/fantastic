@@ -551,6 +551,14 @@ export default {
           "alpha": 0.42
         }
       },
+      "sheet": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [1.0, 1.0, 1.0],
+          "hex": "#ffffff",
+          "alpha": 0.08
+        }
+      },
       "cell-lit": {
         "$value": {
           "colorSpace": "srgb",

@@ -15,8 +15,11 @@ import { layoutFor } from "./layout.js";
 export const VIEW_MODES = ["fit", "col", "spatial"];
 export const DEFAULT_MODE = "fit";
 
-/** The strip at the canvas's top the switch sits in (as tall as the sidebar's show/hide controls). */
-export const SWITCH_H = 28;
+/** What the switch calls each. */
+export const MODE_NAMES = { fit: "One", col: "Columns", spatial: "Free" };
+
+/** The strip the columns leave at the canvas's top for the switch (under 768px: the lists' button). */
+export const SWITCH_H = 58;
 
 /** The page-bus topic the agents list talks to its host on. */
 export const SIDEBAR_TOPIC = "sidebar";
@@ -48,9 +51,9 @@ export function writeMode(store, canvas, mode) {
 /** The mode a tab `width` px wide draws: portrait width forces `col`. */
 export const effectiveMode = (chosen, width) => (layoutFor(width) === "column" ? "col" : chosen);
 
-/** The box fit gives the selected agent: the pane less the switch's strip (`strip`: 0 with no switch). */
-export function fitRect(width, height, strip = SWITCH_H) {
-  return { x: 0, y: strip, width: Math.max(0, width), height: Math.max(0, height - strip) };
+/** The box fit gives the selected agent: the pane, whole (the switch lies over the end of its head). */
+export function fitRect(width, height) {
+  return { x: 0, y: 0, width: Math.max(0, width), height: Math.max(0, height) };
 }
 
 /** The agent a `sidebar` bus message selects (null: it selects none). */

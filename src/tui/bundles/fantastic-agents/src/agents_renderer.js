@@ -1,4 +1,5 @@
 import { ViewModel, batch, computed, signal, untracked, view } from "@fantastic/client/vm.js";
+import { FACE_CSS, faceHtml, faceSvg, icon, iconSvg, kindOf } from "@fantastic/client/face.js";
 
 // THE AGENT LIST'S RENDERER (`agents.tools`): the agent tree with each chat's state, what waits for
 // the person, and the project's files. ONE served file (`export function mount(ctx)`): its DOM lives
@@ -8,12 +9,14 @@ import { ViewModel, batch, computed, signal, untracked, view } from "@fantastic/
 // the person and hold open, #1260),
 // `list`, `watch_path` and `unwatch_path` (the project's files). It hears its own agent's events
 // and talks to its host on the page bus, topic `sidebar`: `select {id}`,
-// `open_file`/`open_dir {path}`, `ready`, `state {state}` out; `restore {state, to?}`,
+// `open_file`/`open_dir {path}`, `ready`, `state {state}`, `asks {count}` (the open questions) out; `restore {state, to?}`,
 // `groups {marks}` and `show_dir {path, to?}` (a folder shown among the files, #1374) in. `render` draws it; its handlers call the view-model's commands.
 // THE HOLDERS' COUNTS (#1002): each exec agent in the tree shows its live jobs on its row ("2 jobs"),
 // each scheduler its schedules and the next one's time; the page's leg reads them from the holder
 // itself (`ctx.page.jobs` = the exec agent's `status`, `ctx.page.schedules` = the scheduler's `list`)
 // and reads again on the holder's own events (`ctx.page.watch`), never on a timer.
+
+var CHEV = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5"/></svg>';
 
 // THE MOTIONS of the list, in ms: a row that came, its badge popping, its twisty turned open or shut. Each is a
 // class of the row and the keyframes of the same name (`motions` below).
@@ -21,104 +24,100 @@ var MOVES = { "m-in": 200, "m-pop": 320, "m-turn": 140, "m-shut": 140 };
 
 var STYLE = `
 *{box-sizing:border-box}
-:host{display:block;height:100%;container-type:inline-size}
-.view{height:100%;margin:0}
-.view{display:flex;flex-direction:column;min-height:0;overflow:hidden;background:transparent;color:var(--fc-color-text-primary);font:13px/1.45 var(--fc-font-family-sans)}
+:host{display:block;height:100%}
+.view{height:100%;margin:0;background:transparent;color:var(--fc-color-text-primary);font:14px/1.45 var(--fc-font-family-sans)}
 button{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent;padding:0;text-align:left}
-button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent-base);outline-offset:1px}
+button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent-base);outline-offset:-2px}
 .hov:hover{background:var(--fc-color-surface-hover)}
-.head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;height:32px;padding:0 10px 0 12px}
-.head h1{margin:0;font:600 11px/1 var(--fc-font-family-mono);letter-spacing:.5px;text-transform:uppercase;color:var(--fc-color-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* a host that draws the cell's own title bar mounts the view with data-host-head */
-:host([data-host-head]) .head{display:none}
-:host([data-host-head]) .split{border-top:0}
-.split{flex:1 1 0;min-height:0;display:flex;border-top:1px solid var(--fc-color-line-button)}
-.agents{flex:1 1 0;min-width:0;display:flex;flex-direction:column;padding:12px 8px 8px;gap:14px}
-.wait{flex:none;display:flex;flex-direction:column;gap:2px;padding:8px 4px 4px;border-radius:var(--fc-radius-panel);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
+/* --end: what the list leaves free at its right side; the row of what the page shows runs through it to the pane */
+.agents{--end:14px;height:100%;min-width:0;display:flex;flex-direction:column;gap:10px;padding-top:8px}
+.agents>:not(.scroll):not(.pins){margin-right:var(--end)}
+.fl{flex:none;display:flex;align-items:center;gap:8px;height:38px;padding:0 12px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-button);color:var(--fc-color-text-muted)}
+.fl:focus-within{box-shadow:0 0 0 2px var(--fc-color-accent-base)}
+.fl svg{flex:none}
+.fl input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:0;background:transparent;font:inherit;color:var(--fc-color-text-primary)}
+.fl input::placeholder{color:var(--fc-color-text-muted);opacity:1}
+/* one line for each open question; many of them scroll */
+.wait{flex:none;display:grid;gap:4px;max-height:148px;overflow-y:auto;scrollbar-width:none;border-radius:var(--fc-radius-control)}
 .wait[hidden]{display:none}
-.wait{margin:0 4px}
-.wait h2{display:flex;align-items:center;gap:8px;margin:0;padding:0 8px 4px;font:600 11px/1.4 var(--fc-font-family-mono);letter-spacing:.5px;text-transform:uppercase;color:var(--fc-color-status-warn)}
-.pill{display:grid;place-items:center;font:700 11px/1 var(--fc-font-family-sans);min-width:18px;height:18px;padding:0 5px;border-radius:var(--fc-radius-pill);text-align:center;background:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on)}
-.w{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;padding:5px 8px;border-radius:var(--fc-radius-card)}
-.w .gl{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:var(--fc-radius-control);background:var(--fc-color-surface-raised);color:var(--fc-color-text-muted)}
-.w .gl .face{width:16px}
-.w .who{display:flex;flex-direction:column;flex:1;min-width:0}
-.w .who b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.w .who span{font-size:12px;color:var(--fc-color-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.w .age{flex:none;font:500 11px/1 var(--fc-font-family-mono);color:var(--fc-color-status-warn)}
-.tools{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:0 4px}
-.sws{flex:none;margin-left:auto;display:flex;align-items:center;gap:10px}
-.fl{flex:1 1 180px;min-width:0;display:flex;align-items:center;gap:7px;height:32px;padding:0 10px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);box-shadow:inset 0 0 0 1px var(--fc-color-line-button);color:var(--fc-color-text-subtle)}
-.fl:focus-within{box-shadow:inset 0 0 0 1px var(--fc-color-line-selected)}
-.tools input{flex:1;min-width:0;height:28px;padding:0;border:0;outline:0;background:transparent;font:inherit;font-size:12px;color:var(--fc-color-text-primary)}
-.tools input:focus-visible{outline:0}
-.sw{flex:none;display:flex;flex-direction:row-reverse;align-items:center;gap:7px;font-size:12px;color:var(--fc-color-text-muted)}
-.sw i{position:relative;display:block;width:30px;height:18px;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-well);box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
-.sw i::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--fc-color-text-subtle)}
-.sw[aria-checked="true"] i{background:var(--fc-color-accent-base)}
-.sw[aria-checked="true"] i::after{transform:translateX(12px);background:var(--fc-color-accent-on)}
-/* the knob slides once a person moved it: a state the list starts with is there at once */
-.sw.moved i{transition:background-color 160ms var(--fc-easing-standard)}
-.sw.moved i::after{transition:transform 160ms var(--fc-easing-standard),background-color 160ms var(--fc-easing-standard)}
-.scroll{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
-.tree{display:flex;flex-direction:column;gap:1px}
-.r{position:relative;display:flex;align-items:center;border-radius:var(--fc-radius-card)}
+.w{display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 12px 0 8px;border-radius:var(--fc-radius-control);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line);color:var(--fc-color-status-warn-text);font-size:13px}
+.w:hover{box-shadow:inset 0 0 0 1px var(--fc-color-status-warn)}
+.w i{flex:none;width:17px;height:17px;border-radius:50%;font:750 12px/17px var(--fc-font-family-sans);text-align:center;background:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on)}
+.w b{flex:0 1 auto;font-weight:650;color:var(--fc-color-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.w span{flex:1 0 auto}
+.scroll{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;margin:-8px 0;padding:18px 0}
+.tree{display:flex;flex-direction:column}
+.r{position:relative;display:flex;align-items:stretch}
+.r .main{flex:1;min-width:0;display:flex;align-items:center;gap:11px;min-height:64px;margin-right:var(--end);padding:9px 40px 9px 10px;border-radius:var(--fc-radius-panel)}
+.r .main:active .gl{transform:scale(.94)}
+.r .gl{--fs:40px;position:relative;flex:none;display:block;width:var(--fs);height:var(--fs)}
+.two{display:grid;flex:1;min-width:0;line-height:1.32}
+.name{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line{display:flex;align-items:baseline;gap:8px;min-width:0}
+.sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:1px;font-size:12.5px;line-height:1.36;color:var(--fc-color-text-muted);overflow-wrap:anywhere}
+.sub em{display:inline-block;margin-right:4px;font-style:normal;font-weight:650}
+.sub em::first-letter{text-transform:uppercase}
+.sub em.ask,.line .asks{color:var(--fc-color-status-warn-text)}
+.sub em.active{color:var(--fc-color-status-info)}
+.sub em.failed{color:var(--fc-color-status-error-text)}
+.line small{flex:0 1 auto;min-width:0;font-size:12px;color:var(--fc-color-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line .cnt{flex:none;color:var(--fc-color-accent-text)}
+.r.t .main{min-height:36px;padding-block:3px;gap:10px}
+.r.t .gl{--fs:26px}
+.r.t .name{flex:0 1 auto;font-weight:550}
+/* what the page shows: a plain row in a cell of the canvas and on a phone; beside the pane it is one piece with it */
+.r.sel .main{background:var(--fc-color-surface-selected)}
+@media (min-width:768px){
+:host(:not([data-host-head])) .tree .r.sel{--c:18px;z-index:1}
+:host(:not([data-host-head])) .tree .r.sel .main{margin-right:0;padding-right:calc(40px + var(--end));border-radius:var(--fc-radius-panel) 0 0 var(--fc-radius-panel);background:var(--fc-color-surface-sheet)}
+:host(:not([data-host-head])) .tree .r.sel::before,:host(:not([data-host-head])) .tree .r.sel::after{content:"";position:absolute;right:0;width:var(--c);height:var(--c);pointer-events:none}
+:host(:not([data-host-head])) .tree .r.sel::before{top:calc(-1*var(--c));background:radial-gradient(circle at 0 0,transparent calc(var(--c) - .5px),var(--fc-color-surface-sheet) var(--c))}
+:host(:not([data-host-head])) .tree .r.sel::after{bottom:calc(-1*var(--c));background:radial-gradient(circle at 0 100%,transparent calc(var(--c) - .5px),var(--fc-color-surface-sheet) var(--c))}
+}
+.tw{flex:none;display:grid;place-items:center;border-radius:var(--fc-radius-chip);color:var(--fc-color-text-muted)}
 .tw svg{display:block}
 .tw.open svg{transform:rotate(90deg)}
-.r .tw{flex:none;display:grid;place-items:center;width:18px;height:28px;border-radius:var(--fc-radius-chip);color:var(--fc-color-text-subtle)}
-.r .tw.none{visibility:hidden}
-.r .main{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 8px 4px 4px;border-radius:var(--fc-radius-card)}
-.r .gl{position:relative;flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted)}
-.r .gl svg{display:block}
-.r .gl.ai{background:var(--fc-color-surface-selected)}
-.face{display:block;width:18px;height:auto}
-.r .two{display:flex;flex-direction:column;min-width:0;flex:1}
-.r .name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.r .name.top{font-weight:600}
-.r .name.tool{flex:0 1 auto}
-.r .line{display:flex;align-items:center;gap:6px;min-width:0}
-.r .tag{flex:none;font:10px/15px var(--fc-font-family-mono);padding:0 5px;border-radius:var(--fc-radius-chip);color:var(--fc-color-text-muted);background:var(--fc-color-surface-well)}
-.r .age{flex:none;font:500 11px/1 var(--fc-font-family-mono);color:var(--fc-color-status-warn)}
-.r .cnt{flex:none;font:10px/15px var(--fc-font-family-mono);color:var(--fc-color-accent-base);white-space:nowrap}
-.r.f .name{color:var(--fc-color-text-muted)}
-.r.f.d .name{font-weight:500;color:var(--fc-color-text-primary)}
-.r .sub{font-size:12px;line-height:1.3;color:var(--fc-color-text-subtle);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.r .asks{flex:none;font:500 11px/1 var(--fc-font-family-mono);color:var(--fc-color-status-warn)}
-.sub.ask{color:var(--fc-color-status-warn)}
-.sub.failed{color:var(--fc-color-status-error)}
-.sub.done{color:var(--fc-color-status-ok)}
-.pins{flex:none;display:flex;flex-direction:column;gap:1px;padding-top:6px;border-top:1px solid var(--fc-color-line-button);max-height:45%;overflow-y:auto}
-.pins[hidden]{display:none}
-.badge{position:absolute;right:-4px;bottom:-4px;display:none;place-items:center;box-sizing:border-box;width:13px;height:13px;border-radius:50%;font:700 9px/1 var(--fc-font-family-sans);box-shadow:0 0 0 2px var(--fc-color-surface-raised)}
+.r.a .tw{position:absolute;right:calc(var(--end) + 6px);top:50%;width:28px;height:28px;margin-top:-14px}
+.r.a .tw.none{display:none}
+.badge{position:absolute;right:-5px;bottom:-4px;display:none;place-items:center;box-sizing:border-box;width:17px;height:17px;border-radius:50%;font:750 11px/1 var(--fc-font-family-sans);box-shadow:0 0 0 2.5px var(--fc-color-surface-cell)}
 .badge.ask{display:grid;background:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on)}
 .badge.failed{display:grid;background:var(--fc-color-status-error);color:var(--fc-color-accent-on)}
 .badge.done{display:grid;background:var(--fc-color-status-ok);color:var(--fc-color-status-ok-on)}
 .badge.paused{display:grid;background:var(--fc-color-text-subtle);color:var(--fc-color-accent-on)}
-.badge.active{display:grid;border:2px solid var(--fc-color-accent-base);border-top-color:transparent;background:var(--fc-color-surface-raised);animation:spin 1100ms linear infinite;animation-delay:var(--sd,0ms)}
-.r .gl.paused .face{filter:grayscale(1) opacity(.6)}
-/* the outline round a chat's tile, one per state (none at rest): a 1.5px ring 3px outside the
-   tile; Working's is a ray running round it */
-.r .gl.ol::before{content:"";position:absolute;inset:-3px;border-radius:calc(var(--fc-radius-card) + 3px);padding:1.5px;background:var(--olc);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
-.r .gl.ol.ray::before{background:conic-gradient(from var(--ray),var(--fc-color-line-selected) 0 62%,var(--fc-color-accent-base) 86%,var(--fc-color-line-selected) 100%);animation:ray 1.6s linear infinite;animation-delay:var(--rd,0ms)}
-.r .gl.active{--olc:var(--fc-color-accent-base)}
-.r .gl.ask{--olc:var(--fc-color-status-warn)}
-.r .gl.failed{--olc:var(--fc-color-status-error)}
-.r .gl.paused{--olc:var(--fc-color-text-subtle)}
-.r .gl.done{--olc:var(--fc-color-status-ok)}
-.r.t .main{min-height:34px;padding:2px 8px 2px 4px}
-.r.t .gl{width:24px;height:24px;border-radius:var(--fc-radius-control)}
-.r.sel,.r.sel .main{background:var(--fc-color-surface-selected);box-shadow:inset 0 0 0 1px var(--fc-color-line-selected)}
-.r.f .main{min-height:26px;gap:7px;padding:1px 8px 1px 2px}
-.r.f .gl{width:14px;height:14px;background:transparent;border-radius:0}
-.r.f .name{font:12px/1.3 var(--fc-font-family-mono)}
-.r.f .tw{height:26px}
+.badge.active{display:grid;border:2px solid var(--fc-color-status-info);border-top-color:transparent;background:var(--fc-color-surface-cell);animation:spin 1100ms linear infinite;animation-delay:var(--sd,0ms)}
+.gl>svg{display:block;width:100%;height:100%}
+.gl.paused>svg{filter:grayscale(1) opacity(.6)}
+/* the project's files */
+.pins{flex:none;max-height:40%;overflow-y:auto;scrollbar-width:none}
+.pins[hidden]{display:none}
+.r.f{align-items:center;margin-right:var(--end);border-radius:var(--fc-radius-control)}
+.r.f .main{gap:8px;min-height:28px;margin:0;padding:3px 8px 3px 4px;border-radius:var(--fc-radius-control);font:13px/1.5 var(--fc-font-family-mono)}
+.r.f .gl{--fs:15px;color:var(--fc-color-text-muted)}
+.r.f .gl svg{display:block;width:15px;height:15px}
+.r.f .name{font-weight:400}
+.r.f .tw{width:20px;height:28px}
+.r.f .tw.none{visibility:hidden}
 .gd{position:absolute;top:0;bottom:0;width:1px;background:var(--fc-color-line-button);pointer-events:none}
-.go{flex:none;display:none;place-items:center;width:22px;height:22px;margin-right:4px;border-radius:var(--fc-radius-chip);color:var(--fc-color-text-subtle);font-size:12px}
+.go{flex:none;display:none;place-items:center;width:26px;height:26px;margin-right:4px;border-radius:var(--fc-radius-chip);color:var(--fc-color-text-muted);font-size:13px}
 .r:hover .go,.r:focus-within .go,.r.sel .go{display:grid}
-.note{padding:4px 8px;font-size:12px;color:var(--fc-color-text-subtle)}
-.note.err{color:var(--fc-color-status-error)}
+.note{padding:4px 10px;font-size:13px;color:var(--fc-color-text-muted)}
+.note.err{color:var(--fc-color-status-error-text)}
+/* the switches under the list */
+.under{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--fc-color-text-muted)}
+.under button{display:flex;align-items:center;border-radius:var(--fc-radius-control)}
+.under button:hover{background:var(--fc-color-surface-hover);color:var(--fc-color-text-primary)}
+.fold{gap:6px;padding:5px 10px}
+.fold[aria-checked="true"] svg{transform:rotate(90deg)}
+.sw{gap:8px;padding:4px 6px}
+.sw i{position:relative;display:block;flex:none;width:32px;height:19px;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-well);box-shadow:inset 0 0 0 1px var(--fc-color-text-faint)}
+.sw i::after{content:"";position:absolute;top:3px;left:3px;width:13px;height:13px;border-radius:50%;background:var(--fc-color-text-muted)}
+.sw[aria-checked="true"] i{background:var(--fc-color-accent-base);box-shadow:none}
+.sw[aria-checked="true"] i::after{transform:translateX(13px);background:var(--fc-color-accent-on)}
+/* the knob slides once a person moved it: a state the list starts with is there at once */
+.sw.moved i{transition:background-color 160ms var(--fc-easing-standard)}
+.sw.moved i::after{transition:transform 160ms var(--fc-easing-standard),background-color 160ms var(--fc-easing-standard)}
+.fold.moved svg{transition:transform 160ms var(--fc-easing-standard)}
 @keyframes spin{to{transform:rotate(360deg)}}
-@keyframes ray{to{--ray:360deg}}
 /* a row slides from the side, never up or down: the scroll place is read from the rows' tops (rebuilt) */
 .m-in{animation:m-in ${MOVES["m-in"]}ms var(--fc-easing-standard);animation-delay:var(--m-in,0ms)}
 .m-pop .badge{animation:m-pop ${MOVES["m-pop"]}ms var(--fc-easing-standard);animation-delay:var(--m-pop,0ms)}
@@ -128,51 +127,36 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 @keyframes m-pop{from{opacity:0;transform:scale(.4)}60%{opacity:1;transform:scale(1.25)}}
 @keyframes m-turn{from{transform:rotate(0)}}
 @keyframes m-shut{from{transform:rotate(90deg)}}
-@media (pointer:coarse){@container (max-width:520px){
-.view{position:relative}
-:host([data-host-head]) .head{display:flex}
-.head{height:56px;padding:0 128px 0 16px}
-.head h1{font:600 18px/1.3 var(--fc-font-family-sans);letter-spacing:-.01em;text-transform:none}
-.split{flex-direction:column}
-.agents{padding:12px 12px 0;gap:12px}
-.wait{border-radius:12px}
-.w{min-height:46px;gap:10px}
-.w .who span{font-size:13px}
+/* a cell of the canvas has a border of its own round the list */
+:host([data-host-head]) .agents{--end:0px;padding:4px 12px 10px}
+/* under a finger every target is as tall as one */
+@media (max-width:767px){
 .fl{height:44px}
-.tools input{height:40px;font-size:16px}
-.sw{min-height:44px}
-.r .tw{width:22px;height:44px}
-.r .main{min-height:44px;gap:11px}
-.r .gl{width:30px;height:30px}
-.r .sub{font-size:13px}
-.r.f .main{min-height:34px}
-.r.f .tw{height:34px}
-.r.f .name{font-size:13px}
-.go{display:grid;width:34px;height:34px}
-.pins{margin:0 -12px;padding:6px 12px 14px}
-}}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after,.r .gl.ol.ray::before{animation:none!important;transition:none!important}}
+.fl input{font-size:16px}
+.w{height:42px}
+.r.t .main,.r.f .main{min-height:44px}
+.r.a .tw{width:44px;height:44px;margin-top:-22px;right:calc(var(--end) - 2px)}
+.r.f .tw{width:28px;height:44px}
+.go{display:grid;width:40px;height:40px}
+.under button{min-height:40px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 `;
 
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A row
 // stands for an agent (`data-agent`) or a file (`file:<path>`); a row is selected by `aria-selected`.
 // A row's fold twisty is `row.fold` (it says `aria-expanded`); a row of the Waiting for you box is
 // `waiting.row`, standing for the agent that asks (`data-agent`). An agent row's picture is in `row-face`.
-var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-face", "row-word", "in-group", "row.fold", "waiting.row"];
+var PARTS = ["agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-face", "row-word", "in-group", "row.fold", "waiting.row"];
 var MARKUP = `
-<header class="head"><h1 id="ttl" data-part="title">Agents</h1></header>
-<div class="split">
 <nav class="agents" aria-label="Agents" data-part="agents-list">
+<label class="fl"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="filter" data-part="filter" type="search" placeholder="Find agents and files" aria-label="Find agents and files"></label>
 <section class="wait" id="wait" data-part="waiting" aria-label="Waiting for you" hidden></section>
-<div class="tools">
-<label class="fl"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="filter" data-part="filter" type="search" placeholder="Filter agents and files" aria-label="Filter agents and files" autocomplete="off"></label>
-<span class="sws"><button class="sw" id="sw" data-part="files-switch" type="button" role="switch" aria-checked="false" aria-label="Show files in the tree"><i></i>Files</button>
-<button class="sw" id="full" data-part="full-switch" type="button" role="switch" aria-checked="false" aria-label="Show the whole kernel tree" title="Compact: each top-level agent heads a group with its subtree. Full: the whole kernel tree."><i></i>Full</button></span>
-</div>
 <div class="scroll" data-part="agents-scroll"><div class="tree" id="tree" data-part="tree" role="tree"></div><div class="note err" id="err" hidden></div></div>
 <div class="pins" id="pins" data-part="pins" hidden></div>
+<div class="under"><button class="fold" id="sw" data-part="files-switch" type="button" role="switch" aria-checked="false" aria-label="Show files in the tree">${CHEV}Files</button>
+<button class="sw" id="full" data-part="full-switch" type="button" role="switch" aria-checked="false" aria-label="Show the whole kernel tree" title="Compact: each top-level agent heads a group with its subtree. Full: the whole kernel tree."><i></i>Full</button></div>
 </nav>
-</div>
 `;
 
 /** The page-bus topic the view and its host talk on. */
@@ -198,13 +182,6 @@ var ENDED = {
   done: { kind: "done", label: "done", glyph: "\u2713" },
   paused: { kind: "paused", label: "paused", glyph: "II" }
 };
-// the outline round the tile of a chat in state `kind`: Working's runs round it (ray),
-// each other state's is a plain ring, none at rest
-export function outlineOf(kind) {
-  if (kind === "active") return "ol ray";
-  if (Object.prototype.hasOwnProperty.call(ENDED, kind) || kind === "ask") return "ol";
-  return "";
-}
 export function stateOf(phase, asks) {
   if (asks) return { kind: "ask", label: "asks you", glyph: "?" };
   phase = typeof phase === "string" ? phase : "";
@@ -248,7 +225,7 @@ export function fileRows(lists, open, path, depth) {
 // the agent tree as rows: parent order, root first, children nested in the order reflect gives them.
 // `folded` = {id: true}; a folded branch shows its child count and hides what is below it.
 // `files` = {on, lists, open}: with `on`, the project's files are rows INSIDE the tree, under the `files` agent.
-// `opts` = {ages: {id: "12m"}, tools: true, lines: {id: {text, ts}}, counts: {id: "2 jobs"}, now: secs, filesId: "files"}: the age
+// `opts` = {tools: true, lines: {id: {text, ts}}, counts: {id: "2 jobs"}, now: secs, filesId: "files"}: the age
 // of an asking agent's oldest question; each chat's latest line, shown while recent at `now`; a holder's count
 // (#1002, `countText`); with `tools` (compact, #1119), the list is
 // GROUPED (#915): a top-level agent (a child of the root) heads a group at depth 0 only if it is an AI agent
@@ -258,7 +235,6 @@ export function fileRows(lists, open, path, depth) {
 export function treeRows(root, chats, folded, status, asks, files, opts) {
   var rows = [];
   var fl = files && files.on ? files : null;
-  var ages = opts && opts.ages || {};
   var lines = opts && opts.lines || {};
   var counts = opts && opts.counts || {};
   var now = opts && typeof opts.now === "number" ? opts.now : 0;
@@ -289,7 +265,6 @@ export function treeRows(root, chats, folded, status, asks, files, opts) {
       chat: isChat, kids: kids, foldable: foldable, folded: isFolded,
       below: isFolded ? totalBelow(n) + fileKids.length : 0,
       asksBelow: isFolded ? asksUnder(n, asks) : 0,
-      age: typeof ages[n.id] === "string" ? ages[n.id] : "",
       count: typeof counts[n.id] === "string" ? counts[n.id] : "",
       state: isChat ? stateOf(status[n.id], !!asks[n.id]) : null,
       line: isChat ? recentLine(lines[n.id], now) : ""
@@ -614,7 +589,6 @@ var RESTORED = ["selected", "selPath", "first", "folded", "open", "filesOn", "fu
 //   services   agent (ctx.agent: call, reflect, on), bus (ctx.bus: post, on), id, page (ctx.page:
 //              jobs, schedules, watch, onReconnect), clock (now, setInterval, clearInterval)
 export class AgentsVM extends ViewModel {
-  head = signal(null);
   tree = signal(null);
   chats = signal({});
   status = signal({});
@@ -643,10 +617,6 @@ export class AgentsVM extends ViewModel {
   held = signal(false);
 
   searching = computed(() => this.filter.value.trim() !== "");
-  title = computed(() => {
-    var h = this.head.value;
-    return (h ? String(h.display_name || h.id || "") : "") || "Agents";
-  });
   // THE CLOCK: the ages ("12m"), which lines are still recent and when each scheduler's next run is,
   // drawn again on its minute from what the view-model holds; it reads nothing
   counts = computed(() => {
@@ -668,7 +638,7 @@ export class AgentsVM extends ViewModel {
     var chats = this.chats.value, filesId = this.filesId.value;
     var rows = treeRows(tree, chats, {}, {}, {}, null, { tools: true, pinned: true, filesId: filesId });
     rows.concat(pinRows(tree, chats, {}, {}, {}, null, "", { filesId: filesId })).forEach(function (r) {
-      if (r.kind === "agent") out[r.id] = faceOf(r.chat, filesId !== "" && r.id === filesId);
+      if (r.kind === "agent") out[r.id] = faceOf(r, filesId !== "" && r.id === filesId);
     });
     return out;
   });
@@ -686,7 +656,7 @@ export class AgentsVM extends ViewModel {
     if (!tree) return [];
     var now = this.#secs(), inq = this.inq.value, compact = !this.searching.value && !this.full.value;
     var files = { on: this.filesOn.value, lists: this.lists.value, open: this.open.value };
-    var opts = { ages: askAges(inq, now), tools: compact, pinned: compact, lines: this.lines.value, counts: this.counts.value, now: now, filesId: this.filesId.value };
+    var opts = { tools: compact, pinned: compact, lines: this.lines.value, counts: this.counts.value, now: now, filesId: this.filesId.value };
     return filterRows(treeRows(tree, this.chats.value, this.folded.value, this.status.value, askers(inq), files, opts), this.filter.value);
   });
   pins = computed(() => {
@@ -695,7 +665,7 @@ export class AgentsVM extends ViewModel {
     if (this.searching.value || this.full.value || !tree) return [];
     var now = this.#secs(), inq = this.inq.value;
     var files = { on: this.filesOn.value, lists: this.lists.value, open: this.open.value };
-    var opts = { ages: askAges(inq, now), lines: this.lines.value, counts: this.counts.value, now: now, filesId: this.filesId.value };
+    var opts = { lines: this.lines.value, counts: this.counts.value, now: now, filesId: this.filesId.value };
     return pinRows(tree, this.chats.value, this.folded.value, this.status.value, askers(inq), files, projectName(this.filesRoot.value), opts);
   });
   // "reading the files…" under the tree (a search over files not read yet) and under the pins
@@ -734,6 +704,12 @@ export class AgentsVM extends ViewModel {
     // the host showed nothing (it said `restore {selected: ""}`), or the selected agent left: the first
     // chat row is selected, as a click would
     this.effect(() => this.#pickFirst());
+    // the host is told how many questions are open: its button counts them where the list is not drawn
+    var told = 0;
+    this.effect(() => {
+      var n = this.waiting.value.length;
+      if (n !== told) this.#post({ type: "asks", count: told = n });
+    });
     // the page's other views ask this list for an agent's picture
     if (typeof this.page.faces === "function") this.own(this.page.faces((id) => this.face(id)));
     // the host shows an agent the list has no row for, at the start: the first chat row, the same way
@@ -893,7 +869,6 @@ export class AgentsVM extends ViewModel {
       }
       batch(() => {
         this.error.value = "";
-        this.head.value = rs[0];
         var tree = rs[0].tree && !Array.isArray(rs[0].tree) ? rs[0].tree : null;
         this.tree.value = tree;
         this.chats.value = failed(rs[1]) ? {} : chatSet(rs[1]);
@@ -1094,16 +1069,15 @@ export function motions(host, vm) {
   };
 }
 
-// an AI agent's face (the design's robot head, a small png inline: the view loads nothing)
-var ROBOT = '<img class="face" alt="" src="data:image/png;base64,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">';
-var CHEV = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5"/></svg>';
-var TOOL = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3a3 3 0 0 0 3.2 3.9L6 13.6a1.4 1.4 0 0 1-2-2l6.7-6.7A3 3 0 0 0 9.5 3z"/></svg>';
 var FOLDER = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>';
 var FILE = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></svg>';
 
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-// an agent's picture, the one place that picks it: an AI agent's robot head, the files agent's folder, any other agent's tool
-export function faceOf(chat, files) { return chat ? ROBOT : files ? FOLDER : TOOL; }
+// the picture of the agent of `row` as one drawing (what other views stand by its name): a chat's face, the files agent's tree,
+// any other agent's kind; and the same in the list's own row
+var handlerOf = function (row) { return row.tag + ".tools"; };
+export function faceOf(row, files) { return files && !row.chat ? iconSvg("tree") : faceSvg(row.id, handlerOf(row), row.chat); }
+function rowFace(row, files) { return row.chat ? faceOf(row, files) : files ? '<i class="face tool">' + icon("tree") + "</i>" : faceHtml(row.id, handlerOf(row), "", false); }
 function glyph(inner, cls) { var g = el("span", "gl" + (cls ? " " + cls : "")); g.innerHTML = inner; return g; }
 function foldButton(row, foldable, folded, onFold) {
   var tw = el("button", "tw" + (foldable ? " hov" : " none") + (foldable && !folded ? " open" : ""));
@@ -1119,57 +1093,56 @@ function foldButton(row, foldable, folded, onFold) {
 }
 function waitRows(host, vm) {
   host.textContent = "";
-  var rows = vm.waiting.value, chats = vm.chats.value, moves = motions(host, vm);
+  var rows = vm.waiting.value, moves = motions(host, vm);
   host.hidden = rows.length === 0;
-  if (!rows.length) return;
-  var h = el("h2", "", "Waiting for you"); h.appendChild(el("span", "pill", String(rows.length)));
-  host.appendChild(h);
   rows.forEach(function (w) {
-    var b = el("button", "w hov"); b.type = "button"; b.dataset.part = "waiting.row"; b.dataset.agent = w.asker;
-    b.appendChild(glyph(faceOf(!!chats[w.asker], false), chats[w.asker] ? "ai" : ""));
-    var who = el("span", "who"); who.appendChild(el("b", "", w.who)); who.appendChild(el("span", "", w.text));
-    b.appendChild(who); b.appendChild(el("span", "age", w.age));
+    var b = el("button", "w"); b.type = "button"; b.dataset.part = "waiting.row"; b.dataset.agent = w.asker; b.dataset.whole = w.text;
+    b.appendChild(el("i", "", "?")); b.appendChild(el("b", "", w.who)); b.appendChild(el("span", "", "asks you")); b.appendChild(el("small", "", w.age));
     b.addEventListener("click", function () { vm.select(w.asker); });
     moves(w.asker + "\n" + w.text, b, {});
     host.appendChild(b);
   });
+}
+// the oldest open question of agent `id`
+function askedBy(waiting, id) {
+  for (var i = 0; i < waiting.length; i++) if (waiting[i].asker === id) return waiting[i].text;
+  return "";
 }
 function agentRow(vm, row, moves) {
   var selected = vm.selected.value, filesId = vm.filesId.value, inGroup = vm.inGroup.value;
   var w = el("div", "r a" + (row.chat ? "" : " t") + (selected === row.id ? " sel" : ""));
   w.setAttribute("role", "treeitem"); w.dataset.id = row.id;
   w.dataset.agent = row.id; w.dataset.part = "agent-row:" + (row.chat ? "chat" : "tool"); w.setAttribute("aria-selected", String(selected === row.id));
-  w.style.paddingLeft = (row.depth * 14) + "px";
-  w.appendChild(foldButton(row, row.foldable, row.folded, function () { vm.fold(row.id); }));
+  w.style.paddingLeft = (row.depth * 18) + "px";
   // `data-whole`: what the page shows of the row when the pointer rests on it (#1364)
   var b = el("button", "main hov"); b.type = "button"; b.dataset.part = "row-main"; if (row.name !== row.id) b.dataset.whole = row.name + "\n" + row.id;
-  var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
-  var g = glyph(faceOf(row.chat, filesId !== "" && row.id === filesId), row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
+  var state = row.chat && row.state ? row.state : null;
+  var g = glyph(rowFace(row, filesId !== "" && row.id === filesId), state ? state.kind : "");
   g.dataset.part = "row-face";
   // ONE CLOCK for the animations: a rebuilt row carries on where every running spin is
-  if (row.state && row.state.kind === "active") { var now = vm.clock.now(); g.style.setProperty("--sd", animDelay(now, 1100)); g.style.setProperty("--rd", animDelay(now, 1600)); }
-  if (row.state) { var bd = el("span", "badge " + row.state.kind, row.state.glyph); bd.dataset.part = "row-badge"; g.appendChild(bd); }
+  if (state && state.kind === "active") g.style.setProperty("--sd", animDelay(vm.clock.now(), 1100));
+  if (state) { var bd = el("span", "badge " + state.kind, state.glyph); bd.dataset.part = "row-badge"; g.appendChild(bd); }
   b.appendChild(g);
-  var two = el("span", "two");
-  var active = row.state && row.state.kind !== "idle";
-  if (row.chat) {
-    two.appendChild(el("span", "name" + (row.depth === 0 ? " top" : ""), row.name));
-    if (row.line) { var sub = el("span", "sub", row.line); sub.dataset.part = "row-line"; two.appendChild(sub); }
-    else if (active) { var wd = el("span", "sub " + row.state.kind, row.state.label); wd.dataset.part = "row-word"; two.appendChild(wd); }
-  } else {
-    var line = el("span", "line");
-    line.appendChild(el("span", "name tool", row.name));
-    if (row.tag) line.appendChild(el("span", "tag", row.tag));
-    if (row.count) line.appendChild(el("span", "cnt", row.count));
-    two.appendChild(line);
-  }
+  var two = el("span", "two"), line = el("span", "line");
+  line.appendChild(el("span", "name" + (row.chat ? "" : " tool"), row.name));
+  if (!row.chat && row.count) line.appendChild(el("small", "cnt", row.count));
+  else if (!row.chat && row.tag) line.appendChild(el("small", "", kindOf(handlerOf(row)).word));
   // THE VIEW GROUPS' MARKS (#1099): a docked member's row carries the mark "in group"
-  if (inGroup[row.id]) { var mark = el("span", "tag", "in group"); mark.title = "shown in " + inGroup[row.id]; mark.dataset.part = "in-group"; two.appendChild(mark); }
+  if (inGroup[row.id]) { var mark = el("small", "", "in group"); mark.title = "shown in " + inGroup[row.id]; mark.dataset.part = "in-group"; line.appendChild(mark); }
+  if (row.folded && row.asksBelow > 0) line.appendChild(el("small", "asks", row.asksBelow + " asks"));
+  two.appendChild(line);
+  // under a chat's name: how it does, and its question or its latest line
+  var said = state && state.kind === "ask" ? askedBy(vm.waiting.value, row.id) : row.line;
+  if (state && (state.kind !== "idle" || said)) {
+    var sub = el("span", "sub");
+    if (state.kind !== "idle") { var wd = el("em", state.kind, state.label); wd.dataset.part = "row-word"; sub.appendChild(wd); }
+    if (said) { var ln = el("span", "", said); ln.dataset.part = "row-line"; sub.appendChild(ln); }
+    two.appendChild(sub);
+  }
   b.appendChild(two);
-  if (row.age) b.appendChild(el("span", "age", row.age));
-  if (row.folded && row.asksBelow > 0) b.appendChild(el("span", "asks", row.asksBelow + " asks"));
   b.addEventListener("click", function () { vm.select(row.id); });
   w.appendChild(b);
+  w.appendChild(foldButton(row, row.foldable, row.folded, function () { vm.fold(row.id); }));
   moves("agent " + row.id, w, { state: row.state ? row.state.kind : "", open: row.foldable ? !row.folded : undefined });
   return w;
 }
@@ -1242,7 +1215,6 @@ function pinRowsInto(host, vm, body) {
 export function render(root, vm, body) {
   if (vm.held.value) return;
   var $ = function (id) { return root.getElementById(id); };
-  $("ttl").textContent = vm.title.value;
   var err = $("err"), msg = vm.error.value;
   err.hidden = !msg; err.textContent = msg;
   waitRows($("wait"), vm);
@@ -1272,11 +1244,9 @@ export function holdPressed(body, vm, win) {
 
 export function mount(ctx) {
   var style = document.createElement("style");
-  style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + STYLE;
+  style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + FACE_CSS + STYLE;
   ctx.root.appendChild(style);
   ctx.body.innerHTML = MARKUP;
-  // the Working outline's ray turns a registered angle (`@property` is not read in a shadow root)
-  try { CSS.registerProperty({ name: "--ray", syntax: "<angle>", initialValue: "0deg", inherits: false }); } catch (e) {}
   var vm = new AgentsVM({ agent: ctx.agent, bus: ctx.bus, id: ctx.id, page: ctx.page });
   var $ = function (id) { return ctx.root.getElementById(id); };
   $("sw").addEventListener("click", function () { $("sw").classList.add("moved"); vm.setFiles(!vm.filesOn.peek()); });

@@ -130,10 +130,10 @@ test("the view-model says ready, reads its tree, chats, questions and phases, an
   assert.deepEqual(b.posts, [["sidebar", { from: "agents", type: "ready" }]]);
   await flush();
   assert.deepEqual(kernel.sent("agents").map((p) => p.type).sort(), ["chats", "inquiries", "reflect", "tree"]);
-  assert.equal(vm.title.value, "demo");
   assert.deepEqual(vm.rows.value.map((r) => `${r.id}:${r.depth}:${r.state ? r.state.kind : ""}`), ["lead:0:ask"]);
   assert.deepEqual(vm.pins.value.map((r) => r.kind + ":" + (r.id ?? r.name)), ["agent:files", "project:proj"]);
   assert.deepEqual(vm.waiting.value, [{ asker: "lead", who: "lead", text: "go?", age: "now", re: "q1" }]);
+  assert.deepEqual(b.posts.slice(1), [["sidebar", { from: "agents", type: "asks", count: 1 }]], "the host is told how many questions are open");
 });
 
 test("the host's restore selects what it shows; a pick says select", async () => {
@@ -141,9 +141,9 @@ test("the host's restore selects what it shows; a pick says select", async () =>
   await flush();
   b.say({ type: "restore", state: { selected: "lead" } });
   assert.equal(vm.selected.value, "lead");
-  assert.equal(b.posts.length, 1, "a restore says nothing back");
+  assert.equal(b.posts.length, 2, "a restore says nothing back");
   vm.select("mem");
-  assert.deepEqual(b.posts.slice(1).map(([, m]) => m), [{ from: "agents", type: "select", id: "mem" }]);
+  assert.deepEqual(b.posts.slice(2).map(([, m]) => m), [{ from: "agents", type: "select", id: "mem" }]);
 });
 
 test("a file opened on the canvas says open_file, a folder open_dir, and is the row selected until an agent is picked (#1100)", async () => {
@@ -153,7 +153,7 @@ test("a file opened on the canvas says open_file, a folder open_dir, and is the 
   vm.openOnCanvas("docs/a.md", false);
   assert.deepEqual([vm.selected.value, vm.selPath.value], ["", "docs/a.md"]);
   vm.openOnCanvas("docs", true);
-  assert.deepEqual(b.posts.slice(2).map(([, m]) => m), [
+  assert.deepEqual(b.posts.slice(3).map(([, m]) => m), [
     { from: "agents", type: "open_file", path: "docs/a.md" },
     { from: "agents", type: "open_dir", path: "docs" },
   ]);
@@ -248,7 +248,7 @@ test("a fold, the files switch and full each say the kept state; files on watch 
   vm.fold("lead");
   vm.toggleFull();
   vm.setFiles(true);
-  assert.deepEqual(b.posts.slice(1).map(([, m]) => m.state), [
+  assert.deepEqual(b.posts.slice(2).map(([, m]) => m.state), [
     { folded: { lead: true }, open: {}, filesOn: false, full: false },
     { folded: { lead: true }, open: {}, filesOn: false, full: true },
     { folded: { lead: true }, open: {}, filesOn: true, full: true },
@@ -487,9 +487,10 @@ test("the page shows a folder: the files turn on, its folders are read and watch
 
 // #1312: an agent's picture is picked in one place, and the list answers the page's other views with it
 test("an agent's picture: an AI agent's, the files agent's, any other agent's; the list answers for the agents its short form has a row for, once it read them", async () => {
-  const [ai, folder, tool] = [api.faceOf(true, false), api.faceOf(false, true), api.faceOf(false, false)];
+  const row = (id, tag, chat) => ({ id, tag, chat });
+  const [ai, folder, tool] = [api.faceOf(row("lead", "ai_chat", true), false), api.faceOf(row("files", "file_bridge", false), true), api.faceOf(row("mem", "sqlite_store", false), false)];
   assert.equal(new Set([ai, folder, tool]).size, 3, "three pictures");
-  assert.equal(api.faceOf(true, true), ai, "an AI agent is drawn as one whatever else it is");
+  assert.equal(api.faceOf(row("lead", "ai_chat", true), true), ai, "an AI agent is drawn as one whatever else it is");
   let of = null, off = 0;
   const kernel = fakeKernel({ replies: REPLIES });
   const page = { faces: (fn) => ((of = fn), () => void off++) };
@@ -514,6 +515,6 @@ test("the list answers for its rows when its reflect was refused: the tree alone
   const vm = new api.AgentsVM({ agent: fakeAgent(kernel, "agents"), bus: bus(), id: "agents", page: { faces: (fn) => ((of = fn), () => {}) }, clock: fakeClock(30000) });
   assert.equal(of("lead"), undefined);
   await flush();
-  assert.deepEqual(["lead", "mem"].map(of), [api.faceOf(true, false), null]);
+  assert.deepEqual(["lead", "mem"].map(of), [api.faceOf({ id: "lead", tag: "ai_chat", chat: true }, false), null]);
   vm.dispose();
 });

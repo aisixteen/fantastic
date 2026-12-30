@@ -71,9 +71,9 @@ test("every view that moves stands still under prefers-reduced-motion, pseudo-el
   const views = crates.flatMap((d) => readdirSync(d).map((c) => new URL(`${c}/src/`, d)).filter((u) => statSync(u, { throwIfNoEntry: false })?.isDirectory())).flatMap((u) => files(u).filter((f) => f.pathname.endsWith("renderer.js")));
   const all = [...files(new URL("../src/", import.meta.url)), ...views];
   // the popup's style is in the page's head, with the canvas's; the faces' is a part of the canvas's and the dock's
-  const moving = all.filter((f) => /\b(?:animation|transition)\s*:\s*[^;"]*(?:ms\b|\ds\b|\$\{)/.test(readFileSync(f, "utf8")) && !/\/(action_popup|cell_face)\.js$/.test(f.pathname));
+  const moving = all.filter((f) => /\b(?:animation|transition)\s*:\s*[^;"]*(?:ms\b|\ds\b|\$\{)/.test(readFileSync(f, "utf8")) && !/\/(action_popup|face)\.js$/.test(f.pathname));
   const names = moving.map((f) => f.pathname.split("/").slice(-2).join("/")).sort();
-  assert.deepEqual(names, ["canvas/styles.js", "preview/styles.js", "src/agents_renderer.js", "src/chat_renderer.js"]);
+  assert.deepEqual(names, ["canvas/styles.js", "preview/styles.js", "src/agents_renderer.js", "src/chat_renderer.js", "src/kernels_renderer.js"]);
   for (const f of moving) {
     const css = readFileSync(f, "utf8").replace(/\s+/g, "");
     assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{\*,\*::before,\*::after[^{]*\{animation:none!important;transition:none!important;?\}/, f.pathname);
