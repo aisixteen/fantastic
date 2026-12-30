@@ -28,15 +28,15 @@ pub const PROBE: Probe = Probe { id: "stream_watch", endpoints: &[], roster: &[]
 const KEY_VAR: &str = "E2E_SW_KEY";
 const MODEL: &str = "mock-loop";
 const PROV: &str = "sw_prov";
-/// The frame and its gap: a loop of 6000 lines takes 12 s to stream whole.
+/// The frame and its gap.
 const FRAME_CHARS: usize = 12;
 const GAP: Duration = Duration::from_millis(2);
 const LOOP_LINES: usize = 6000;
-/// A dropped loop is read in well under half its whole stream.
-const EARLY: Duration = Duration::from_secs(6);
+/// The lines of the loop the mock sends before it stands: a loop is dropped by then.
+const EARLY_LINES: usize = 600;
 
-fn looping() -> String {
-    "I'll call.\n\n".repeat(LOOP_LINES)
+fn looping(lines: usize) -> String {
+    "I'll call.\n\n".repeat(lines)
 }
 
 /// A few short sentences in an ever new order: too short for any 50-char stretch to come 10 times.
@@ -105,15 +105,13 @@ async fn chat(hk: &HostKernel, mock: &Mock, id: &str, extra: Value, c: &mut Chec
     Ok(())
 }
 
-/// One case: `replies` queued, one send; the requests it made, how long it took, and the pass.
-async fn case(hk: &HostKernel, mock: &Mock, id: &str, replies: Vec<String>) -> Result<(Vec<Request>, Duration, fantastic_e2e::fixtures::passes::PassOut)> {
+/// One case: `replies` queued, one send; the requests it made, and the pass.
+async fn case(hk: &HostKernel, mock: &Mock, id: &str, replies: Vec<String>) -> Result<(Vec<Request>, fantastic_e2e::fixtures::passes::PassOut)> {
     let before = mock.passes().len();
     mock.reply_all(replies);
-    let t0 = Instant::now();
     let out = run_pass(hk, id, json!({"type": "send", "client_id": "cli", "text": "go"}), 90.0).await?;
-    let took = t0.elapsed();
     let reqs = mock.passes().into_iter().skip(before).collect();
-    Ok((reqs, took, out))
+    Ok((reqs, out))
 }
 
 /// What the pass streamed, whole: a part's text comes in pieces, cut wherever the stream was.
@@ -156,7 +154,7 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     chat(hk, mock, "sw_end", json!({}), c).await?;
     let tail = prose(60, "AFTER-STOP");
     let stop = stop_text(STOP_WHY);
-    let (reqs, _, out) = case(hk, mock, "sw_end", vec![format!("{}{stop}\n{tail}", prose(2, "before"))]).await?;
+    let (reqs, out) = case(hk, mock, "sw_end", vec![format!("{}{stop}\n{tail}", prose(2, "before"))]).await?;
     c.need(reqs.len() == 1 && said(&out).contains(STOP_WHY), format!("end: one request, the pass ends with the stop's reason: {} {}", reqs.len(), out.note(200)));
     let h = hk.send("sw_end", json!({"type": "rows", "limit": 50})).await?.to_string();
     c.need(h.contains("before 0") && !h.contains("AFTER-STOP"), "end: the text after the stop is not kept");
@@ -164,20 +162,22 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     // ── alone: thinking cap (half of max_tokens 200: 100 tokens) ──────────
     chat(hk, mock, "sw_think", json!({"max_tokens": 200}), c).await?;
     let thought = format!("{open}{}{close}", "pondering the adder once more ".repeat(100));
-    let (reqs, _, out) = case(hk, mock, "sw_think", vec![thought, DONE.to_string()]).await?;
+    let (reqs, out) = case(hk, mock, "sw_think", vec![thought, DONE.to_string()]).await?;
     c.need(!out.failed() && reqs.len() == 2, format!("thinking: cut and asked again: {} {}", reqs.len(), out.note(200)));
     c.need(reqs.get(1).is_some_and(|r| last_user(r).contains(THINK_NOTE)), "thinking: the re-ask carries the thinking note");
 
     // ── alone: repeat ──────────────────────────────────────────────────────
     chat(hk, mock, "sw_repeat", on.clone(), c).await?;
-    let (reqs, took, out) = case(hk, mock, "sw_repeat", vec![looping(), DONE.to_string()]).await?;
-    c.need(!out.failed() && reqs.len() == 2, format!("repeat: dropped and asked again: {} {}", reqs.len(), out.note(200)));
-    c.need(took < EARLY, format!("repeat: dropped early ({:.1}s; the whole stream takes {}s)", took.as_secs_f64(), LOOP_LINES * 2 / 1000));
+    // the mock sends the start of the loop and no more: only a pass that drops it there goes on
+    let [rest] = mock.hold_at(&looping(LOOP_LINES), [&looping(EARLY_LINES)]);
+    let (reqs, out) = case(hk, mock, "sw_repeat", vec![looping(LOOP_LINES), DONE.to_string()]).await?;
+    rest.notify_one();
+    c.need(!out.failed() && reqs.len() == 2, format!("repeat: dropped at its start, the rest never sent, and asked again: {} {}", reqs.len(), out.note(200)));
     let back = reqs.get(1).map(answer_back).unwrap_or_default();
     c.need(back.contains("I'll call.") && back.len() < 10_000, format!("repeat: its answer goes back, as a wrong call's ({} chars)", back.len()));
     c.need(reqs.get(1).is_some_and(|r| last_user(r).contains(REPEAT_NOTE)), "repeat: then the note says what is wrong");
 
-    let (reqs, _, out) = case(hk, mock, "sw_repeat", vec![shuffled() + DONE, DONE.to_string()]).await?;
+    let (reqs, out) = case(hk, mock, "sw_repeat", vec![shuffled() + DONE, DONE.to_string()]).await?;
     let back = reqs.get(1).map(answer_back).unwrap_or_default();
     c.need(!out.failed() && reqs.len() == 2 && !back.is_empty() && back.len() < shuffled().len(),
            format!("repeat: short sentences said again in an ever new order are dropped before their end too: {} requests, {} of {} chars", reqs.len(), back.len(), shuffled().len()));
@@ -186,7 +186,7 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     // the same sentence right after itself (#1363): a loop at the fourth time, three times is none
     let seven = "I'll read the notes now. ".repeat(7);
     let three = "I'll read the notes now. ".repeat(3);
-    let (reqs, _, out) = case(hk, mock, "sw_repeat", vec![seven + DONE, three + DONE]).await?;
+    let (reqs, out) = case(hk, mock, "sw_repeat", vec![seven + DONE, three + DONE]).await?;
     c.need(!out.failed() && reqs.len() == 2, format!("repeat: a sentence seven times right after itself is asked again, three times is taken: {} requests", reqs.len()));
     c.need(reqs.get(1).is_some_and(|r| last_user(r).contains("repeated \"I'll read the notes now.\"")), "repeat: the note names the sentence");
 
@@ -194,7 +194,7 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     let table: String = (0..250).map(|n| format!("| Step {n} | {n} files | [docs/the_one_report_of_the_project.pdf] |\n")).collect();
     let long_call = send_text("memory", &json!({"type": "search", "query": table}));
     c.need(!long_call.contains('\n') && long_call.len() > 15_000, format!("repeat: the call is one line of {} chars", long_call.len()));
-    let (reqs, _, out) = case(hk, mock, "sw_repeat", vec![format!("I'll write it.\n{long_call}\n"), DONE.to_string()]).await?;
+    let (reqs, out) = case(hk, mock, "sw_repeat", vec![format!("I'll write it.\n{long_call}\n"), DONE.to_string()]).await?;
     let next = reqs.get(1).map(last_user).unwrap_or_default();
     c.need(!out.failed() && reqs.len() == 2 && next.starts_with("[reply to") && next.contains("matches"),
            format!("repeat: a long call on one line, a table in it, runs: {} requests, then {:?}", reqs.len(), next.chars().take(120).collect::<String>()));
@@ -208,7 +208,7 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
         chat(hk, mock, id, rec, c).await?;
         let replies = std::iter::repeat_n(same.clone(), 12).chain([DONE.to_string()]).collect();
         let before = mock.passes().len();
-        let (_, _, out) = case(hk, mock, id, replies).await?;
+        let (_, out) = case(hk, mock, id, replies).await?;
         // a reply that lands after its answer wakes a pass of its own: wait for the last
         let t0 = Instant::now();
         while mock.passes().len() < before + 13 && t0.elapsed() < Duration::from_secs(30) {
@@ -224,31 +224,31 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     let short_loop = "I'll call.\n\n".repeat(300) + DONE;
     for (id, rec) in [("sw_off", json!({})), ("sw_override", json!({"repeat_check": {"all_models": {}, MODEL: {"repeats": 0}}}))] {
         chat(hk, mock, id, rec, c).await?;
-        let (reqs, _, out) = case(hk, mock, id, vec![short_loop.clone()]).await?;
+        let (reqs, out) = case(hk, mock, id, vec![short_loop.clone()]).await?;
         c.need(!out.failed() && reqs.len() == 1, format!("{id}: not checked, one request: {} {}", reqs.len(), out.note(200)));
     }
 
     // ── alone: max_loops in a row fail the pass ────────────────────────────
     chat(hk, mock, "sw_fail", json!({"repeat_check": {"all_models": {"max_loops": 2}}}), c).await?;
-    let (reqs, _, out) = case(hk, mock, "sw_fail", vec![looping(), looping()]).await?;
+    let (reqs, out) = case(hk, mock, "sw_fail", vec![looping(LOOP_LINES), looping(LOOP_LINES)]).await?;
     c.need(reqs.len() == 2, format!("max_loops: two requests, no third: {}", reqs.len()));
     c.need(out.failed() && out.note(400).contains("repeat_check"), format!("max_loops: the pass fails with the repeat error: {}", out.note(300)));
 
     // ── together ──────────────────────────────────────────────────────────
     chat(hk, mock, "sw_end_first", on.clone(), c).await?;
-    let (reqs, _, out) = case(hk, mock, "sw_end_first", vec![format!("{}{}\n{}", prose(2, "x"), stop_text(STOP_WHY), looping())]).await?;
+    let (reqs, out) = case(hk, mock, "sw_end_first", vec![format!("{}{}\n{}", prose(2, "x"), stop_text(STOP_WHY), looping(LOOP_LINES))]).await?;
     c.need(reqs.len() == 1 && said(&out).contains(STOP_WHY), format!("together: a stop before the loop ends it, no re-ask: {} {}", reqs.len(), out.note(200)));
 
     // the cap (50 tokens, ~200 chars) comes before the first block (256 + 32 bytes): whichever
     // check fires first ends the stream
     chat(hk, mock, "sw_think_first", json!({"max_tokens": 100, "repeat_check": {"all_models": {}}}), c).await?;
-    let (reqs, _, out) = case(hk, mock, "sw_think_first", vec![format!("{open}{}", looping()), DONE.to_string()]).await?;
+    let (reqs, out) = case(hk, mock, "sw_think_first", vec![format!("{open}{}", looping(LOOP_LINES)), DONE.to_string()]).await?;
     let note = reqs.get(1).map(last_user).unwrap_or_default();
     c.need(!out.failed() && note.contains(THINK_NOTE) && !note.contains(REPEAT_NOTE),
            format!("together: a loop inside a thought past its cap is a thinking cut: {}", short(&json!(note), 160)));
 
     chat(hk, mock, "sw_after_thought", on, c).await?;
-    let (reqs, _, out) = case(hk, mock, "sw_after_thought", vec![format!("{open}a short thought{close}{}", looping()), DONE.to_string()]).await?;
+    let (reqs, out) = case(hk, mock, "sw_after_thought", vec![format!("{open}a short thought{close}{}", looping(LOOP_LINES)), DONE.to_string()]).await?;
     c.need(!out.failed() && reqs.get(1).is_some_and(|r| last_user(r).contains(REPEAT_NOTE)),
            format!("together: a loop after a short thought is caught: {}", reqs.len()));
     Ok(())
