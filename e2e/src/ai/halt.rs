@@ -72,7 +72,10 @@ impl Requests {
             };
             let prompt = uncached + n(&w["cache_read"]) + n(&w["cache_write"]);
             let output = n(&a["used"]["pass"]["pass"]["accepted"]["completion"]);
-            let rewrote = rewrites != self.rewrites || prompt < self.prompt;
+            // a fold that takes rows away starts the chat's list of parts anew: its request may
+            // be the longer one, and the fold counts say nothing of it
+            let anew = self.prompt > 0 && a["parts"]["full"] == true;
+            let rewrote = rewrites != self.rewrites || prompt < self.prompt || anew;
             (self.rewrites, self.prompt) = (rewrites, prompt);
             let v = json!({"row": row, "prompt": prompt, "cache_read": w["cache_read"], "output": output, "rewrote": rewrote});
             out.push(format!("{HEAD}{}: {v}", self.chat));
@@ -258,6 +261,25 @@ mod tests {
         assert!(r
             .take(&[json!({"id": 9, "attributes": {"totals": {}, "window": {}}})])
             .is_empty());
+    }
+
+    /// Two folds in a row, each request longer than the one before: nothing is wasted.
+    #[test]
+    fn a_history_started_anew_is_a_rewritten_one_though_its_request_grew() {
+        let anew = |id: i64, uncached: i64| {
+            let mut r = row(id, uncached, json!(0), 0);
+            r["attributes"]["parts"] = json!({"full": true, "list": []});
+            r
+        };
+        let mut rows = vec![anew(1, 5000), row(2, 100, json!(5000), 0)];
+        rows.extend([anew(3, 6100), anew(4, 6500)]);
+        let told = Requests::new("ai").take(&rows);
+        assert!(
+            told[0].contains(r#""rewrote":false"#),
+            "the first: {told:?}"
+        );
+        assert!(told[2..].iter().all(|l| l.contains(r#""rewrote":true"#)));
+        assert_eq!(cache_rule(&log(&rows)), None);
     }
 
     #[test]
