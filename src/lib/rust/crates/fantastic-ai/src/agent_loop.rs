@@ -1227,11 +1227,12 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     }
     // A BAD BLOCK BESIDE CALLS THAT RAN (#1252) counts toward `CALL_RETRIES` like a whole bad
     // answer: the passes in a row of the same client that slipped; the last one allowed
-    // stops the pass, and nothing of its answer runs, so its blocks are told as unran
+    // stops the pass, and nothing of its answer runs, so its blocks are told as unran. A mark
+    // left behind a call that ran is told and counts toward nothing: no call was lost
     if read.bad.is_none() && !read.open && !read.cut {
         let mut slipped = rec.run.state.slipped.lock().expect("slipped poisoned");
         let client = rec.run.client_id.clone();
-        let n = if read.slips.is_some() {
+        let n = if read.slips.is_some() && read.lost {
             let n = slipped.entry(client.clone()).or_insert(0);
             *n += 1;
             *n

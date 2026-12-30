@@ -5,6 +5,14 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- AI chats: the instructions name the optional keys of a call, `timeout`, `retries` and `id`, and the kernel's `ledger`. A model that was asked for a retry budget had no way to learn where it goes.
+- AI chats: the instructions ask for the calls first and the task's state after them. Asked for the state and the next step first, a model sometimes wrote only those, and its work ended there.
+- Fixed, AI chats: a bracket or mark left behind a call that ran is told to the model and no longer counts toward the three broken answers in a row that stop the work.
+- Fixed, kernel: `reflect` on the root shows `ledger`, `ack_deadletter` and `cancel` to every agent that sees the root. They need no line, but an agent without one could not learn of them.
+- Fixed, kernel: `reflect` on the root shows `delete_agent` to an agent that has agents under it. It may delete them without a line, but was told the verb does not exist, and a lead left its finished workers standing.
+- Fixed, canvas: when all cells of a view group are deleted, the page no longer asks a deleted cell for its view while the group goes.
+- Fixed, agents list (#1424): a file made right after a folder was opened, or after the list was given another folder, is always shown. An older listing answered late could take it away, and a file made between the listing and the start of the watch was never told.
+- Fixed, AI chat (#1424): a chat asked for its open questions while it starts names them once it read its history. It could say it has none, and an answer that came then could leave its question open until the next start.
 - Fixed, terminal (#1424): a chat's panel keeps the text of a running answer, shows the newest rows and state, and an agent that finished is no longer marked as working. The panel took the copy of its own `status` read for an event and dropped the text, left out a read when one was already on its way, and nothing told it that an agent's last work had ended.
 - Fixed, AI chats (#1424): when a model pauses, all it has written is on the screen. The last piece of up to 50 ms was held until the next one came.
 - Fixed, canvas (#1424): a view hidden or deleted right after the page came back from a dropped connection stays so. The answer to the page's own question for the canvas's state was older and drew the view again.

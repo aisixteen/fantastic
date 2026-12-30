@@ -207,7 +207,7 @@ fn master_perfect(
             _ => match late.load(Ordering::SeqCst) {
                 0 if exited(req) => {
                     late.store(1, Ordering::SeqCst);
-                    call("kernel", "delete_agent", &[("id", json!("g1_worker"))])
+                    delete_worker()
                 }
                 0 => DONE.to_string(),
                 1 => {
@@ -218,6 +218,19 @@ fn master_perfect(
             },
         })
     }
+}
+
+/// The scripted master's delete of its worker: its call is held until the worker's rows are kept ([`e124`]).
+fn delete_worker() -> String {
+    format!("Deleting the group.\n{}", call("kernel", "delete_agent", &[("id", json!("g1_worker"))]))
+}
+
+/// Do the rows kept under `at` hold an answer of the group's worker?
+fn worker_kept(at: &std::path::Path) -> bool {
+    oslayer::walk(at)
+        .into_iter()
+        .filter(|f| f.file_name().is_some_and(|n| n == "g1_worker.jsonl"))
+        .any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("\"role\":\"assistant\"")))
 }
 
 /// Has a job's exit message reached the model (`[exec job N ended] {…}`)?
@@ -282,6 +295,13 @@ fn opts(practice: &std::path::Path, tasks: &[&str], test_cmd: Vec<String>) -> Op
     }
 }
 
+/// Where the run keeps the conversations of its agents.
+fn conversations() -> Result<std::path::PathBuf> {
+    let at = std::path::PathBuf::from(std::env::var("E2E_RUN_DIR")?).join("conversations");
+    std::fs::create_dir_all(&at)?;
+    Ok(at)
+}
+
 async fn e124<M: Fn(usize, &Value) -> Option<String> + Send + Sync + 'static>(
     env: &Env,
     o: &Opts,
@@ -295,7 +315,16 @@ async fn e124<M: Fn(usize, &Value) -> Option<String> + Send + Sync + 'static>(
     let (wres, wserved) = scripted_with(worker);
     // one server, two actors: the master's system prompt names itself
     m.set_responder(move |req| if texts(req, "system").contains("You are the MASTER") { mres(req) } else { wres(req) });
+    // the delete takes the worker's rows with it, and `play` reads them only now and then: the
+    // delete waits until such a reading holds an answer of the worker
+    let delete = m.hold_rest(&delete_worker());
+    let at = conversations()?;
+    let kept = tokio::spawn(async move {
+        fantastic_e2e::fswatch::until(&at, || worker_kept(&at), 60.0).await;
+        delete.notify_one();
+    });
     let out = self_managed::play(env, &Backend::scripted(&m.url(), MODEL), o).await;
+    kept.abort();
     m.stop();
     let p = out?;
     let (a, b) = (mserved.lock().expect("served").len(), wserved.lock().expect("served").len());
@@ -350,12 +379,7 @@ async fn cases(env: &Env, practice: &std::path::Path, c: &mut Checks) -> Result<
     // a pass that waits for a run's exit message answers `done`, so the counts are floors
     c.need(m_served >= 7 && w_served >= 4, format!("D: every scripted answer was asked for: master {m_served}/7+, worker {w_served}/4+"));
     // the master deleted the worker long before the kernel stopped: its rows are kept as last read
-    let at = std::path::PathBuf::from(std::env::var("E2E_RUN_DIR")?).join("conversations");
-    let kept = fantastic_e2e::oslayer::walk(&at)
-        .into_iter()
-        .filter(|f| f.file_name().is_some_and(|n| n == "g1_worker.jsonl"))
-        .any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("\"role\":\"assistant\"")));
-    c.need(kept, "D: the deleted worker's conversation is kept");
+    c.need(worker_kept(&conversations()?), "D: the deleted worker's conversation is kept");
 
     // E · E124, a master that exceeds its bound and leaves its groups behind
     println!("\n── E · self_managed_groups: a master over its bound that cleans nothing ──");

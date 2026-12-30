@@ -111,6 +111,7 @@ fn a_broken_call_is_told_and_the_good_ones_run() {
                 told.contains(&format!("line {line}, col ")),
                 "line {line}: {told}"
             );
+            assert!(r.lost, "a call did not run: {bad}\n{r:?}");
         }
     });
 }
@@ -730,7 +731,7 @@ fn a_whole_call_with_a_piece_too_many_at_its_end_runs_and_is_told() {
                 [json!("one }"), json!("two")],
                 "{id} {over}: {r:?}"
             );
-            assert!(r.bad.is_none(), "{id} {over}: {r:?}");
+            assert!(r.bad.is_none() && !r.lost, "{id} {over}: {r:?}");
             let told = r.slips.clone().unwrap_or_else(|| panic!("{id}: not told"));
             let why = crate::model_format::fill(
                 crate::model_format::texts::FAULT_STRAY_CLOSER,
@@ -752,7 +753,7 @@ fn a_whole_call_with_a_piece_too_many_at_its_end_runs_and_is_told() {
             ] {
                 let r = answer(id, &text);
                 assert_eq!(runs(&r)[0], json!("one }"), "{id} {end}: {r:?}");
-                assert!(r.bad.is_none(), "{id} {end}: {r:?}");
+                assert!(r.bad.is_none() && !r.lost, "{id} {end}: {r:?}");
                 let told = r.slips.clone().unwrap_or_else(|| panic!("{id}: not told"));
                 assert!(told.contains(end.trim()), "{id}: {told}");
                 assert!(

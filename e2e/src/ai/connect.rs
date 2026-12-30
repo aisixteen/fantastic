@@ -243,6 +243,9 @@ pub struct Connected {
     /// What cuts the run: a failed pass, a context too small, a runaway pass. Shared
     /// with the transcript's own tripwires.
     pub trips: Arc<Mutex<Vec<String>>>,
+    /// How many of the trips an earlier task ended with: the next task on this connection is
+    /// not cut by them.
+    pub past_trips: usize,
     /// Every `context:compacted` event this agent pushed, in order — the ONLY non-racy
     /// record that compaction actually happened. `context_status` reports the LAST
     /// projection, overwritten every pass: a run that compacted five times and then
@@ -442,6 +445,7 @@ pub async fn connect(k: &HostKernel, backend: &Backend, opts: ConnectOpts) -> Re
         id: aid.clone(),
         limits,
         trips,
+        past_trips: 0,
         compactions,
         pass_watch,
         transcript,

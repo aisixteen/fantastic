@@ -162,23 +162,45 @@ fn whole(v: &Value) -> bool {
     v["text"].as_str().is_some_and(|t| t.ends_with("The last words.")) && v["fonts"].as_u64().is_some_and(|n| n >= 2)
 }
 
-/// a) the answer drawn while it is written, on a Chrome page.
-async fn grows(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+/// What the page draws while the answer is written: its open formula, and near its end every kind of text.
+const PARTS: [&str; 2] = ["$$\n\\frac", "a note[^1]."];
+const KINDS: [&str; 4] = ["math", "items", "tables", "code"];
+
+/// The states of `seen` before the answer's last words.
+fn early(seen: &Value) -> Vec<&Value> {
+    seen.as_array().into_iter().flatten().filter(|s| s["text"].as_str().is_some_and(|t| !t.contains("The last"))).collect()
+}
+
+/// Was the open formula drawn as its source?
+fn open_formula(seen: &Value) -> bool {
+    early(seen).iter().any(|s| s["text"].as_str().is_some_and(|t| t.contains(PARTS[0])))
+}
+
+/// Was each kind of text drawn before the last words?
+fn every_kind(seen: &Value) -> bool {
+    KINDS.iter().all(|k| early(seen).iter().any(|s| s[*k].as_u64().is_some_and(|n| n > 0)))
+}
+
+/// a) the answer drawn while it is written, on a Chrome page. Its stream stands at each of [`PARTS`] until the page drew
+/// it: a busy page draws several frames at once, and a state it never drew cannot be seen.
+async fn grows(pg: &Page, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
     let (ui, at) = (Ui::new(pg), At::Chrome(pg));
     let chat = ui.chat(0);
     if !chat.wait_drawn(30.0).await? {
         return Err(format!("the chat view never drew ({tag})").into());
     }
     at.js("watch the answer", &markdown::watch()).await?;
+    let [formula, end] = stub.hold_at(TEXT, PARTS);
     chat.say(ASK).await?;
+    at.until("the open formula", markdown::GROWN, 60, open_formula).await?;
+    formula.notify_one();
+    at.until("every kind before the end", markdown::GROWN, 60, every_kind).await?;
+    end.notify_one();
     at.until("the whole answer", &markdown::drawn(&markdown::in_chat()), 60, whole).await?;
     let seen = at.js("the answer as it grew", markdown::GROWN).await?;
-    let seen = seen.as_array().cloned().unwrap_or_default();
-    let early: Vec<&Value> = seen.iter().filter(|s| s["text"].as_str().is_some_and(|t| !t.contains("The last"))).collect();
-    let some = |k: &str| early.iter().any(|s| s[k].as_u64().is_some_and(|n| n > 0));
-    let open = early.iter().any(|s| s["text"].as_str().is_some_and(|t| t.contains("$$\n\\frac")));
-    info.insert(format!("E305: {tag} grown"), json!({"states": seen.len(), "early": early.len(), "open": open, "last": early.last()}));
-    r.set(&format!("E305: {tag}: a) the answer is drawn as it is written: a formula, a list, a table and code before its last words, an open formula as its source"), early.len() >= 5 && open && ["math", "items", "tables", "code"].iter().all(|k| some(k)));
+    let (n, before, open) = (seen.as_array().map_or(0, Vec::len), early(&seen), open_formula(&seen));
+    info.insert(format!("E305: {tag} grown"), json!({"states": n, "early": before.len(), "open": open, "last": before.last()}));
+    r.set(&format!("E305: {tag}: a) the answer is drawn as it is written: a formula, a list, a table and code before its last words, an open formula as its source"), before.len() >= 5 && open && every_kind(&seen));
     Ok(())
 }
 
@@ -301,7 +323,7 @@ pub async fn case(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<Str
             webkit(rig, &cfg, run, &id, r, info).await?;
         } else {
             let rp = rig.run_page(&cfg, run, &[]).await?;
-            let mut res = grows(&rp, r, info, run.name()).await;
+            let mut res = grows(&rp, stub, r, info, run.name()).await;
             if res.is_ok() {
                 res = look(rig, &At::Chrome(&rp), r, info, run.name()).await;
             }

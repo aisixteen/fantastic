@@ -244,7 +244,12 @@ struct State {
     task_gate: Option<Arc<tokio::sync::Notify>>,
     /// Answers whose rest waits, after their first line, for a gate ([`Mock::hold_rest`]).
     held: Vec<(String, Arc<tokio::sync::Notify>)>,
+    /// Answers that stop for a gate once a part of them is sent ([`Mock::hold_at`]).
+    stops: Vec<(String, Vec<Stop>)>,
 }
+
+/// A part of an answer, and the gate its stream waits for once that part is sent.
+type Stop = (String, Arc<tokio::sync::Notify>);
 
 pub(crate) struct Inner {
     provider: Provider,
@@ -429,6 +434,22 @@ impl Mock {
         let gate = Arc::new(tokio::sync::Notify::new());
         self.st().held.push((text.to_string(), Arc::clone(&gate)));
         gate
+    }
+
+    /// Stop the next pass that answers `text` once each of `parts` is sent (vLLM, the parts in their
+    /// order in the text), until that part's gate is notified: with [`Opts::frame_chars`] a state the
+    /// page draws only while the answer is written then stands until the probe has seen it. The frame
+    /// that ends a part may carry some of the text after it.
+    #[must_use]
+    pub fn hold_at<const N: usize>(
+        &self,
+        text: &str,
+        parts: [&str; N],
+    ) -> [Arc<tokio::sync::Notify>; N] {
+        let gates = std::array::from_fn(|_| Arc::new(tokio::sync::Notify::new()));
+        let stops = parts.iter().map(|p| (*p).to_string()).zip(gates.clone());
+        self.st().stops.push((text.to_string(), stops.collect()));
+        gates
     }
 
     /// Answer passes by `f(request body)` before the queue.
@@ -757,6 +778,24 @@ fn take_held(i: &Inner, text: &str) -> Option<Arc<tokio::sync::Notify>> {
     Some(st.held.remove(at).1)
 }
 
+/// The stops of a pass answering `text`, taken once ([`Mock::hold_at`]).
+fn take_stops(i: &Inner, text: &str) -> std::collections::VecDeque<Stop> {
+    let mut st = i.state.lock().expect("mock state");
+    let at = st.stops.iter().position(|(t, _)| t == text);
+    at.map(|at| st.stops.remove(at).1.into())
+        .unwrap_or_default()
+}
+
+/// The answer text a vLLM frame carries.
+fn frame_text(chunk: &[u8]) -> String {
+    let data = chunk.strip_prefix(b"data: ").unwrap_or_default();
+    let v: Value = serde_json::from_slice(data).unwrap_or_default();
+    v["choices"][0]["delta"]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
 async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     let headers: HashMap<String, String> = req.headers.iter().cloned().collect();
     let key = key_of(i.provider, &headers);
@@ -904,6 +943,12 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     } else {
         plan
     };
+    let mut stops = if task {
+        std::collections::VecDeque::new()
+    } else {
+        take_stops(i, &text)
+    };
+    let mut sent = String::new();
     let wire = on_pass(i, &reqbody, &text, p, c, plan);
     if conn.stream_head(wire.content_type, &extra).await.is_err() {
         return;
@@ -924,6 +969,12 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
         }
         if conn.write(&chunk).await.is_err() {
             return;
+        }
+        if !stops.is_empty() {
+            sent.push_str(&frame_text(&chunk));
+        }
+        while let Some((_, gate)) = stops.pop_front_if(|(part, _)| sent.contains(part.as_str())) {
+            gate.notified().await;
         }
     }
 }
@@ -1323,6 +1374,28 @@ mod tests {
                 (Kind::Pass, "BODY ALONE".to_string()),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn an_answer_held_at_a_part_waits_there_for_its_gate_once() {
+        let opts = Opts {
+            frame_chars: 3,
+            ..Opts::default()
+        };
+        let m = Arc::new(Mock::start_with(Provider::Vllm, "v", opts).await.unwrap());
+        m.reply(&["one two three", "one two three"]);
+        let [two, three] = m.hold_at("one two three", ["two", "thr"]);
+        let ask = |m: Arc<Mock>| async move {
+            call(&m, "POST", "/v1/chat/completions", &[], &json!({})).await;
+        };
+        let mut asked = tokio::spawn(ask(Arc::clone(&m)));
+        for gate in [two, three] {
+            let held = tokio::time::timeout(Duration::from_millis(200), &mut asked).await;
+            assert!(held.is_err(), "the answer waits for this gate");
+            gate.notify_one();
+        }
+        asked.await.unwrap();
+        ask(m).await; // the next one like it is not held
     }
 
     #[tokio::test]

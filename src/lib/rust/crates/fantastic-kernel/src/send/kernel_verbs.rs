@@ -25,6 +25,13 @@ pub(super) fn checks_itself(verb: &str) -> bool {
     is_kernel_verb(verb) && verb != "ps"
 }
 
+/// Is `verb` a kernel verb that serves the caller's OWN calls: its executions, a dead letter it
+/// acknowledges, a task of its own tree it cancels. It needs no line, so `reflect` shows it to
+/// every agent that sees the root.
+pub(crate) fn serves_own_calls(verb: &str) -> bool {
+    matches!(verb, "ledger" | "ack_deadletter" | "cancel")
+}
+
 /// `Err` is a RAISE the verb emulates (a store read that failed, an
 /// `int()` that threw) — settled `failed`, out of band; `Ok` is the reply.
 pub(super) async fn handle_kernel_verb(

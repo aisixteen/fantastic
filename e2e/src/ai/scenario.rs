@@ -16,8 +16,10 @@
 
 use super::backends::{backend, Backend};
 use super::connect::chat_pair;
+use super::halt::Requests;
 use super::memstore::{self, ai_store_line};
-use super::passes::follow;
+use super::passes::{follow, Passes, SEND_CEILING};
+use super::proxy::Limits;
 use super::wire::HOME;
 use crate::host::{ensure_runtime, runtime, HostKernel};
 use crate::lines::{self, ROOT};
@@ -29,6 +31,7 @@ use crate::Result;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::time::Duration;
 
 /// The bundles a scenario's roster may name.
 ///
@@ -275,11 +278,55 @@ pub fn idle_seconds(sc: &Value) -> Result<f64> {
     }
 }
 
+/// How the wait for the passes to go quiet ended.
+enum Waited {
+    /// They did.
+    Quiet,
+    /// `idle` seconds went by first.
+    Idle,
+    /// The test's `max_passes` have ended.
+    Capped,
+}
+
+/// [`Passes::quiet`], and meanwhile the `· request` line of each pass as it ends: `--budget`
+/// reads those ([`super::halt`]), and a chain that never goes quiet is ended by its pass cap.
+async fn quiet_or_capped(
+    k: &HostKernel,
+    p: &Passes,
+    scored: u64,
+    idle: f64,
+    max_passes: u64,
+    told: &mut (Requests, u64),
+) -> Result<Waited> {
+    let quiet = p.quiet(scored, GRACE, idle);
+    tokio::pin!(quiet);
+    loop {
+        let went = tokio::select! {
+            q = &mut quiet => Some(q),
+            _ = p.ended(told.1 + 1, Duration::from_secs_f64(SEND_CEILING)) => None,
+        };
+        if p.ends() > told.1 {
+            told.1 = p.ends();
+            for line in told.0.take(&memstore::rows_of(k, "ai", false).await?) {
+                println!("{line}");
+            }
+        }
+        if max_passes > 0 && told.1 >= max_passes {
+            return Ok(Waited::Capped);
+        }
+        match went {
+            Some(true) => return Ok(Waited::Quiet),
+            Some(false) => return Ok(Waited::Idle),
+            None => {}
+        }
+    }
+}
+
 async fn chain(
     k: &HostKernel,
     sc: &Value,
     idle: f64,
-    p: &super::passes::Passes,
+    p: &Passes,
 ) -> Result<(bool, Map<String, Value>, Value)> {
     let task = sc["task"].as_str().ok_or("the scenario has no task")?;
     let first = k
@@ -295,19 +342,23 @@ async fn chain(
         return Ok((ok, seen, first));
     }
     let (mut ok, mut seen, mut scored) = (false, Map::new(), 0u64);
+    let max_passes = Limits::from_env()?.max_passes;
+    let mut told = (Requests::new("ai"), 0u64);
     loop {
-        if !p.quiet(scored, GRACE, idle).await {
-            if p.live() {
-                continue; // a long pass: its end (or the per-send ceiling) is awaited
-            }
-            break;
+        let waited = quiet_or_capped(k, p, scored, idle, max_passes, &mut told).await?;
+        match waited {
+            // a long pass: its end (or the per-send ceiling) is awaited
+            Waited::Idle if p.live() => continue,
+            Waited::Idle => break,
+            Waited::Capped => println!("\n  ** CAPPED: MAX_PASSES={max_passes} **"),
+            Waited::Quiet => {}
         }
         scored = p.ends();
         if pressed.is_none() {
             pressed = press_twice(k, sc).await?;
         }
         (ok, seen) = score(k, sc, pressed.as_ref()).await?;
-        if ok {
+        if ok || matches!(waited, Waited::Capped) {
             break;
         }
     }
@@ -479,6 +530,7 @@ async fn steps(
 ) -> Result<Outcome> {
     let mut k = HostKernel::boot(spec, work).await?;
     let out = steps_on(&k, sc, rt, bk, roster, idle).await;
+    memstore::keep(&k, work).await;
     k.close().await;
     out
 }

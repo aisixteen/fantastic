@@ -337,6 +337,23 @@ impl<'p> Chat<'p> {
         self.part("dialog")?.wheel(dy).await
     }
 
+    /// Whether the chat stands: no call runs (its Stop is gone), and the last answer is drawn from the store (it has
+    /// its "back to here"). The end of a call draws the stored messages in place of the live text, which moves
+    /// what stands under them: a click on an inquiry's option is aimed once this holds.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn at_rest(&self) -> crate::Result<bool> {
+        Ok(self
+            .read(
+                "at_rest",
+                "(() => { const m = P('msg:assistant').at(-1); return P('stop').every(b => b.hidden) && !!m && P('rewind', m.parentElement).length > 0; })()",
+            )
+            .await?
+            .as_bool()
+            == Some(true))
+    }
+
     /// Whether the dialog shows its end: scrolled to its last message.
     ///
     /// # Errors

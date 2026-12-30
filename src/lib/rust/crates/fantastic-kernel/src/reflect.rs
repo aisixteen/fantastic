@@ -154,7 +154,9 @@ impl Sight {
     /// sent to the root: each judges its operand (`kernel_verbs`, `lifecycle`). So
     /// the viewer sees one when one of its own lines, capped as a call is, gives
     /// what that verb does somewhere: a `create` line creates, deletes and updates
-    /// what it selects; an `update` line updates. Any other verb answers `false`.
+    /// what it selects; an `update` line updates. `delete_agent` needs no line for an
+    /// agent under the viewer, so a viewer with one it may delete sees it too. Any other
+    /// verb answers `false`.
     fn may_tree_verb(&self, verb: &str) -> bool {
         let Some((c, _)) = &self.viewer else {
             return true;
@@ -162,6 +164,14 @@ impl Sight {
         let Some(me) = self.kernel.agents.get(c).map(|e| Arc::clone(&e)) else {
             return false;
         };
+        if verb == "delete_agent"
+            && me
+                .children_snapshot()
+                .iter()
+                .any(|a| self.kernel.allowed(c, &Act::Delete, a))
+        {
+            return true;
+        }
         let can = me
             .meta
             .read()
@@ -741,12 +751,16 @@ pub async fn apply_reflect_flags(
             .unwrap_or_default();
         let lists = verb_lists(target, bundle.as_deref());
         // below the whole reply, only the verbs the caller may call; on the root a
-        // tree verb shows to the holders of the lines it acts on
+        // tree verb shows to the holders of the lines it acts on, and what serves the
+        // caller's own calls to everyone
         let on_root = target.parent_id.is_none();
         let shown: Vec<crate::verbs::Row> = crate::verbs::rows(&lists, &dynamic)
             .into_iter()
             .filter(|r| {
-                whole || sight.may_call(target, r.name) || (on_root && sight.may_tree_verb(r.name))
+                whole
+                    || sight.may_call(target, r.name)
+                    || (on_root
+                        && (sight.may_tree_verb(r.name) || crate::send::serves_own_calls(r.name)))
             })
             .collect();
         let man = bundle.as_ref().map(|b| b.man());

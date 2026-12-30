@@ -17,7 +17,8 @@ use std::collections::BTreeMap;
 const HEAD: &str = "  · request ";
 /// A chat's first requests, which fill the cache.
 const WARM_UP: usize = 2;
-/// The least share of its input tokens a chat reads from the cache.
+/// The least share of its repeated input a chat reads from the cache: of what its request before
+/// had sent already. What is new in a request (a long reply it reads) is in no cache yet.
 const FLOOR: f64 = 0.5;
 /// How many judged requests the share is taken over at the least.
 const JUDGED: usize = 3;
@@ -71,7 +72,10 @@ impl Requests {
             };
             let prompt = uncached + n(&w["cache_read"]) + n(&w["cache_write"]);
             let output = n(&a["used"]["pass"]["pass"]["accepted"]["completion"]);
-            let rewrote = rewrites != self.rewrites || prompt < self.prompt;
+            // a fold that takes rows away starts the chat's list of parts anew: its request may
+            // be the longer one, and the fold counts say nothing of it
+            let anew = self.prompt > 0 && a["parts"]["full"] == true;
+            let rewrote = rewrites != self.rewrites || prompt < self.prompt || anew;
             (self.rewrites, self.prompt) = (rewrites, prompt);
             let v = json!({"row": row, "prompt": prompt, "cache_read": w["cache_read"], "output": output, "rewrote": rewrote});
             out.push(format!("{HEAD}{}: {v}", self.chat));
@@ -105,8 +109,8 @@ struct Chat {
 }
 
 /// Why the test whose log this is stops for its cache, or `None`: after the first [`WARM_UP`]
-/// requests of a chat, two in a row read nothing, or they read under [`FLOOR`] of their input. A
-/// provider that names no cache count is not judged.
+/// requests of a chat, two in a row read nothing, or they read under [`FLOOR`] of what
+/// they repeat. A provider that names no cache count is not judged.
 #[must_use]
 pub fn cache_rule(log: &str) -> Option<String> {
     let mut chats: BTreeMap<&str, Chat> = BTreeMap::new();
@@ -143,13 +147,13 @@ pub fn cache_rule(log: &str) -> Option<String> {
             ));
         }
         c.judged += 1;
-        c.prompt += prompt;
+        c.prompt += prompt.min(before);
         c.read += read;
         #[allow(clippy::cast_precision_loss)]
         let share = c.read as f64 / c.prompt.max(1) as f64;
         if c.judged >= JUDGED && share < FLOOR {
             return Some(format!(
-                "{chat} read {:.0}% of its input from the cache over {} requests (the floor is {:.0}%)",
+                "{chat} read {:.0}% of its repeated input from the cache over {} requests (the floor is {:.0}%)",
                 share * 100.0,
                 c.judged,
                 FLOOR * 100.0
@@ -259,6 +263,25 @@ mod tests {
             .is_empty());
     }
 
+    /// Two folds in a row, each request longer than the one before: nothing is wasted.
+    #[test]
+    fn a_history_started_anew_is_a_rewritten_one_though_its_request_grew() {
+        let anew = |id: i64, uncached: i64| {
+            let mut r = row(id, uncached, json!(0), 0);
+            r["attributes"]["parts"] = json!({"full": true, "list": []});
+            r
+        };
+        let mut rows = vec![anew(1, 5000), row(2, 100, json!(5000), 0)];
+        rows.extend([anew(3, 6100), anew(4, 6500)]);
+        let told = Requests::new("ai").take(&rows);
+        assert!(
+            told[0].contains(r#""rewrote":false"#),
+            "the first: {told:?}"
+        );
+        assert!(told[2..].iter().all(|l| l.contains(r#""rewrote":true"#)));
+        assert_eq!(cache_rule(&log(&rows)), None);
+    }
+
     #[test]
     fn two_requests_that_read_nothing_stop_the_test() {
         let warm = [row(1, 5000, json!(0), 0), row(2, 5100, json!(0), 0)];
@@ -296,6 +319,13 @@ mod tests {
             why.contains("20%") && why.contains("over 3 requests"),
             "{why}"
         );
+        // a chat that reads long replies: each prompt twice the one before, all of that cached
+        let grows: Vec<Value> = (1..8)
+            .map(|i| row(i, 2500 << i, json!(2500 << i), 0))
+            .collect();
+        assert_eq!(cache_rule(&log(&grows)), None);
+        let cold: Vec<Value> = (1..8).map(|i| row(i, 5000 << i, json!(500), 0)).collect();
+        assert!(cache_rule(&log(&cold)).is_some());
     }
 
     #[test]

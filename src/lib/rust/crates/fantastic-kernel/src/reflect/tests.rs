@@ -1803,40 +1803,85 @@ async fn the_root_shows_its_tree_verbs_to_the_holders_of_the_lines_they_act_on()
             .filter(|v| ["create_agent", "update_agent", "delete_agent"].contains(&v.as_str()))
             .collect()
     };
-    crate::test_support::grant(
-        &kernel,
-        "user",
-        "kernel_state",
-        json!({"call": ["reflect"]}),
-    );
-    let r = reflect_as(&kernel, "user", "kernel_state", payload.clone())
+    // `github` has no agent under it: what it sees comes from its lines
+    for holder in ["user", "github"] {
+        crate::test_support::grant(
+            &kernel,
+            holder,
+            "kernel_state",
+            json!({"call": ["reflect"]}),
+        );
+    }
+    let r = reflect_as(&kernel, "github", "kernel_state", payload.clone())
         .await
         .result;
+    let mut shown = keys_of(&r["verbs"]);
+    shown.sort();
     assert_eq!(
-        keys_of(&r["verbs"]),
-        ["reflect"],
-        "no line acts on the tree: {r}"
+        shown,
+        ["ack_deadletter", "cancel", "ledger", "reflect"],
+        "no line acts on the tree; what serves the caller's own calls needs none: {r}"
     );
     // an update line: update_agent only
-    crate::test_support::grant(&kernel, "user", "prov_1", json!({"update": ["model"]}));
-    let r = reflect_as(&kernel, "user", "kernel_state", payload.clone())
+    crate::test_support::grant(&kernel, "github", "prov_1", json!({"update": ["model"]}));
+    let r = reflect_as(&kernel, "github", "kernel_state", payload.clone())
         .await
         .result;
     assert_eq!(tree_verbs(&r), ["update_agent"], "{r}");
     // a create line: all three
     crate::test_support::grant(
         &kernel,
-        "user",
+        "github",
         "canvas_garage",
         json!({"create": {"who": ["*"], "what": {"chat": {}}}}),
     );
     let mut shown = tree_verbs(
-        &reflect_as(&kernel, "user", "kernel_state", payload)
+        &reflect_as(&kernel, "github", "kernel_state", payload)
             .await
             .result,
     );
     shown.sort();
     assert_eq!(shown, ["create_agent", "delete_agent", "update_agent"]);
+}
+
+#[tokio::test]
+async fn the_root_shows_delete_agent_to_an_agent_with_agents_under_it() {
+    // an agent deletes the agents of its own tree without a line: `files` has one,
+    // `github` has none
+    let kernel = v9_kernel();
+    for holder in ["user", "files", "github"] {
+        crate::test_support::grant(
+            &kernel,
+            holder,
+            "kernel_state",
+            json!({"call": ["reflect"]}),
+        );
+    }
+    let ask = json!({"type": "reflect", "tier": "detailed", "verb": "delete_agent"});
+    let r = reflect_as(&kernel, "github", "kernel_state", ask.clone())
+        .await
+        .result;
+    assert_eq!(r["reason"], "bad_arg", "nothing to delete: {r}");
+    let r = reflect_as(&kernel, "files", "kernel_state", ask.clone())
+        .await
+        .result;
+    assert_eq!(keys_of(&r["verbs"]), ["delete_agent"], "{r}");
+    // what it shows works, and with the last one gone it shows no more
+    for child in agent_of(&kernel, "files").child_ids() {
+        let gone = reflect_as(
+            &kernel,
+            "files",
+            "kernel_state",
+            json!({"type": "delete_agent", "id": child.as_str()}),
+        )
+        .await
+        .result;
+        assert_eq!(gone["deleted"], true, "{gone}");
+    }
+    let r = reflect_as(&kernel, "files", "kernel_state", ask)
+        .await
+        .result;
+    assert_eq!(r["reason"], "bad_arg", "none is left: {r}");
 }
 
 #[tokio::test]

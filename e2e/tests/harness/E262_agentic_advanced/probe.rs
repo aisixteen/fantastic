@@ -237,6 +237,9 @@ fn copied(bk: &Backend) -> (serde_json::Map<String, Value>, serde_json::Map<Stri
     fantastic_e2e::ai::connect::split_record(&bk.record(None, &serde_json::Map::new()), &serde_json::Map::new())
 }
 
+/// The scripted creator's words after its kickoffs.
+const KICKED_OFF: &str = "I built three solvers and started them.";
+
 fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'static {
     move |body| {
         let ms = messages(body);
@@ -248,7 +251,16 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
                 _ => DONE.to_string(), // a solver's later pass, or the brain: one completion
             });
         }
-        let n = passes(&ms);
+        // A STEP GOES ONCE EVERY REPLY OF THE ONE BEFORE IS IN: a pass starts on the first of a batch's
+        // replies, and a provider made under a solver whose new lines are not written yet is refused
+        let said = |t: &str| ms.iter().any(|(r, x)| r == "assistant" && x.contains(t));
+        let replies = |verb: &str| -> usize { ms.iter().filter(|(r, _)| r == "user").map(|(_, t)| t.matches(&format!(" · kernel {verb} · ")).count()).sum() };
+        let n = match (said("update_agent"), said("create_agent"), said(KICKED_OFF)) {
+            (false, ..) => 0,
+            (_, false, _) if replies("update_agent") == SOLVERS.len() => 1,
+            (_, true, false) if replies("create_agent") == SOLVERS.len() => 2,
+            _ => 3,
+        };
         // the report may come during a pass: the notice of the wake is then the last message
         let told = ms.iter().any(|(r, t)| r == "user" && t.contains("CONCLUDED") && !t.contains("You are the CREATOR here"));
         if told && !ms.iter().any(|(r, t)| r == "assistant" && t.contains("VALIDATED")) {
@@ -316,7 +328,7 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
                         send_routed(&json!({"target_id": sid, "reply_to": null}), &json!({"type": "send", "client_id": sid, "text": text}))
                     })
                     .collect();
-                format!("{}\nI built three solvers and started them.", kicks.join("\n"))
+                format!("{}\n{KICKED_OFF}", kicks.join("\n"))
             }
             _ => DONE.to_string(),
         })

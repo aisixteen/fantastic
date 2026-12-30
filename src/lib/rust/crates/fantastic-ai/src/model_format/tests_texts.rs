@@ -267,6 +267,10 @@ fn a_how_to_shows_calls_in_the_chats_form_alone() {
 #[test]
 fn a_wait_ends_the_answer_with_no_call_as_every_end_does() {
     let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    // every way a call may be sent is told: a model cannot guess a key of `routing`
+    for key in ["`timeout`", "`retries`", "`id`", "`reply_to`", "`ledger`"] {
+        assert!(words(HOWTO_SEND).contains(key), "{key}");
+    }
     assert!(words(HOWTO_SEND).contains("An answer with no call ends your work."));
     assert!(words(texts::HOWTO_WORKING).contains(
         "is not the result: end your answer with no call, and the job's end message wakes you with it."

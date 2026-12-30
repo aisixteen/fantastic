@@ -690,6 +690,8 @@ export class AgentsVM extends ViewModel {
   #due = nothingDue();
   #reading = false;
   #watching = {};
+  // each folder's listings: how many were asked for, and the newest one answered (answers may come out of order)
+  #listed = {};
   #filesRead = false;
   // THE HOLDERS (#1002): {id: {kind, seq, off}}, one per exec agent and scheduler in the tree
   #holders = {};
@@ -787,7 +789,9 @@ export class AgentsVM extends ViewModel {
 
   /** An event of its agent: a phase or a line now, or what is due to be read. */
   heard(ev) {
-    var st = { status: this.status.peek(), lines: this.lines.peek(), lists: this.lists.peek(), open: this.open.peek() };
+    // a folder followed whose first listing is still out counts as listed: what came is in none it asked for before
+    var lists = Object.assign({}, this.#watching, this.lists.peek());
+    var st = { status: this.status.peek(), lines: this.lines.peek(), lists: lists, open: this.open.peek() };
     var r = heardInto(st, this.#due, ev);
     if (!r) return;
     batch(() => {
@@ -908,8 +912,11 @@ export class AgentsVM extends ViewModel {
   }
 
   #readDir(path) {
+    var seen = (this.#listed[path] ||= { asked: 0, read: 0 }), my = ++seen.asked;
     return this.#call({ type: "list", path: path }).then((r) => {
-      if (this.disposed) return;
+      // a listing asked for later is answered: this one says what the folder held before it
+      if (this.disposed || my < seen.read) return;
+      seen.read = my;
       if (failed(r)) {
         // an open folder that is not there now (deleted, or of a project folder left) is no error; it stays
         // open, for when it is back
@@ -928,10 +935,10 @@ export class AgentsVM extends ViewModel {
   #watchDir(path) { return this.#call({ type: "watch_path", path: path }); }
   #syncFiles() {
     var plan = watchPlan(wantedWatches(this.filesOn.peek(), this.open.peek()), this.#watching);
+    // followed first, then listed: a file made in between is in the listing
     plan.add.forEach((p) => {
       this.#watching[p] = true;
-      this.#watchDir(p);
-      this.#readDir(p);
+      this.#watchDir(p).then(() => this.#readDir(p));
     });
     plan.drop.forEach((p) => {
       delete this.#watching[p];

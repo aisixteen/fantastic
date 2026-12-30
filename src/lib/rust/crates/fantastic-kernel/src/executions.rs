@@ -2308,6 +2308,20 @@ mod a_row_the_store_holds_tests {
             vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "strict.store", "id": "memory"}))],
         )
         .await;
+        // the call's `delivered` row is put after its caller has the answer: a row more, put
+        // while a test counts its own
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while !k
+                .rows
+                .all()
+                .iter()
+                .any(|r| r.get("kind").and_then(Value::as_str) == Some("delivered"))
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the create's delivered row is put");
         crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
         k.flush_executions().await;
         k
