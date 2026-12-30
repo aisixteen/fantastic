@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as chatState from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_state.js";
-import { attach } from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js";
+import { arrivals, attach, failedReply } from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js";
 import { signal } from "../src/client/vm.js";
 
 // THE CHAT VIEW, LIVE (#994): the whole renderer mounted on a small DOM stand-in, its calls
@@ -2234,4 +2234,310 @@ test("every sender line has a picture: the page's list's for that agent, the pla
   assert.deepEqual(pics(bare.root), ["svg", "svg"]);
   assert.match(dialogText(bare.root), /planner to /);
   w.unmount();
+});
+
+// WHAT MOVES IN THE CHAT: a node carries the class of its motion (`m-…`) from the moment it is made or changes; the
+// browser takes it off when it has played. Here nothing plays, so a class stays: `moved` lists them and clears them
+
+/** what moves now, as `part.class` in the order of the page; the classes are taken off, as after they played */
+const moved = (root) =>
+  root.all().flatMap((e) => {
+    const on = e.className.split(" ").filter((c) => c.startsWith("m-"));
+    for (const c of on) e.classList.remove(c);
+    return on.map((c) => `${e.dataset.part ?? e.id ?? ""}.${c}`.replace(/^\./, e.querySelector?.(".msg")?.dataset.part ? `${e.querySelector(".msg").dataset.part}.` : "."));
+  });
+/** the rows of the conversation that move, with what they say */
+const entering = (root) =>
+  root.getElementById("dialog").children.filter((n) => n.dataset.part !== "live-status" && / m-/.test(` ${n.className}`)).map((n) => `${n.className.split(" ").filter((c) => c.startsWith("m-")).join(" ")}: ${(n.querySelector(".msg") ?? n).textContent}`);
+
+test("nothing moves in the first drawing of a chat, when it is mounted again, when older messages are loaded, or after a reconnect", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  st.add("assistant", "hi there");
+  const call = '{"name":"send","arguments":{"routing":{"target_id":"files"},"type":"read"}}';
+  st.add("assistant", call);
+  st.add("user", "[reply to 9 · files read · ↑3]\nthe file", "lead");
+  const open = [{ re: 9, text: "which one?", kind: "text", ts: 1 }];
+  let keep = 2;
+  const answer = (p) => {
+    if (p["type"] === "inquiries") return { inquiries: open };
+    // a page of the newest rows, and how many are older
+    if (p["type"] === "history" && !(p["after"] > 0)) return { rows: st.rows.slice(-keep), total: st.rows.length };
+    return st.answer(p);
+  };
+  const settle = async () => {
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const first = pg.mount(answer);
+  await settle();
+  assert.equal(pg.root.getElementById("dialog").querySelectorAll(".inq").length, 1);
+  assert.deepEqual(moved(pg.root), [], "the first drawing, its question and its state among it");
+  assert.deepEqual(bubbles(pg.root), [], "the calls alone");
+  keep = 4;
+  pg.root.getElementById("earlier").onclick();
+  await settle();
+  assert.deepEqual(bubbles(pg.root), ["hello", "hi there"], "the older ones are drawn");
+  assert.deepEqual(moved(pg.root), [], "older messages come in without motion");
+  // rows came while the socket was away
+  keep = 7;
+  st.add("user", "[from planner · msg 4] while you were away", "planner");
+  st.add("assistant", call);
+  st.add("user", "[reply to 10 · files read · ↑6]\nanother file", "lead");
+  pg.reconnect();
+  await settle();
+  assert.ok(bubbles(pg.root).includes("while you were away"));
+  assert.deepEqual(moved(pg.root), [], "what a reconnect reads is there at once");
+  first.unmount();
+  const second = pg.mount(answer);
+  await settle();
+  assert.deepEqual(moved(pg.root), [], "mounted again");
+  // and from here on a new row moves
+  keep = 8;
+  st.add("user", "[from planner · msg 5] now", "planner");
+  pg.emit({ type: "send" });
+  await settle();
+  assert.deepEqual(entering(pg.root), ["m-in: now"]);
+  second.unmount();
+});
+
+test("a new last row comes in once; a redraw of the rows moves nothing", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  const v = pg.mount(st.answer);
+  await drain();
+  const read = async () => {
+    pg.emit({ type: "send" });
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  st.add("user", "[from planner · msg 4] the plan", "planner");
+  await read();
+  assert.deepEqual(entering(pg.root), ["m-in: the plan"], "only the new one");
+  moved(pg.root);
+  await read();
+  assert.deepEqual(entering(pg.root), [], "drawn again, it does not come in again");
+  // the row says more by now (its cost was stored): it is made anew, and is the row the person sees
+  st.rows[1].head += ", changed";
+  await read();
+  assert.ok(bubbles(pg.root).includes("the plan, changed"));
+  assert.deepEqual(entering(pg.root), []);
+  v.unmount();
+});
+
+test("an answer comes in when its first part does; the stored row that takes its place does not come in again, its calls do", async () => {
+  const c = await writing("I will read it.");
+  c.v.unmount();
+  // `writing` mounts and streams at once: the same with a view that stood before
+  const pg = page();
+  const st = store();
+  st.add("user", "read it");
+  const v = pg.mount(st.answer);
+  await drain();
+  const ev = (p) => pg.emit({ source: "lead", client_id: "web_other", ...p });
+  const settle = async () => {
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  await settle();
+  moved(pg.root);
+  ev({ type: "part_start", kind: "thinking", stream_id: "t" });
+  ev({ type: "part_delta", stream_id: "t", text: "hm" });
+  ev({ type: "part_end", stream_id: "t" });
+  ev({ type: "part_start", kind: "text", stream_id: "a1" });
+  ev({ type: "part_delta", stream_id: "a1", text: "I will read it." });
+  assert.equal(entering(pg.root).length, 2, "the thought and the answer came in");
+  const live = pg.root.getElementById("dialog").querySelector(".writes");
+  assert.ok(live.classList.contains("live"), "it is being written");
+  ev({ type: "part_end", stream_id: "a1" });
+  assert.ok(!live.classList.contains("live"), "its last word is there: the sign goes");
+  moved(pg.root);
+  st.add("assistant", 'I will read it.\n{"name":"send","arguments":{"routing":{"target_id":"files"},"type":"read"}}');
+  st.rows.at(-1).has_thinking = true;
+  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  await settle();
+  assert.equal(pg.root.getElementById("dialog").querySelectorAll(".writes").length, 0, "the stored row took its place");
+  assert.deepEqual(bubbles(pg.root), ["read it", "I will read it."]);
+  assert.deepEqual(entering(pg.root).map((t) => t.slice(0, 17)), ["m-in: 1 tool call"], "only what was not on the screen");
+  v.unmount();
+});
+
+test("a part whose pass ends with no end told of the part is not shown as being written for ever", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  const ev = (p) => pg.emit({ source: "lead", client_id: "web_other", ...p });
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  while (pg.t.fire() > 0) await drain();
+  for (const kind of ["thinking", "text"]) {
+    ev({ type: "part_start", kind, stream_id: kind });
+    ev({ type: "part_delta", stream_id: kind, text: "hm" });
+  }
+  assert.equal(pg.root.getElementById("dialog").querySelectorAll(".live").length, 2);
+  ev({ type: "status", phase: "idle", detail: { send_id: "a", reason: "ok" } });
+  assert.equal(pg.root.getElementById("dialog").querySelectorAll(".live").length, 0);
+  v.unmount();
+});
+
+test("my message comes up from the field once: other changes leave it, it stays until its row is drawn, and the row takes its place", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  let held = null;
+  const v = pg.mount((p) => (p["type"] === "send" ? { accepted: true, re: 2 } : held !== null && p["type"] === "history" && !(p["after"] > 0) ? held.promise.then(() => st.answer(p)) : st.answer(p)));
+  await drain();
+  pg.root.getElementById("text").value = "do it";
+  pg.root.getElementById("send").onclick();
+  const queue = pg.root.getElementById("queue");
+  const mine = queue.children[0];
+  assert.ok(mine.classList.contains("m-sent"));
+  // a node put in again plays its motion again: a key typed leaves it where it is
+  let puts = 0;
+  const put = queue.appendChild, before = queue.insertBefore;
+  queue.appendChild = (n) => (puts++, put.call(queue, n));
+  queue.insertBefore = (n, ref) => (puts++, before.call(queue, n, ref));
+  pg.root.getElementById("text").value = "a";
+  pg.root.getElementById("text").fire("input");
+  assert.equal(puts, 0, "the queued message was not put in again");
+  await drain();
+  st.add("user", "[from web_ws] do it", "web_ws"); // as the page's own agent sends it
+  held = deferred();
+  while (pg.t.fire() > 0) await drain();
+  // its row is read, the drawing still waits for the rest: a state change meanwhile takes nothing away
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "thinking", detail: { send_id: "z" } });
+  assert.equal(queue.textContent, "do it", "it is on the screen until its row is");
+  held.resolve();
+  await drain();
+  while (pg.t.fire() > 0) await drain();
+  assert.equal(queue.textContent, "");
+  assert.deepEqual(entering(pg.root), ["m-solid: do it"], "it settles into its place, it does not come in again");
+  v.unmount();
+});
+
+test("my message stays on the screen while a drawing that began before its row was stored is put on the page", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  let held = null;
+  // the whole history, as a drawing reads it, answers with the rows of the moment it was asked, when it is let go
+  const v = pg.mount((p) => {
+    if (p["type"] === "send") return { accepted: true, re: 2 };
+    if (held === null || p["type"] !== "history" || p["after"] > 0) return st.answer(p);
+    const then = st.answer(p), mine = deferred();
+    held.push(mine);
+    return mine.promise.then(() => then);
+  });
+  await drain();
+  pg.root.getElementById("text").value = "do it";
+  pg.root.getElementById("send").onclick();
+  await drain();
+  const shown = () => pg.root.getElementById("queue").textContent + bubbles(pg.root).slice(1).join("");
+  assert.equal(shown(), "do it");
+  held = [];
+  // a drawing begins: its rows do not hold the message yet
+  pg.root.getElementById("dialog").children[0].onclick();
+  await drain();
+  assert.equal(held.length, 1, "a drawing is out");
+  st.add("user", "[from web_ws] do it", "web_ws");
+  while (pg.t.fire() > 0) await drain();
+  assert.ok(held.length > 1, "the row is read, and a newer drawing is out");
+  held[0].resolve();
+  await drain();
+  assert.equal(shown(), "do it", "the older drawing does not hold it: it stays where it was");
+  held.slice(1).forEach((h) => h.resolve());
+  held = null;
+  await drain();
+  assert.equal(pg.root.getElementById("queue").textContent, "");
+  assert.equal(shown(), "do it");
+  v.unmount();
+});
+
+test("a message whose row is gone by the drawing (the chat was cleared meanwhile) does not stay in the queue", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  // its row is told of, and the history a drawing reads holds no row any more
+  let cleared = false;
+  const v = pg.mount((p) => (p["type"] === "send" ? { accepted: true, re: 2 } : cleared && p["type"] === "history" && !(p["after"] > 0) ? { rows: [] } : st.answer(p)));
+  await drain();
+  pg.root.getElementById("text").value = "do it";
+  pg.root.getElementById("send").onclick();
+  await drain();
+  st.add("user", "[from web_ws] do it", "web_ws");
+  cleared = true;
+  while (pg.t.fire() > 0) await drain();
+  assert.equal(pg.root.getElementById("queue").textContent, "");
+  v.unmount();
+});
+
+test("a reply that lands is marked once, on the group's line while it is closed and on its row while it is open; a failed one is marked as failed; a new call slides into an open group", async () => {
+  const pg = page();
+  const st = store();
+  const call = (verb) => `{"name":"send","arguments":{"routing":{"target_id":"files"},"type":"${verb}"}}`;
+  st.add("user", "go");
+  st.add("assistant", `${call("read")}\n${call("list")}`);
+  const v = pg.mount(st.answer);
+  await drain();
+  const read = async () => {
+    pg.emit({ type: "send" });
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  assert.deepEqual(moved(pg.root), []);
+  const box = pg.root.getElementById("dialog").querySelector("details.tools"), sum = box.querySelector("summary");
+  const marks = () => {
+    const on = [["line", sum], ...box.querySelectorAll(".call").map((r, i) => [`call ${i}`, r])].filter(([, n]) => / m-/.test(` ${n.className}`)).map(([k, n]) => `${k}:${n.className.split(" ").find((c) => c.startsWith("m-"))}`);
+    moved(pg.root);
+    return on;
+  };
+  st.add("user", "[reply to 9 · files read · ↑2 · 1 of 2 in batch 2 · 1 still running]\nthe file", "lead");
+  await read();
+  assert.deepEqual(marks(), ["line:m-done"]);
+  await read();
+  assert.deepEqual(marks(), [], "marked once");
+  st.rows[2].head += ", all of it";
+  await read();
+  assert.ok(box.textContent.includes("all of it"));
+  assert.deepEqual(marks(), [], "a reply that was there and says more is no new one");
+  box.open = true;
+  st.add("user", '[reply to 10 · files list · ↑2 · 2 of 2 in batch 2]\n{"error":"no such folder","reason":"not_found"}', "lead");
+  await read();
+  assert.deepEqual(marks(), ["call 1:m-fail"]);
+  st.add("assistant", call("stat"));
+  await read();
+  assert.deepEqual(marks(), ["call 2:m-in"]);
+  v.unmount();
+});
+
+test("failedReply: an object with an error, whatever stands before it; a text or an answer that only speaks of errors is none", () => {
+  const h = "[reply to 9 · files read · ↑2]";
+  assert.equal(failedReply(`${h}\n{"error":"gone"}`), true);
+  assert.equal(failedReply(`${h}\nYour call was wrong.\n{"you_sent":{},"error":"no verb"}`), true);
+  assert.equal(failedReply(`${h}\n{"error":"cut sho`), true, "a digest cut short");
+  assert.equal(failedReply(`${h}\n{"error":null,"content":"x"}`), false);
+  assert.equal(failedReply(`${h}\n{"content":"{\\"error\\":1}"}`), false);
+  assert.equal(failedReply(`${h}\nno error here`), false);
+});
+
+test("arrivals: what stands under the rows is no end of them; an answered question and a report take the place of what was there", () => {
+  const s = (value) => signal(value);
+  const a = { kind: "msg", role: "user", text: "a", meta: "" }, live = { kind: "msg", role: "assistant", meta: "", live: true };
+  const open = { kind: "inquiry", state: s("open") }, answered = { kind: "inquiry", state: s("answered"), said: "yes" };
+  const n = { kind: "msg", role: "user", text: "n", meta: "planner to me" }, mine = { kind: "msg", role: "user", text: "yes", meta: "web_ws to me", row: 7 };
+  const old = { kind: "msg", role: "user", text: "old", meta: "" };
+  const at = (list, was, gone = [], sent = [], redrawn = []) => list.map((e) => arrivals(list, (x) => was.includes(x), gone, new Set(redrawn), sent).get(e));
+  assert.deepEqual(at([old, a, n, live, open], [a, live, open]), [undefined, undefined, "m-in", undefined, undefined], "above the live answer and the open question, after the last row");
+  assert.deepEqual(at([a, mine], [a], [answered]), [undefined, ""], "the answer I gave in the card");
+  assert.deepEqual(at([a, mine], [a], [open]), [undefined, "m-in"]);
+  assert.deepEqual(at([a, mine], [a], [], [{ re: 7, text: "yes" }]), [undefined, "m-solid"], "known by its row");
+  assert.deepEqual(at([a, n, mine], [a], [], [{ re: 7, text: "yes" }]), [undefined, "m-in", "m-solid"], "another's message that came with it is not mine");
+  assert.deepEqual(at([a, { ...mine, waits: s(true) }], [a], [], [{ re: 7, text: "yes" }]), [undefined, "m-place"], "one that waits is as faded as it was in the queue");
+  assert.deepEqual(at([a, { kind: "notice", text: "r" }], [a], [{ kind: "notice", text: "r" }]), [undefined, ""]);
+  assert.deepEqual(at([a, { kind: "tools" }], [a], [live]), [undefined, ""], "an answer of calls alone was on the screen as it was written");
+  assert.deepEqual(at([a, open], [a]), [undefined, "m-ask"]);
+  assert.deepEqual(at([a, n], [a], [], [], [n]), [undefined, undefined], "a row drawn again");
 });

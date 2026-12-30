@@ -111,6 +111,8 @@ async fn webkit(rig: &Rig, wk: &WebKitGtk, info: &mut Map<String, Value>) -> Res
     info.insert("ua".into(), json!(wk.ua));
     let canvas = ui.canvas();
     ui.until(30.0, || canvas.present()).await?;
+    // the lists beside the canvas come after it and move its switch: a press before they are there lands beside it
+    ui.expect("the lists", 20.0, || async { ui.agents_list().shown().await }).await?;
     canvas.switch("spatial").click().await?;
     ui.expect("two cells", 20.0, || async { Ok(ui.canvas().cells().await?.len() == 2) }).await?;
     let bg = rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": "background", "background": BG})).await?;

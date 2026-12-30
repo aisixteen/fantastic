@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { CANVAS_CSS } from "../src/bundles/canvas/styles.js";
 import { markdownCss } from "../src/bundles/markdown/styles.js";
 import { TERM_CSS } from "../src/bundles/terminal_view/terminal_view.js";
@@ -58,4 +58,39 @@ test("in a chat's bubble a code block keeps its lines and scrolls sideways insid
   const md = rulesOf(markdownCss());
   assert.deepEqual([md[".md pre"]["max-width"], md[".md pre"]["overflow-x"]], ["100%", "auto"]);
   assert.equal(md[".md pre code"]["white-space"], "pre", "its lines are not wrapped");
+});
+
+// A PERSON WHO ASKED FOR LESS MOTION sees none: every style that moves turns it off, for `::before` and `::after` too
+// (`*` alone matches neither: a call's running dots went on)
+test("every view that moves stands still under prefers-reduced-motion, pseudo-elements and transitions too", () => {
+  const files = (dir) => readdirSync(dir).flatMap((n) => {
+    const at = new URL(n, dir);
+    return statSync(at).isDirectory() ? (n === "vendor" ? [] : files(new URL(`${n}/`, dir))) : n.endsWith(".js") ? [at] : [];
+  });
+  const crates = [new URL("../../../../lib/rust/crates/bundles/", import.meta.url), new URL("../../../bundles/", import.meta.url)];
+  const views = crates.flatMap((d) => readdirSync(d).map((c) => new URL(`${c}/src/`, d)).filter((u) => statSync(u, { throwIfNoEntry: false })?.isDirectory())).flatMap((u) => files(u).filter((f) => f.pathname.endsWith("renderer.js")));
+  const all = [...files(new URL("../src/", import.meta.url)), ...views];
+  // the popup's style is in the page's head, with the canvas's
+  const moving = all.filter((f) => /\b(?:animation|transition)\s*:\s*[^;"]*(?:ms\b|\ds\b|\$\{)/.test(readFileSync(f, "utf8")) && !f.pathname.endsWith("/action_popup.js"));
+  const names = moving.map((f) => f.pathname.split("/").slice(-2).join("/")).sort();
+  assert.deepEqual(names, ["canvas/styles.js", "preview/styles.js", "src/agents_renderer.js", "src/chat_renderer.js"]);
+  for (const f of moving) {
+    const css = readFileSync(f, "utf8").replace(/\s+/g, "");
+    assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{\*,\*::before,\*::after[^{]*\{animation:none!important;transition:none!important;?\}/, f.pathname);
+  }
+});
+
+// a row that comes in from below reaches under its place: past the dialog's bottom padding the conversation would be
+// higher for that moment, and the view would follow an end that goes away again
+test("in a chat, what comes in from below stays within the dialog's bottom padding, and only transform and opacity move", () => {
+  const src = readFileSync(new URL("../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js", import.meta.url), "utf8");
+  const room = Number(/\.dialog\{[^}]*padding:16px var\(--pad\) (\d+)px/.exec(src)[1]);
+  const frames = [...src.matchAll(/^@keyframes (m-[a-z]+)\{(.*)\}$/gm)];
+  assert.equal(frames.length, 10);
+  for (const [, name, body] of frames) {
+    for (const [, prop] of body.matchAll(/[{;]([a-z-]+):/g)) assert.ok(["transform", "opacity"].includes(prop), `${name} moves ${prop}`);
+    // a queued message is under the dialog, not in it
+    if (name === "m-sent") continue;
+    for (const [, y] of body.matchAll(/translateY\((-?\d+)px\)/g)) assert.ok(Number(y) < room, `${name}: ${y}px`);
+  }
 });

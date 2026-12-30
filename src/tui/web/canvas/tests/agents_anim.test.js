@@ -47,7 +47,8 @@ async function mounted(now = 0) {
   const els = {};
   const get = (id) => (els[id] ??= Object.assign(new El(), { id, parentNode: new El() }));
   let hear = () => assert.fail("the view heard nothing");
-  const replies = { tree: { tree: TREE }, chats: { tree: ["chat_a", "chat_b"] }, inquiries: { inquiries: [] } };
+  const now_ = { tree: TREE };
+  const replies = { get tree() { return { tree: now_.tree }; }, chats: { tree: ["chat_a", "chat_b"] }, inquiries: { inquiries: [] } };
   const clock = fakeClock(now);
   const vm = new api.AgentsVM({
     id: "agents_1",
@@ -65,7 +66,7 @@ async function mounted(now = 0) {
   const tree = get("tree");
   for (let i = 0; i < 1000 && tree.children.length < 3; i++) await new Promise((r) => setImmediate(r));
   assert.equal(tree.children.length, 3, "the first rows are drawn");
-  return { tree, hear: (ev) => hear(ev), unmount, clock };
+  return { tree, hear: (ev) => hear(ev), unmount, clock, vm, now: now_ };
 }
 
 // the tile (`.gl`) of an agent's row
@@ -131,4 +132,60 @@ test("a rebuilt row keeps its animation: --sd and --rd from the shared clock, on
 test("the styles read the delays on the spinner and the ray", () => {
   assert.match(src, /\.badge\.active\{[^}]*animation:spin 1100ms linear infinite;animation-delay:var\(--sd,0ms\)\}/);
   assert.match(src, /\.r \.gl\.ol\.ray::before\{[^}]*animation:ray 1\.6s linear infinite;animation-delay:var\(--rd,0ms\)\}/);
+});
+
+// WHAT MOVES IN A REBUILT LIST: the rows are made anew at each change; only what differs from the last drawing moves
+const settled = () => new Promise((r) => setImmediate(() => setImmediate(r)));
+/** the rows that move, `id: classes` */
+const moving = (tree) => tree.children.map((r) => [r.dataset.id, r.className.split(" ").filter((c) => c.startsWith("m-")).join(" ")]).filter(([, c]) => c !== "").map(([id, c]) => `${id}: ${c}`);
+
+test("the first rows are just there; a rebuild moves none of them; a row that came does, and goes on through the next rebuild", async () => {
+  const { tree, hear, unmount, clock, now } = await mounted(1000);
+  await settled();
+  assert.deepEqual(moving(tree), [], "the first drawing");
+  const line = (text) => hear({ type: "line_summary_changed", agent: "chat_b", text, ts: 1 });
+  line("hello");
+  assert.deepEqual(moving(tree), [], "a rebuild with the same rows");
+  now.tree = { id: "root", children: [TREE.children[0], { id: "chat_b", children: [node("made")] }] };
+  hear({ type: "tree_changed" });
+  await settled();
+  assert.deepEqual(moving(tree), ["made: m-in"]);
+  clock.tick(50);
+  line("hello again");
+  assert.deepEqual(moving(tree), ["made: m-in"], "still coming in");
+  assert.deepEqual(tree.children.find((r) => r.dataset.id === "made").props, [["--m-in", "-50ms"]], "from where it was");
+  clock.tick(500);
+  line("and again");
+  assert.deepEqual(moving(tree), [], "it has come");
+  unmount();
+});
+
+test("a badge pops when its state changes, and only that one; a working chat's spins instead", async () => {
+  const { tree, hear, unmount, clock } = await mounted(1000);
+  await settled();
+  const phase = (agent, p) => hear({ type: "status_changed", agent, phase: p });
+  phase("chat_b", "thinking");
+  assert.deepEqual(moving(tree), [], "it works: it spins");
+  phase("chat_a", "done");
+  assert.deepEqual(moving(tree), ["chat_a: m-pop"]);
+  clock.tick(1000);
+  phase("chat_b", "failed");
+  assert.deepEqual(moving(tree), ["chat_b: m-pop"], "the one that was done before does not pop again");
+  unmount();
+});
+
+test("a branch opened turns its twisty and brings its rows in; what a filter leaves is just there", async () => {
+  const { tree, vm, unmount, clock } = await mounted(1000);
+  await settled();
+  vm.fold("chat_a");
+  assert.deepEqual(moving(tree), ["chat_a: m-shut"]);
+  clock.tick(1000);
+  vm.fold("chat_a");
+  assert.deepEqual(moving(tree), ["chat_a: m-turn", "notes: m-in"]);
+  clock.tick(1000);
+  vm.setFilter("chat_b");
+  vm.setFilter("");
+  assert.equal(tree.children.length, 3);
+  assert.deepEqual(moving(tree), []);
+  unmount();
 });

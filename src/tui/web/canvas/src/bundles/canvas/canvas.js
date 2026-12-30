@@ -5,7 +5,7 @@ import { onMac } from "./viewer.js";
 import { CELL_MENU, closeIntent } from "./cell_menu.js";
 import { trackDrag } from "./frame_controls.js";
 import { SIDEBAR_TOPIC, VIEW_MODES, effectiveMode, fitSelect } from "./view_mode.js";
-import { DROP_SLOT, hostOpenOf, openedBar, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf, wentWith } from "./canvas_state.js";
+import { DROP_SLOT, cellsCame, hostOpenOf, openedBar, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf, wentWith } from "./canvas_state.js";
 import { CanvasVM } from "./canvas_vm.js";
 import { mountFileHistory } from "./opened_file.js";
 import { createDocking } from "./dock_page.js";
@@ -491,9 +491,13 @@ export async function mountCanvas(o) {
 
   // THE FRAME, as it always was: its head (name, lock, reload, min, max,
   // close), its body (the renderer's shadow host) and a handle on each corner
-  const makeShell = (cell, key, rect) => {
+  const makeShell = (cell, key, rect, came = false) => {
     const el = document.createElement("div");
     el.className = "agent-frame";
+    el.classList.toggle("came", came);
+    // off once it has played: a frame moved in the DOM or shown again would play it again (what a view plays stays
+    // in its shadow root)
+    for (const end of ["animationend", "animationcancel"]) el.addEventListener(end, () => el.classList.remove("came"));
     el.dataset.id = cell.id; // the cell's agent id, for anyone addressing the DOM
     el.dataset["agent"] = cell.id;
     el.dataset["part"] = "frame";
@@ -602,13 +606,17 @@ export async function mountCanvas(o) {
     el.style.width = `${r.width}px`;
     el.style.height = `${r.height}px`;
   };
+  // the cells the canvas showed at the last drawing (`cellsCame`)
+  let shownCells = null;
   const draw = (plan) => {
     dock.columns(plan.dock);
+    const { shown, came } = cellsCame(shownCells, vm.model.value.cells);
+    shownCells = shown;
     const members = plan.frames.map((v) => v.id);
     for (const v of plan.frames) {
       const f = frames.get(v.id);
       if (f === undefined) {
-        makeShell(v.cell, v.key, v.rect);
+        makeShell(v.cell, v.key, v.rect, came.has(v.id));
         continue;
       }
       const was = f.cell;

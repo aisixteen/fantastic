@@ -19,6 +19,7 @@
 
 import { ViewModel, batch, computed, signal, view } from "../../client/vm.js";
 import { tint, tok } from "../skin/css.js";
+import { OVER_IN } from "./styles.js";
 
 /** THE CODING AGENTS the menu knows (owner 2026-10-08): LAUNCHERS — a tile
  *  starts the human's own installed program, interactive, in a terminal cell;
@@ -180,7 +181,9 @@ const CSS = `
     background: ${tok("color.surface.popup")};
     border-radius: ${tok("radius.bezel")};
     box-shadow: ${tok("shadow.popup")};
-    font: 13px ${tok("font.family.sans")}; color: ${tok("color.text.primary")}; overflow: hidden; }
+    font: 13px ${tok("font.family.sans")}; color: ${tok("color.text.primary")}; overflow: hidden;
+    animation: popup-in ${OVER_IN} ${tok("easing.standard")}; }
+  @keyframes popup-in { from { opacity: 0; transform: translateY(8px); } }
   .action-popup input { width: 100%; box-sizing: border-box; background: transparent; border: 0; outline: none;
     color: ${tok("color.text.bright")}; font: 20px ${tok("font.family.sans")}; padding: 14px 16px 12px 46px; }
   .action-popup .title { padding: 11px 16px 0; font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: ${tint("color.text.cool", 55)};

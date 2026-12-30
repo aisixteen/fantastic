@@ -117,6 +117,8 @@ async fn webkit(rig: &Rig, wk: &WebKitGtk, r: &mut Vec<(String, bool)>, info: &m
     info.insert("ua".into(), json!(wk.ua));
     let canvas = ui.canvas();
     ui.until(30.0, || canvas.present()).await?;
+    // the lists come after the canvas and move its switch
+    ui.expect("the lists", 20.0, || async { ui.agents_list().shown().await }).await?;
     canvas.switch("spatial").click().await?;
     frames(rig, &ui, None, r, info).await
 }

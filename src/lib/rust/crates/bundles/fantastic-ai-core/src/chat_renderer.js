@@ -23,6 +23,7 @@ var STYLE = `
 *{box-sizing:border-box}
 :host{display:block;height:100%;container-type:inline-size}
 .view{height:100%;margin:0}
+.view{--m-short:160ms;--m-mid:220ms;--m-long:320ms}
 .view{--pad:max(24px, calc((100% - 780px) / 2));display:flex;flex-direction:column;min-height:0;overflow:hidden;background:transparent;color:var(--fc-color-text-primary);font:14px/1.5 var(--fc-font-family-sans)}
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--fc-color-accent-base);outline-offset:2px}
@@ -38,7 +39,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .titles{flex:1 1 160px;min-width:0;display:flex;flex-direction:column;gap:3px}
 .titles .line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .head .name{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
-.state{font-size:11px;font-weight:600;line-height:18px;padding:0 8px;border-radius:var(--fc-radius-pill);color:var(--fc-color-text-muted);background:var(--fc-color-surface-well);box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
+.state{font-size:11px;font-weight:600;line-height:18px;padding:0 8px;border-radius:var(--fc-radius-pill);color:var(--fc-color-text-muted);background:var(--fc-color-surface-well);box-shadow:inset 0 0 0 1px var(--fc-color-line-button);transition:color var(--m-mid) var(--fc-easing-standard),background-color var(--m-mid) var(--fc-easing-standard)}
 .state[hidden]{display:none}
 .cost{font-size:11px;line-height:18px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
 .cost[hidden]{display:none}
@@ -70,9 +71,15 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .msg.not-sent{opacity:.5;text-decoration:line-through}
 .who.queued{max-width:100%;opacity:.6;font-style:italic}
 .who.ghost .msg{opacity:.6;box-shadow:none}
+.who .msg{transition:opacity var(--m-mid) var(--fc-easing-standard)}
+/* a bubble being written: a dot beside its last line, in the room every bubble leaves on its right (inside the
+   bubble it would count as its width) */
+.who.writes{position:relative}
+.who.writes::after{content:"";position:absolute;left:100%;bottom:15px;width:6px;height:6px;margin-left:8px;border-radius:50%;background:var(--fc-color-text-subtle);opacity:0;transition:opacity var(--m-mid) var(--fc-easing-standard)}
+.who.writes.live::after{opacity:1;animation:pulse var(--fc-duration-pulse) var(--fc-easing-in-out) infinite}
 .waits{display:flex;align-items:center;gap:8px;font-size:12px;font-style:italic;color:var(--fc-color-text-muted)}
 .waits button{height:24px;padding:0 10px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-raised);color:var(--fc-color-text-primary);font-size:12px;font-weight:600;font-style:normal}
-.back{height:20px;padding:0 8px;border:0;border-radius:var(--fc-radius-pill);background:transparent;color:var(--fc-color-text-subtle);font-size:11px;opacity:0}
+.back{height:20px;padding:0 8px;border:0;border-radius:var(--fc-radius-pill);background:transparent;color:var(--fc-color-text-subtle);font-size:11px;opacity:0;transition:opacity var(--m-short) var(--fc-easing-standard)}
 .who:hover>.back,.back:focus-visible{opacity:1}
 @media (hover:none){.back{opacity:.6}}
 .back-ask{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%;padding:8px 10px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);font-size:12px;text-align:left}
@@ -134,6 +141,7 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .inq .free input[type=text]{flex:1;min-width:0;height:32px;padding:0;border:0;outline:none;background:transparent;font:inherit;color:inherit}
 .inq .free button{min-height:32px;padding:0 12px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-control);background:var(--fc-color-surface-raised);font-weight:500}
 .inq .st{font-size:12px;color:var(--fc-color-status-warn-muted)}
+.inq{transition:opacity var(--m-mid) var(--fc-easing-standard)}
 .inq.answered{opacity:.75}
 .foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px;padding:2px var(--pad);font:11px var(--fc-font-family-mono);color:var(--fc-color-text-subtle)}
 .foot .clear{border:0;background:transparent;color:var(--fc-color-text-subtle);padding:2px 8px;border-radius:var(--fc-radius-control)}
@@ -150,6 +158,34 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .field .send:hover{background:var(--fc-color-accent-deep-hover)}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
 @keyframes spin{to{transform:rotate(360deg)}}
+/* MOTION: a class and its keyframes share a name (MOTIONS). An offset downward stays under the dialog's 18px of
+   bottom padding: past it the conversation would grow for a moment */
+.m-in{animation:m-in var(--m-mid) var(--fc-easing-standard)}
+.m-sent{animation:m-sent 260ms var(--fc-easing-standard)}
+.m-solid{animation:m-solid var(--m-mid) var(--fc-easing-standard)}
+.m-place{animation:m-place var(--m-mid) var(--fc-easing-standard)}
+.m-ask{animation:m-ask var(--m-long) var(--fc-easing-standard)}
+.m-show{animation:m-show var(--m-short) var(--fc-easing-standard)}
+.m-open{animation:m-open 180ms var(--fc-easing-standard)}
+.m-pop{animation:m-pop var(--m-long) var(--fc-easing-standard)}
+.live-status.m-show{animation:pulse var(--fc-duration-think) var(--fc-easing-in-out) infinite,m-show var(--m-short) var(--fc-easing-standard)}
+/* a reply that landed: an edge and a light wash that go; a failed one in its colour, and twice */
+.m-done,.m-fail{position:relative}
+.m-done{--mark:var(--fc-color-status-ok)}
+.m-fail{--mark:var(--fc-color-status-error)}
+.m-done::after,.m-fail::after{content:"";position:absolute;inset:1px;border-radius:var(--fc-radius-chip);pointer-events:none;opacity:0;background:linear-gradient(90deg,var(--mark) 0 3px,color-mix(in srgb,var(--mark) 12%,transparent) 3px)}
+.m-done::after{animation:m-done 600ms var(--fc-easing-in-out)}
+.m-fail::after{animation:m-fail 900ms var(--fc-easing-in-out)}
+@keyframes m-in{from{opacity:0;transform:translateY(10px)}}
+@keyframes m-sent{from{opacity:0;transform:translateY(36px)}}
+@keyframes m-solid{from{opacity:.6;transform:translateY(14px)}}
+@keyframes m-place{from{transform:translateY(14px)}}
+@keyframes m-ask{from{opacity:0;transform:translateY(14px) scale(.97)}}
+@keyframes m-show{from{opacity:0}}
+@keyframes m-open{from{opacity:0;transform:translateY(-6px)}}
+@keyframes m-pop{from{opacity:0;transform:scale(.4)}60%{opacity:1;transform:scale(1.2)}}
+@keyframes m-done{from{opacity:.8}}
+@keyframes m-fail{from,50%{opacity:1}25%{opacity:.2}}
 @container (max-width:520px){
 .view{--pad:16px;font-size:15px}
 .head{flex-wrap:nowrap;gap:12px;padding:10px 12px 10px 16px}
@@ -179,7 +215,7 @@ details.tools>summary,details.think>summary{min-height:40px}
 .inq .free input[type=text]{height:44px;font-size:16px}
 .inq .free button{min-height:44px;text-align:center}
 }
-@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 `;
 
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A bubble is
@@ -765,7 +801,7 @@ export function headOf(m, nowMs, st) {
 }
 
 // THE TRANSCRIPT is a list of entries, in order (the view draws one node per entry):
-//   {kind: "msg", role, text, meta, muted, cost}     a bubble (`live`: text and notSent are signals; a
+//   {kind: "msg", role, text, meta, muted, cost}     a bubble (`live`: text, busy and notSent are signals; a
 //                                                    person's: `waits`, a signal, while no call has read it, #1354)
 //   {kind: "think", text, cut}                       a kept thought (`live`: text, busy, summary signals)
 //   {kind: "tools", calls, cost, rev}                a run of tool calls (`rev` moves when one changes)
@@ -814,7 +850,7 @@ export class ChatVM extends ViewModel {
   });
   queue = computed(() => {
     this.rev.value;
-    return this.model.queued.slice();
+    return this.#landing.concat(this.model.queued);
   });
   placeholder = computed(() => (this.name.value ? "Message " + this.name.value : "Message"));
 
@@ -857,6 +893,17 @@ export class ChatVM extends ViewModel {
   // the rows last read of the chat's jobs and monitors (#1290), by id; the newest read
   #runRows = signal({ jobs: {}, monitors: {} });
   #runsSeq = 0;
+  // what is read now (the boot, a reconnect): its rows are drawn without motion; the newest read counts
+  #hush = null;
+  // the stored rows were drawn once; they are being drawn for the first time now
+  #drew = false;
+  #first = false;
+  // the queued sends whose rows were read and are not drawn yet: they stay in the queue until they are
+  #landing = [];
+  // for the view's motion: the entries that draw a row again that was drawn before, and this page's queued
+  // sends that the drawing being made holds as rows
+  redrawn = new WeakSet();
+  sent = [];
   // what the chat's whole rows said when the transcript was last drawn: the folds, the thoughts, the whole texts
   #whole = { folds: new Map(), thoughts: new Map(), texts: new Map() };
 
@@ -883,9 +930,23 @@ export class ChatVM extends ViewModel {
       if (this.#timer) clock.clearTimeout(this.#timer);
       if (this.#rowTimer) clock.clearTimeout(this.#rowTimer);
     });
-    this.#boot().catch((e) => {
-      if (!this.disposed) this.#notice("✕ " + (e && e.message ? e.message : e), "error");
-    });
+    this.#stillWhile(
+      this.#boot().catch((e) => {
+        if (!this.disposed) this.#notice("✕ " + (e && e.message ? e.message : e), "error");
+      }),
+    );
+  }
+
+  /** True while what is drawn was there before this view or came while it was away: nothing moves. */
+  get still() {
+    return this.#hush !== null || this.#first;
+  }
+  // the view is still until `p` ends, or a later read's
+  #stillWhile(p) {
+    const my = (this.#hush = {}), end = () => {
+      if (this.#hush === my) this.#hush = null;
+    };
+    p.then(end, end);
   }
 
   /** The person's name shown on messages from other agents: the reflect's, else the id. */
@@ -964,6 +1025,7 @@ export class ChatVM extends ViewModel {
       const key = it.kind === "card" ? "card " + it.agent : it.kind + " " + it.id;
       const e = this.#entryOf(it), says = JSON.stringify(e), had = before.get(key);
       const at = had !== undefined && (had.says === says || it.kind === "tools") ? had.entry : e;
+      if (had !== undefined && at === e) this.redrawn.add(e);
       if (it.kind === "tools") {
         if (at === e) e.rev = signal(0);
         else if (had.says !== says) {
@@ -1066,12 +1128,20 @@ export class ChatVM extends ViewModel {
   // cancelled pass stored its rows before its end is told)
   #over(why) {
     const text = this.#streamed && why !== "cancelled";
+    this.#written();
     this.#live = [];
     this.#streamed = false;
     if (text) this.#settling = true;
     if (this.#early) this.model.stale = true;
     this.#early = false;
     return text;
+  }
+
+  // no part is being written any more: a pass can end with no end told of its part (a restart)
+  #written() {
+    Object.keys(this.#drafts).forEach((id) => {
+      this.#drafts[id].entry.busy.value = false;
+    });
   }
 
   // a part that streamed ends without being kept: an empty thought goes, a text is marked not sent
@@ -1083,7 +1153,7 @@ export class ChatVM extends ViewModel {
       this.#remove(d.entry);
       return;
     }
-    if (d.kind === "thinking") d.entry.busy.value = false;
+    d.entry.busy.value = false;
     if (d.kind === "text") d.entry.notSent.value = why;
   }
 
@@ -1156,7 +1226,7 @@ export class ChatVM extends ViewModel {
         const e =
           kind === "thinking"
             ? { kind: "think", live: true, text: signal(""), busy: signal(true), summary: signal("thinking"), t0: this.clock.now() }
-            : { kind: "msg", role: "assistant", meta: "", live: true, text: signal(""), notSent: signal("") };
+            : { kind: "msg", role: "assistant", meta: "", live: true, text: signal(""), busy: signal(true), notSent: signal("") };
         this.#push(e);
         this.#live.push(e);
         this.#drafts[str(p, "stream_id")] = { entry: e, kind: kind, text: "" };
@@ -1185,7 +1255,7 @@ export class ChatVM extends ViewModel {
               d.entry.busy.value = false;
               d.entry.summary.value = "thought for " + ((this.clock.now() - d.entry.t0) / 1000).toFixed(1) + "s";
             });
-        }
+        } else d.entry.busy.value = false;
         break;
       case "part_abort":
         if (this.#here(p)) this.#settle(str(p, "stream_id"), str(p, "reason") || "aborted");
@@ -1271,6 +1341,7 @@ export class ChatVM extends ViewModel {
     if (e.state.peek() !== "open") return;
     const re = e.q.re;
     e.state.value = "sending";
+    e.said = text;
     if (!this.#answered.includes(e)) this.#answered.push(e);
     this.#heldRe[re] = true;
     this.#call({ type: "send", text: text, client_id: this.me, re: re }).then((r) => {
@@ -1329,7 +1400,9 @@ export class ChatVM extends ViewModel {
     // the running cost the head shows until the rows are drawn (a redraw below reads it again)
     const cost = { cost: m.cost, costRow: m.costRow };
     // the rows read settle the queued sends they hold; the person's messages are drawn from the history
-    if (this.st.cmSeen(m, fresh, (r) => this.#rowPerson(r), this.id).length > 0) m.stale = true;
+    const came = this.st.cmSeen(m, fresh, (r) => this.#rowPerson(r), this.id);
+    this.#landing.push(...came);
+    if (came.length > 0) m.stale = true;
     this.#ran(fresh, null);
     // the answer of a card answered here is stored: it is drawn as a message, and the card goes
     if (answersIn(fresh, this.id).some((re) => this.#answered.some((e) => e.q.re === re))) m.stale = true;
@@ -1401,17 +1474,17 @@ export class ChatVM extends ViewModel {
     this.st.cmLost(this.model);
     this.#bump();
     this.#readRuns();
-    this.#followStatus().then((runs) => {
+    this.#stillWhile(this.#followStatus().then((runs) => {
       if (this.disposed) return;
       // the call that drew live here ended meanwhile (another may run by now): its answer is a stored row
       if (runs !== undefined && runs !== this.#pass) {
+        this.#written();
         this.#live = [];
         this.#drafts = {};
         this.#streamed = false;
       }
-      this.#inquiries();
-      this.#newRows();
-    });
+      return Promise.all([this.#inquiries(), this.#newRows()]);
+    }));
   }
 
   // THE COMPOSER
@@ -1452,6 +1525,7 @@ export class ChatVM extends ViewModel {
         if (this.disposed) return;
         // the stored row is read now (or drawn again) whatever the agent is doing: no event may come
         if (settled) {
+          if (!this.entries.peek().some((e) => e.row === r.re)) this.#landing.push(q);
           m.stale = true;
           this.#bump();
         }
@@ -1723,7 +1797,7 @@ export class ChatVM extends ViewModel {
     const texts = textsOf(head);
     // the rows read settle the queued sends they hold (their stored rows are drawn below), and say
     // what the chat's own calls run, from their whole texts where read
-    st.cmSeen(m, tl.rows, (r) => this.#rowPerson(r, texts), this.id);
+    this.#landing.push(...st.cmSeen(m, tl.rows, (r) => this.#rowPerson(r, texts), this.id));
     this.#ran(tl.rows, texts);
     // the running call keeps what it drew live: its rows are not stored yet
     const list = this.entries.peek();
@@ -1744,11 +1818,19 @@ export class ChatVM extends ViewModel {
     const items = shapeRows(st.rewound(tl.rows, this.#whole.folds), this.#whole.thoughts, texts, this.id, st.passCost);
     m.calls = callsOut(items);
     const stamps = new Map(tl.rows.map((r) => [r.id, obj(r, "attributes").ts]));
+    this.#first = !this.#drew;
+    this.#drew ||= !tl.failed;
+    // a row newer than these is drawn by a drawing still to come: its message stays in the queue till then
+    const next = my < this.#drawings || m.stale;
+    this.sent = this.#landing.filter((q) => q.re <= tl.lastId);
+    this.#landing = next ? this.#landing.filter((q) => q.re > tl.lastId) : [];
     batch(() => {
       this.entries.value = this.#waitingLast(this.#entriesOf(items, stamps).concat(this.#answered, open, this.#told, kept));
       this.earlier.value = { n: tl.earlier, disabled: false };
       this.#bump();
     });
+    this.#first = false;
+    this.sent = [];
     if (!tl.failed) cut.filter((q) => m.queued.includes(q)).forEach((q) => this.#returned(q, q.cut));
     return true;
   }
@@ -1803,9 +1885,69 @@ export class ChatVM extends ViewModel {
       }
       this.#bump();
     }
-    this.#inquiries();
+    await this.#inquiries();
   }
 }
+
+// WHAT MOVES WHEN THE TRANSCRIPT IS DRAWN AGAIN: the entries of `list` that came at its end, each with the class
+// it enters by ("": it takes the place of one the person sees already, so it does not enter). An entry not
+// named was there before, or is an older one. `had`: drawn before; `gone`: the entries that left in the same
+// update; `redrawn`: the entries that draw a row again; `sent`: the person's queued messages that are
+// rows now, each known by its row (which may name its sender: the page's own agent)
+export function arrivals(list, had, gone, redrawn, sent) {
+  const out = new Map();
+  const live = (e) => e.live === true || e.partial === true;
+  const answer = (e) => e.kind === "msg" && e.role === "assistant" && !e.meta;
+  // new rows come after the last row that was there; what is always drawn under the rows marks no end
+  const under = (e) => live(e) || e.kind === "inquiry" || e.kind === "notice" || (e.waits !== undefined && e.waits.peek());
+  let from = list.length;
+  while (from > 0 && (!had(list[from - 1]) || under(list[from - 1]))) from--;
+  const fresh = list.slice(from).filter((e) => !had(e) && !redrawn.has(e));
+  // an answer drawn live is drawn again from its rows: its words, its thought, and with no words its calls
+  const drewLive = gone.some(live) || list.some((e) => had(e) && live(e));
+  let calls = gone.filter((e) => live(e) && answer(e)).length - fresh.filter((e) => !live(e) && answer(e)).length;
+  const flat = (t) => t.replace(/\n/g, " ").trim();
+  const mine = sent.slice(), answers = gone.filter((e) => e.kind === "inquiry" && e.state.peek() === "answered");
+  const taken = (from, is) => {
+    const i = from.findIndex(is);
+    if (i >= 0) from.splice(i, 1);
+    return i >= 0;
+  };
+  fresh.forEach((e) => {
+    let cls = "m-in";
+    if (live(e)) cls = "m-in";
+    else if (drewLive && (answer(e) || e.kind === "think")) cls = "";
+    else if (e.kind === "tools" && calls > 0) {
+      calls--;
+      cls = "";
+    } else if (e.kind === "notice" && gone.some((g) => g.kind === "notice" && g.text === e.text)) cls = "";
+    else if (e.kind === "msg" && e.role === "user" && !e.muted) {
+      // my message leaves the queue for its place; one that waits stays as faded as it was
+      if (taken(mine, (q) => q.re === e.row)) cls = e.waits !== undefined && e.waits.peek() ? "m-place" : "m-solid";
+      else if (taken(answers, (g) => flat(g.said) === flat(e.text))) cls = "";
+    } else if (e.kind === "inquiry") cls = "m-ask";
+    else if (e.kind === "card") cls = "m-show";
+    out.set(e, cls);
+  });
+  return out;
+}
+// a call's reply that says the call failed: its body is an object with an `error`
+export function failedReply(text) {
+  const m = /(?:^|\n|\]\s?)(\{\s*"[\s\S]*)$/.exec(text);
+  if (!m) return false;
+  const e = jsonEnd(m[1], 0);
+  try {
+    const v = JSON.parse(m[1].slice(0, e < 0 ? undefined : e));
+    return v.error !== undefined && v.error !== null;
+  } catch (err) {
+    // cut short: its first key says it
+    return /^\{\s*"error"\s*:/.test(m[1]);
+  }
+}
+// THE MOTIONS: each is a class and the keyframes of the same name, set when a node is made or changes, and taken
+// off when it has played (a node moved or shown again plays its class again). Transform and opacity only: the
+// height of the conversation never moves for it, and nothing waits for one.
+const MOTIONS = ["m-in", "m-sent", "m-solid", "m-place", "m-ask", "m-show", "m-open", "m-done", "m-fail", "m-pop"];
 
 // THE VIEW: the frame's markup, drawn from the VM by a few effects; the transcript keeps one node
 // per entry (its DOM cache), so a redraw moves nothing that stays and a live part keeps its node.
@@ -1818,6 +1960,21 @@ export function render(root, vm) {
     if (txt !== undefined) e.textContent = txt;
     return e;
   };
+  // MOTION: `node` plays `cls`, unless what is drawn is no news (`vm.still`)
+  const play = (node, cls) => {
+    if (!vm.still) node.classList.add(cls);
+  };
+  const played = (ev) => {
+    if (MOTIONS.includes(ev.animationName)) ev.target.classList.remove(ev.animationName);
+  };
+  ["animationend", "animationcancel"].forEach((k) => root.addEventListener(k, played));
+  // shown or hidden at once; shown, it fades in
+  const shown = (node, on) => {
+    if (on && node.hidden) play(node, "m-show");
+    node.hidden = !on;
+  };
+  // the entry being made came just now: what it draws later (its file buttons, its pictures) fades in
+  let fresh = false;
   // an agent's words, drawn as the Markdown and the math they are written in (#1353); `texts`
   // keeps each as it was written, for a copy
   const texts = new WeakMap();
@@ -1845,7 +2002,7 @@ export function render(root, vm) {
   // goes and its bytes are freed. At most `CARD_PICTURES` a card; the files past them, and what could not be read, keep
   // their names. What ends with a bubble (its card's watch, its pictures) is kept by the bubble's node (`ended`).
   const ended = new WeakMap();
-  const smallPicture = (b, st) => {
+  const smallPicture = (b, st, soft) => {
     const name = b.textContent;
     let seen = false, turn = 0, pic = null;
     const clear = () => {
@@ -1865,7 +2022,7 @@ export function render(root, vm) {
         // the card left meanwhile
         if (t !== turn) return p.free();
         pic = p;
-        const img = el("img", "files-thumb");
+        const img = el("img", soft ? "files-thumb m-show" : "files-thumb");
         img.dataset.part = "files-thumb";
         img.alt = name;
         // bytes the browser cannot draw: the name again
@@ -1890,8 +2047,8 @@ export function render(root, vm) {
     });
   };
   const fileAt = (st, among, line) => (line === undefined ? { path: st.path, among: among } : { path: st.path, among: among, line: line });
-  const openButton = (st, label, among, line) => {
-    const b = el("button", "file-open", label);
+  const openButton = (st, label, among, line, soft) => {
+    const b = el("button", soft ? "file-open m-show" : "file-open", label);
     b.type = "button";
     b.dataset.part = "file-open";
     b.dataset.path = st.path;
@@ -1906,6 +2063,7 @@ export function render(root, vm) {
     const written = [];
     sites.forEach((s) => s.found.forEach((f) => { if (written.indexOf(f.path) < 0) written.push(f.path); }));
     if (!written.length) return;
+    const soft = fresh;
     vm.statPaths(written).then((got) => {
       // the bubble went meanwhile
       if (!w.parentNode) return;
@@ -1927,19 +2085,19 @@ export function render(root, vm) {
         if (!there.length) return;
         if (String(s.e.tagName).toLowerCase() === "pre") {
           const row = unread(el("div", "file-row"));
-          there.forEach((f) => row.appendChild(openButton(by.get(f.path), "Open: " + (lastName(by.get(f.path).path) || f.path) + (f.line !== undefined ? ":" + f.line : ""), among, f.line)));
+          there.forEach((f) => row.appendChild(openButton(by.get(f.path), "Open: " + (lastName(by.get(f.path).path) || f.path) + (f.line !== undefined ? ":" + f.line : ""), among, f.line, soft)));
           s.e.appendChild(row);
           return;
         }
         let at = s.e;
         there.forEach((f) => {
-          const b = openButton(by.get(f.path), "Open", among, f.line);
+          const b = openButton(by.get(f.path), "Open", among, f.line, soft);
           putAfter(at, b);
           at = b;
         });
       });
       if (files.length < 2) return;
-      const card = el("div", "files");
+      const card = el("div", soft ? "files m-show" : "files");
       card.dataset.part = "files-card";
       card.appendChild(el("span", "k", "Files"));
       const shows = [];
@@ -1950,7 +2108,7 @@ export function render(root, vm) {
         b.dataset.path = st.path;
         b.title = st.path;
         b.onclick = () => vm.openPath(fileAt(st, among, lines.get(st.path)));
-        if (st.picture === true && shows.length < CARD_PICTURES) shows.push(smallPicture(b, st));
+        if (st.picture === true && shows.length < CARD_PICTURES) shows.push(smallPicture(b, st, soft));
         card.appendChild(b);
       });
       putAfter(m, card);
@@ -1992,6 +2150,7 @@ export function render(root, vm) {
     return effect(() => {
       if (e.waits.value) {
         w.classList.add("ghost");
+        if (fresh || w.parentNode) play(foot, "m-show");
         w.appendChild(foot);
       } else {
         w.classList.remove("ghost");
@@ -2013,6 +2172,7 @@ export function render(root, vm) {
     b.title = "take the conversation back to this message";
     ask.append(el("span", "", vm.st.REWIND_ASK), yes, no);
     b.onclick = () => {
+      play(ask, "m-open");
       e.asking.value = true;
     };
     no.onclick = () => {
@@ -2071,7 +2231,11 @@ export function render(root, vm) {
     if (e.waits) return { node: w, off: waiting(w, e) };
     if (!e.live) return { node: w, off: card };
     const m = w.querySelector(".msg");
+    // being written: a quiet mark beside the bubble, gone when its last word is there
+    w.classList.add("writes");
     const off = effect(() => {
+      if (e.busy.value) w.classList.add("live");
+      else w.classList.remove("live");
       drawText(m, e.text.value);
       const why = e.notSent.value;
       if (why) {
@@ -2081,12 +2245,19 @@ export function render(root, vm) {
     });
     return { node: w, off: off };
   };
+  // a box opened by its line: what it holds comes in
+  const opens = (box, sum, body) => {
+    sum.onclick = () => {
+      if (!box.open) play(body, "m-open");
+    };
+  };
   const thinkNode = (e) => {
     const d = el("details", "think" + (e.live ? " live" : "")), tb = el("div", "body", e.live ? "" : e.text);
     d.dataset.part = "think";
     tb.dataset.part = "think-body";
     const sum = el("summary", "", e.live ? "" : "thought · " + e.text.length + " chars" + (e.cut > 0 ? " (+" + e.cut + " cut)" : ""));
     d.append(sum, tb);
+    opens(d, sum, tb);
     if (!e.live) return { node: d };
     const off = effect(() => {
       tb.textContent = e.text.value;
@@ -2102,6 +2273,7 @@ export function render(root, vm) {
     const box = el("details", "tools"), sum = el("summary"), body = el("div");
     box.dataset.part = "tools";
     box.append(sum, body);
+    opens(box, sum, body);
     // a row per call, kept while its call says the same (its text may be opened)
     let rows = [];
     const off = effect(() => {
@@ -2119,10 +2291,15 @@ export function render(root, vm) {
         if (had[i] && had[i].says === says) return had[i];
         const row = el("div", "call");
         row.dataset.part = "tool-call";
+        // in a group drawn before: a call that came slides in, one whose reply came is marked, on the group's
+        // line while the group is closed
+        if (had[i]) {
+          if (had[i].waits && c.reply !== null) play(box.open ? row : sum, failedReply(c.reply) ? "m-fail" : "m-done");
+        } else if (had.length > 0 && box.open) play(row, "m-in");
         row.appendChild(el("div", "ct" + (c.reply === null && c.waits ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
         if (c.args) toolText(el, c.args).forEach((n) => row.appendChild(n));
         if (c.reply !== null) toolText(el, c.reply).forEach((n) => row.appendChild(n));
-        return { row: row, says: says };
+        return { row: row, says: says, waits: c.reply === null };
       });
       rows.forEach((r, i) => {
         if (body.children[i] !== r.row) body.insertBefore(r.row, body.children[i] || null);
@@ -2215,6 +2392,7 @@ export function render(root, vm) {
       });
       if (state === "answered") {
         card.classList.add("answered");
+        play(st, "m-show");
         card.dataset.state = "answered";
         row.textContent = "";
       }
@@ -2236,6 +2414,7 @@ export function render(root, vm) {
       line.textContent = vm.st.asideText(e.n, open);
       line.setAttribute("aria-expanded", open ? "true" : "false");
       const pressed = body.hidden === open && dialog.contains(box);
+      if (pressed && open) play(body, "m-open");
       body.hidden = !open;
       untracked(() => {
         if (inner.length !== list.length) {
@@ -2279,19 +2458,24 @@ export function render(root, vm) {
     effect(() => {
       const list = vm.entries.value;
       untracked(() => {
-        const want = new Set(list);
+        const want = new Set(list), gone = [];
         nodes.forEach((n, e) => {
           if (want.has(e)) return;
+          gone.push(e);
           nodes.delete(e);
           drop(n);
         });
+        const came = vm.still ? new Map() : arrivals(list, (e) => nodes.has(e), gone, vm.redrawn, vm.sent);
         let at = 1;
         list.forEach((e) => {
           let n = nodes.get(e);
           if (!n) {
+            fresh = came.has(e);
             n = make(e);
+            fresh = false;
+            if (came.get(e)) n.node.classList.add(came.get(e));
             nodes.set(e, n);
-          }
+          } else if (dialog.children[at] !== n.node) MOTIONS.forEach((c) => n.node.classList.remove(c));
           if (dialog.children[at] !== n.node) dialog.insertBefore(n.node, dialog.children[at] || null);
           at++;
         });
@@ -2302,6 +2486,7 @@ export function render(root, vm) {
     effect(() => {
       const h = vm.head.value;
       const badge = $("badge"), pill = $("state"), cost = $("cost");
+      if (badge.dataset.state !== h.state && h.glyph) play(badge, "m-pop");
       badge.dataset.state = h.state;
       badge.textContent = h.glyph;
       badge.hidden = h.state === "idle";
@@ -2309,14 +2494,14 @@ export function render(root, vm) {
       pill.dataset.phase = h.phase;
       pill.dataset.reason = h.reason;
       pill.textContent = h.label;
-      pill.hidden = h.label === "";
+      shown(pill, h.label !== "");
       cost.textContent = h.cost;
       cost.hidden = h.cost === "";
-      $("stop").hidden = !h.stop;
-      $("sendnow").hidden = !h.sendNow;
+      shown($("stop"), h.stop);
+      shown($("sendnow"), h.sendNow);
       statusEl.textContent = h.status;
-      statusEl.hidden = h.status === "";
-      down.hidden = !h.down;
+      shown(statusEl, h.status !== "");
+      shown(down, h.down);
       // following, the view's place is its end (#1360): a browser that holds the rows on the screen in
       // theirs, as older ones leave the top, moves it off the end, and that reads as the reader's scroll
       dialog.style.overflowAnchor = h.down ? "" : "none";
@@ -2329,9 +2514,9 @@ export function render(root, vm) {
     effect(() => {
       const count = vm.runsCount.value, r = vm.runs.value, b = $("runs"), list = $("runslist");
       b.textContent = count;
-      b.hidden = count === "";
+      shown(b, count !== "");
       b.setAttribute("aria-expanded", String(r.open));
-      list.hidden = !r.open || count === "";
+      shown(list, r.open && count !== "");
       list.replaceChildren(
         ...r.lines.map((t) => {
           const n = el("div", "runs-line", t);
@@ -2359,14 +2544,16 @@ export function render(root, vm) {
             qnodes.delete(q);
             n.remove();
           });
-          qs.forEach((q) => {
+          qs.forEach((q, i) => {
             let n = qnodes.get(q);
             if (!n) {
               n = bubble("user", q.text, "");
               n.classList.add("queued");
+              play(n, "m-sent");
               qnodes.set(q, n);
             }
-            queue.appendChild(n);
+            // one in its place stays there: put in again, it would enter again
+            if (queue.children[i] !== n) queue.insertBefore(n, queue.children[i] || null);
           });
         });
       });
@@ -2477,6 +2664,7 @@ export function render(root, vm) {
     follower.disconnect();
     sized.disconnect();
     window.removeEventListener("keydown", onKey);
+    ["animationend", "animationcancel"].forEach((k) => root.removeEventListener(k, played));
     // the cards' renderers unmount with the frame
     nodes.forEach((n) => {
       if (n.off) n.off();
