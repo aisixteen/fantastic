@@ -70,7 +70,7 @@ export function exactLine(argv) {
 }
 
 /** The parts the popup draws (`data-part`, #921; a keyed part is its name and a colon). */
-export const PARTS = ["action-popup", "action-input", "tile:", "tile-label"];
+export const PARTS = ["action-popup", "action-input", "tile:", "tile-label", "action-spot"];
 
 /** Tiles per row. */
 export const COLS = 5;
@@ -152,6 +152,7 @@ export function layout(counts, cols = COLS) {
 
 // ── icons: inline SVG, 24×24, stroke = currentColor ─────────────────────────
 const PATH = {
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   ask: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l3 3-3 3M12.5 15H17"/>',
   agent: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
@@ -174,45 +175,51 @@ export function iconSvg(icon) {
   return `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${PATH[icon]}</svg>`;
 }
 
-const SECTION_TITLE = { host: "host", coding: "host · coding agents" };
+const SECTION_TITLE = { host: "On this computer", coding: "Coding agents" };
 
 const CSS = `
-  .action-popup { position: fixed; z-index: 1000; width: 520px; max-width: calc(100vw - 32px);
-    background: ${tok("color.surface.popup")};
+  .action-popup { position: fixed; z-index: 1000; box-sizing: border-box; width: 520px; max-width: calc(100vw - 24px); padding: 14px;
+    background: linear-gradient(158deg, ${tok("color.surface.cell-lit")} 0, ${tok("color.surface.cell")} 100%), ${tok("color.surface.raised")};
     border-radius: ${tok("radius.bezel")};
-    box-shadow: ${tok("shadow.popup")};
-    font: 13px ${tok("font.family.sans")}; color: ${tok("color.text.primary")}; overflow: hidden;
+    box-shadow: inset 0 0 0 1px ${tint("color.ink", 10)}, ${tok("shadow.popup")};
+    font: 14px/1.4 ${tok("font.family.sans")}; color: ${tok("color.text.primary")};
     animation: popup-in ${OVER_IN} ${tok("easing.standard")}; }
-  @keyframes popup-in { from { opacity: 0; transform: translateY(8px); } }
-  .action-popup input { width: 100%; box-sizing: border-box; background: transparent; border: 0; outline: none;
-    color: ${tok("color.text.bright")}; font: 20px ${tok("font.family.sans")}; padding: 14px 16px 12px 46px; }
-  .action-popup .title { padding: 11px 16px 0; font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: ${tint("color.text.cool", 55)};
-    cursor: grab; user-select: none; }
+  @keyframes popup-in { from { opacity: 0; transform: scale(0.94); } }
+  .action-popup .title { display: flex; justify-content: space-between; gap: 12px; padding: 0 4px 9px; font-size: 13px; color: ${tok("color.text.muted")};
+    cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; }
+  .action-popup .title b { font-size: 14px; font-weight: 650; color: ${tok("color.text.bright")}; }
   .action-popup.dragging .title { cursor: grabbing; }
-
-  .action-popup .ask { position: relative; }
-  .action-popup .spark { position: absolute; left: 14px; top: 13px; color: ${tok("color.accent.base")}; }
-  .action-popup .grid { border-top: 1px solid ${tint("color.ink", 8)}; padding: 6px 10px 8px; max-height: 360px; overflow-y: auto; }
-  .action-popup .sect { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: ${tint("color.text.cool", 42)}; padding: 8px 6px 4px; }
-  .action-popup .row { display: grid; grid-template-columns: repeat(${COLS}, 1fr); gap: 4px; }
-  .action-popup .tile { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 10px 4px 8px;
-    border-radius: ${tok("radius.bubble")}; cursor: pointer; color: ${tok("color.text.primary")}; min-width: 0; }
-  .action-popup .tile .ic { color: ${tok("color.accent.base")}; display: flex; }
-  .action-popup .tile .lb { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .action-popup .tile .ht { font-size: 10px; color: ${tint("color.text.cool", 42)}; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .action-popup .tile.sel { background: ${tint("color.accent.base", 22)}; box-shadow: inset 0 0 0 1px ${tint("color.accent.base", 45)}; }
-  .action-popup .foot { padding: 6px 16px 9px; color: ${tint("color.text.cool", 40)}; font-size: 11px; border-top: 1px solid ${tint("color.ink", 6)}; }
-  /* NARROW SCREENS (a phone): one vertical list, full width, centred — each tile
-     a row (icon · label · hint) */
+  .action-popup .find { display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 12px; border-radius: ${tok("radius.panel")};
+    background: ${tint("color.ink", 8)}; color: ${tok("color.text.muted")}; }
+  .action-popup .find:focus-within { box-shadow: 0 0 0 2px ${tok("color.accent.base")}; }
+  .action-popup .find svg { flex: none; width: 18px; height: 18px; }
+  .action-popup input { flex: 1; min-width: 0; height: 100%; padding: 0; background: transparent; border: 0; outline: none;
+    color: ${tok("color.text.bright")}; font: 16px ${tok("font.family.sans")}; }
+  .action-popup input::placeholder { color: ${tok("color.text.muted")}; opacity: 1; }
+  .action-popup .grid { max-height: min(360px, calc(100vh - 200px)); overflow-y: auto; }
+  .action-popup .sect { margin: 14px 6px 6px; font-size: 12.5px; color: ${tok("color.text.muted")}; }
+  .action-popup .row { display: grid; grid-template-columns: repeat(${COLS}, 1fr); gap: 6px; padding: 2px; }
+  .action-popup .tile { display: grid; justify-items: center; gap: 7px; padding: 13px 4px 10px; border-radius: ${tok("radius.panel")};
+    cursor: pointer; text-align: center; min-width: 0; }
+  .action-popup .tile .pic { display: flex; color: ${tok("color.accent.text")}; }
+  .action-popup .tile .lb { font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .action-popup .tile .ht { font-size: 11px; color: ${tok("color.text.muted")}; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .action-popup .tile .ht:empty { display: none; }
+  .action-popup .tile:hover { background: ${tint("color.ink", 7)}; }
+  .action-popup .tile.sel { background: ${tint("color.accent.base", 22)}; box-shadow: inset 0 0 0 1.5px ${tok("color.accent.base")}; }
+  .action-popup .none { margin: 0; padding: 18px 6px 8px; color: ${tok("color.text.muted")}; }
+  .action-popup .foot { padding: 12px 6px 0; color: ${tok("color.text.muted")}; font-size: 12.5px; }
+  /* THE SPOT what is picked goes to */
+  .action-spot { position: fixed; z-index: 999; width: 22px; height: 22px; margin: -11px 0 0 -11px; pointer-events: none;
+    background: linear-gradient(${tok("color.accent.base")} 0 0) center / 2px 100% no-repeat, linear-gradient(${tok("color.accent.base")} 0 0) center / 100% 2px no-repeat; }
+  /* NARROW SCREENS (a phone): full width, two tiles a row, each its icon beside its name */
   @media (max-width: 640px) {
-    .action-popup { left: 8px !important; right: 8px !important; width: auto; top: 12vh !important; max-height: 76vh; display: flex; flex-direction: column; }
+    .action-popup { left: 12px !important; right: 12px !important; width: auto; top: 10vh !important; max-height: 80vh; display: flex; flex-direction: column; }
     .action-popup .grid { max-height: none; flex: 1; min-height: 0; }
-    .action-popup .row { grid-template-columns: 1fr; gap: 2px; }
-    .action-popup .tile { flex-direction: row; justify-content: flex-start; gap: 12px; padding: 10px 10px; }
+    .action-popup .row { grid-template-columns: 1fr 1fr; }
+    .action-popup .tile { display: flex; align-items: center; gap: 10px; padding: 11px 10px; text-align: left; }
     .action-popup .tile .lb { font-size: 15px; }
-    .action-popup .tile .ht { margin-left: auto; font-size: 11px; }
-    .action-popup input { font-size: 18px; }
-    .action-popup .foot { display: none; }
+    .action-popup .foot, .action-popup .title span, .action-spot { display: none; }
   }
 `;
 
@@ -290,34 +297,46 @@ export class PopupVM extends ViewModel {
  *  gone by then. Returns a closer. */
 export function openActionPopup(opts) {
   ensureStyle();
-  document.querySelector(".action-popup")?.remove();
+  for (const el of document.querySelectorAll(".action-popup, .action-spot")) el.remove();
   const vm = new PopupVM(opts);
   const box = document.createElement("div");
   box.className = "action-popup";
   box.dataset["part"] = "action-popup";
-  box.style.left = `${Math.max(16, Math.min(opts.screenX - 40, window.innerWidth - 536))}px`;
-  box.style.top = `${Math.max(16, Math.min(opts.screenY - 24, window.innerHeight - 480))}px`;
-  const spark = document.createElement("span");
-  spark.className = "spark";
-  spark.innerHTML = iconSvg("ask");
+  const left = Math.max(12, Math.min(opts.screenX + 16, window.innerWidth - 532));
+  const top = Math.max(12, Math.min(opts.screenY - 24, window.innerHeight - 440));
+  box.style.left = `${left}px`;
+  box.style.top = `${top}px`;
+  // it grows from its spot
+  box.style.transformOrigin = `${opts.screenX - left}px ${opts.screenY - top}px`;
+  const spot = document.createElement("div");
+  spot.className = "action-spot";
+  spot.dataset["part"] = "action-spot";
   const input = document.createElement("input");
-  input.placeholder = "ask, or search…";
+  input.placeholder = "Search";
+  input.setAttribute("aria-label", "Search");
   input.dataset["part"] = "action-input";
   const grid = document.createElement("div");
   grid.className = "grid";
   const foot = document.createElement("div");
   foot.className = "foot";
-  foot.textContent = "←↑↓→ pick · ⏎ go · esc close · drag the title to move the spot";
+  foot.textContent = "Arrows pick, Enter adds, Esc closes";
   const title = document.createElement("div");
   title.className = "title";
-  title.textContent = opts.title;
+  title.append(Object.assign(document.createElement("b"), { textContent: opts.title }), Object.assign(document.createElement("span"), { textContent: "drag here to move the spot" }));
   const ask = document.createElement("div");
-  ask.className = "ask";
-  ask.append(spark, input);
+  ask.className = "find";
+  ask.innerHTML = iconSvg("search");
+  ask.append(input);
   box.append(title, ask, grid, foot);
+  document.body.appendChild(spot);
   document.body.appendChild(box);
   // the insert point: the header drags the popup AND it (same offset)
   const ins = { x: opts.screenX, y: opts.screenY };
+  const mark = () => {
+    spot.style.left = `${ins.x}px`;
+    spot.style.top = `${ins.y}px`;
+  };
+  mark();
   title.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -330,6 +349,7 @@ export function openActionPopup(opts) {
       box.style.top = `${by + dy}px`;
       ins.x = ix + dx;
       ins.y = iy + dy;
+      mark();
     };
     const up = () => {
       box.classList.remove("dragging");
@@ -352,6 +372,7 @@ export function openActionPopup(opts) {
   const gone = view(box, vm, (el) => {
     if (!vm.done.value) return;
     el.remove();
+    spot.remove();
     document.removeEventListener("mousedown", away, true);
   });
   vm.own(stop);
@@ -400,7 +421,7 @@ function draw(grid, vm) {
       el.dataset["section"] = section;
       el.dataset["kind"] = t.pick.kind;
       el.dataset["part"] = `tile:${t.pick.kind}`;
-      el.innerHTML = `<span class="ic">${iconSvg(t.icon)}</span><span class="lb"></span><span class="ht"></span>`;
+      el.innerHTML = `<span class="pic">${iconSvg(t.icon)}</span><span class="lb"></span><span class="ht"></span>`;
       el.children[1].textContent = t.label;
       el.children[1].dataset["part"] = "tile-label";
       el.children[2].textContent = t.hint;
@@ -413,6 +434,7 @@ function draw(grid, vm) {
     }
     parts.push(h, row);
   }
+  if (parts.length === 0) parts.push(Object.assign(document.createElement("p"), { className: "none", textContent: `Nothing is called "${vm.query.value.trim()}"` }));
   grid.replaceChildren(...parts);
   grid.querySelector(".tile.sel")?.scrollIntoView({ block: "nearest" });
 }

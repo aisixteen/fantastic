@@ -1,22 +1,22 @@
-//! E73 cell chrome (owner 2026-10-11): the chrome shows when the pointer is just
+//! E73 cell chrome (owner 2026-10-11): the controls in a cell's head show when the pointer is just
 //! OUTSIDE a cell, on its real border (not only over the content); a handle on
 //! every corner resizes it with the opposite corner fixed; and the hover costs
 //! nothing measurable — the frame rate and the GPU process's CPU while the pointer
 //! sweeps over the cells match the pointer at rest, over an animated background;
-//! its ▁ button minimizes the cell to its bar and back (as a double click on the
-//! head does), and its ⤢ button views it full (as a click on it in the tree does)
+//! its minimize button makes the cell its head alone and back (as a double click on the
+//! head does), and its full view button shows it alone (as a click on it in the tree does)
 //! and, viewed full, takes it back to its view.
 //!
 //! Every head control reaches the canvas (#923): each is pressed through the driver and read
-//! back from the canvas's own state (its `state` call) or the agent's record on disk — 🔒 locks
-//! and unlocks, ⟳ asks the kernel for the renderer again, × hides (the agent stays), Shift+×
+//! back from the canvas's own state (its `state` call) or the agent's record on disk — lock locks
+//! and unlocks, reload asks the kernel for the renderer again, hide hides (the agent stays), Shift+hide
 //! deletes it, a double click on the head minimizes and back, a drag of the head moves the cell,
 //! the head's menu hides and deletes.
 //!
 //! Why whole product: the chrome shows on the pointer outside a cell, corner handles resize it, and the frame rate and GPU process CPU are measured in a real browser.
 //!
 //! It runs once in each run its registry tag lists (#926), each check named by its run:
-//! wide is the free canvas above; webkit presses ▁, ⤢, 🔒, ⟳ and × in a WebKitGTK window (Linux)
+//! wide is the free canvas above; webkit presses minimize, full view, lock, reload and hide in a WebKitGTK window (Linux)
 //! with the window's own pointer and click, each read back as wide reads it; narrow (under 768 px) forces col, which draws the cells as the
 //! dock's leaves with no frame, so no chrome, corner or head control: the narrow run holds that the
 //! leaves are every shown cell, and says why the rest is not there.
@@ -102,9 +102,9 @@ async fn sample(pg: &Page, profile: &str, sweep: bool, secs: f64, cpu: &mut Vec<
     Ok((fps, mean.round_ties_even() as i64))
 }
 
-/// The head's opacity on cell `id` (`1`: its chrome shows).
-async fn head_shown(ui: &Ui<'_>, id: &str) -> Result<Value> {
-    Ok(json!(ui.cell(id).part("frame-head").style("opacity").await?))
+/// The opacity of the controls in cell `id`'s head (`1`: they show).
+async fn controls_shown(ui: &Ui<'_>, id: &str) -> Result<Value> {
+    Ok(json!(ui.cell(id).part("controls").style("opacity").await?))
 }
 
 /// Where the canvas placed cell `id`, `[x, y, w, h]` (`null` when absent).
@@ -118,7 +118,7 @@ async fn state(ui: &Ui<'_>, id: &str) -> Result<Value> {
         "min": c.minimized().await?,
         "full": c.full().await? && ui.canvas().full_view().await?,
         "hash": ui.term_js("location.hash").await?,
-        "glyph": c.part("max").text().await?,
+        "pressed": c.part("max").attr("aria-pressed").await?,
     }))
 }
 
@@ -154,15 +154,17 @@ async fn wide(rig: &Rig, pg: &Page, info: &mut Map<String, Value>) -> Result<()>
     // 1. the pointer 10px ABOVE the cell and 10px RIGHT of it: the chrome shows
     mv(&pg, 700.0, 880.0).await?;
     pg.settled().await?;
-    info.insert("head_away".into(), head_shown(&ui, "c0").await?);
-    mv(&pg, body.x + 60.0, body.y - 38.0).await?;
+    info.insert("head_away".into(), controls_shown(&ui, "c0").await?);
+    // (the cell begins at its head, over the body)
+    let head = ui.cell("c0").part("frame-head").rect().await?.ok_or("no c0 head")?;
+    mv(&pg, body.x + 60.0, head.y - 10.0).await?;
     pg.settled().await?;
-    info.insert("head_above".into(), head_shown(&ui, "c0").await?);
+    info.insert("head_above".into(), controls_shown(&ui, "c0").await?);
     mv(&pg, 700.0, 880.0).await?;
     pg.settled().await?;
     mv(&pg, body.x + body.w + 10.0, body.y + 60.0).await?;
     pg.settled().await?;
-    info.insert("head_right".into(), head_shown(&ui, "c0").await?);
+    info.insert("head_right".into(), controls_shown(&ui, "c0").await?);
     // 2. every corner resizes; the opposite corner stays
     let mut corners = Map::new();
     for (corner, dx, dy) in [("nw", -30.0, -20.0), ("ne", 30.0, -20.0), ("sw", -30.0, 20.0), ("se", 30.0, 20.0)] {
@@ -340,7 +342,7 @@ async fn lock(rig: &Rig, ui: &Ui<'_>, id: &str) -> Result<Value> {
     press(&c, "lock").await?;
     let (on, a) = until_held(rig, ui, id, |x| x.is_some_and(|x| x["delete_lock"] == true)).await?;
     // the page sends on or off from what it heard: it has drawn the lock shut before the second press
-    ui.expect(&format!("{id}'s lock drawn shut"), ACT_S, || async { Ok(c.part("lock").text().await?.as_deref() == Some("🔒")) }).await?;
+    ui.expect(&format!("{id}'s lock drawn shut"), ACT_S, || async { Ok(c.part("lock").attr("class").await?.is_some_and(|k| k.contains("locked"))) }).await?;
     press(&c, "lock").await?;
     let (off, b) = until_held(rig, ui, id, |x| x.is_some_and(|x| x["delete_lock"] == false)).await?;
     Ok(json!({"ok": on && off, "on": a["delete_lock"], "off": b["delete_lock"]}))
@@ -377,10 +379,10 @@ async fn shift_close(rig: &Rig, pg: &Page, ui: &Ui<'_>) -> Result<Value> {
     Ok(json!({"ok": left && gone, "canvas_let_go": left, "record_gone": gone}))
 }
 
-/// A double click on c3's head (its title), then again: the canvas holds it minimized, then not.
+/// A double click on c3's head (its picture: under the pointer the controls stand over the end of a narrow cell's name), then again: the canvas holds it minimized, then not.
 async fn head_double_click(rig: &Rig, ui: &Ui<'_>) -> Result<Value> {
     let c = ui.cell("c3");
-    let t = c.part("frame-title");
+    let t = c.part("frame-face");
     t.hover().await?;
     t.double_click().await?;
     let (min, _) = until_held(rig, ui, "c3", |x| x.is_some_and(|x| x["place"]["min"] == true)).await?;
@@ -396,7 +398,7 @@ async fn head_double_click(rig: &Rig, ui: &Ui<'_>) -> Result<Value> {
 /// A drag of c3's head 30 px left and 24 px down: the canvas holds it moved that way, its size kept.
 async fn head_drag(rig: &Rig, ui: &Ui<'_>) -> Result<Value> {
     let p0 = held(rig, "c3").await?.ok_or("the canvas holds no c3")?["place"].clone();
-    let t = ui.cell("c3").part("frame-title");
+    let t = ui.cell("c3").part("frame-face");
     t.hover().await?;
     t.drag_by(-30.0, 24.0).await?;
     let (_, a) = until_held(rig, ui, "c3", |x| x.is_some_and(|x| x["place"]["x"] != p0["x"] || x["place"]["y"] != p0["y"])).await?;
@@ -406,10 +408,10 @@ async fn head_drag(rig: &Rig, ui: &Ui<'_>) -> Result<Value> {
     Ok(json!({"ok": ok, "before": p0, "after": p1}))
 }
 
-/// The head's menu on cell `id` (a right click on its title), then `intent`: `hide` leaves the
+/// The head's menu on cell `id` (a right click on its picture), then `intent`: `hide` leaves the
 /// agent in the canvas hidden, its record kept; `delete` takes it out, its record gone.
 async fn menu(rig: &Rig, ui: &Ui<'_>, id: &str, intent: &str) -> Result<Value> {
-    let t = ui.cell(id).part("frame-title");
+    let t = ui.cell(id).part("frame-face");
     t.hover().await?;
     t.right_click().await?;
     let item = ui.at(&[Q::part("cell-menu"), Q::part(&format!("menu:{intent}"))]);
@@ -506,8 +508,8 @@ fn checks_of(info: &Map<String, Value>, buttons: &str) -> Vec<(&'static str, boo
         ("chrome_shows_beside_the_cell", s("head_right").as_deref() == Some("1")),
         ("every_corner_resizes", ["nw", "ne", "sw", "se"].iter().all(|c| fixed(c, &corners[c]))),
         ("min_button_minimizes", flag("min", "min", false) && !flag("unmin", "min", true)),
-        ("max_button_views_full", flag("max", "full", false) && b["max"]["hash"].as_str().unwrap_or("").contains(buttons) && b["max"]["glyph"].as_str() == Some("⤡")),
-        ("max_button_goes_back", b["back"]["full"].as_bool() == Some(false) && b["back"]["glyph"].as_str() == Some("⤢")),
+        ("max_button_views_full", flag("max", "full", false) && b["max"]["hash"].as_str().unwrap_or("").contains(buttons) && b["max"]["pressed"] == "true"),
+        ("max_button_goes_back", b["back"]["full"].as_bool() == Some(false) && b["back"]["pressed"] == "false"),
         ("lock_button_locks_and_unlocks", ctl("lock")),
         ("reload_button_asks_the_renderer_again", ctl("reload")),
         ("close_hides_the_cell_and_the_agent_stays", ctl("close")),

@@ -10,16 +10,18 @@ import { DEFAULT_BACKGROUND, named } from "./stock.js";
 //
 //   inputs     name (the agent's pick: "" until it answers), web (the skin's backdrop is the
 //              page's own: a native one shows the window's material, and no background is drawn)
-//   outputs    shown: {background: drawn | none, source, image}
+//   outputs    shown: {background: drawn | none, source, image, light}
 //   commands   read() (the agent's reflect again: on its `agent_updated` and on each reconnect; a
 //              read the socket cut off, or a draining kernel refused, keeps what is drawn),
 //              backdrop(web)
 //   services   kernel (reflect, watch), id (the background agent's; null: none, nothing drawn)
 
 /** What the background canvas draws: under a web backdrop, once there is a background (`b`, a list
- *  entry), `drawn` with its GL source or its image URL; else `none`. */
+ *  entry), `drawn` with its GL source, its image URL or the skin's own light; else `none`. */
 export const bgOf = (web, b) =>
-  web && b !== null ? { background: "drawn", source: b.source ?? "", image: b.image ?? "" } : { background: "none", source: "", image: "" };
+  web && b !== null
+    ? { background: "drawn", source: b.source ?? "", image: b.image ?? "", light: b.light === true }
+    : { background: "none", source: "", image: "", light: false };
 
 /** The name a background agent's reflect picks (none: the default); null when the reply is none. */
 export function pickedOf(reply) {

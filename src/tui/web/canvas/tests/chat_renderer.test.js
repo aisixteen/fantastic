@@ -92,6 +92,14 @@ test("ten identical malformed-call reports draw as ONE report row, x10", () => {
   assert.deepEqual([out[0]["kind"], out[0]["text"]], ["report", `${MALFORMED} drop the wrapper ×10`]);
 });
 
+test("a correction's line says how many broken calls it stands for and whether the others ran (#1452)", () => {
+  assert.deepEqual(api.reportTitle(`${MALFORMED} line 1`), { n: "1 broken call", verbs: "nothing ran" });
+  assert.deepEqual(api.reportTitle(`${MALFORMED} line 1 ×10`), { n: "10 broken calls", verbs: "nothing ran" });
+  const ran = "[malformed call — the other calls ran] line 2";
+  assert.deepEqual(api.reportTitle(ran), { n: "1 broken call", verbs: "the other calls ran" });
+  assert.deepEqual(api.reportTitle(`${ran}\n\n${ran}\n\n${ran}\n\n(4 more malformed calls not shown.)`), { n: "7 broken calls", verbs: "the other calls ran" });
+});
+
 test("reports with another head, or after a message, are not folded into the run", () => {
   const out = plain(
     api.shapeRows([
@@ -373,9 +381,9 @@ test("a question opens a card; the answer is a message in the chat with the ques
   const { kernel, page, vm } = makeChat({ history: { rows: [] }, inquiries: () => ({ inquiries: open }), send: { accepted: true, re: 9 } });
   await flush();
   const [card] = vm.entries.value;
-  assert.deepEqual(card.q, { re: 4, kind: "single", text: "which one?", options: [{ value: "a", label: "a" }, { value: "b", label: "Bee" }] });
+  assert.deepEqual(card.q, { re: 4, kind: "single", text: "which one?", options: [{ value: "a", label: "a" }, { value: "b", label: "Bee" }], ts: 280 });
   assert.equal(vm.head.value.label, "asks you · 12 min");
-  assert.equal(vm.head.value.status, "asks you");
+  assert.equal(vm.head.value.status, "", "the line over the composer counts them");
   open = [];
   vm.answer(card, "b", "Bee");
   assert.equal(card.state.value, "sending");

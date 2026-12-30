@@ -33,9 +33,9 @@ pub use linux::*;
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 compile_error!("the desktop app supports macOS, Windows and Linux only");
 
-/// The dark skin's `color.page.bg` (`#06060c`), what an opaque window shows
+/// The dark skin's `color.page.bg` (`#120726`), what an opaque window shows
 /// before its page paints.
-pub const PAGE_BG: [u8; 3] = [0x06, 0x06, 0x0c];
+pub const PAGE_BG: [u8; 3] = [0x12, 0x07, 0x26];
 
 /// The material behind the window. Plain data.
 #[allow(dead_code)] // each OS constructs only its own materials

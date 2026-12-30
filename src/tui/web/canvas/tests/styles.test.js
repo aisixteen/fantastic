@@ -7,10 +7,10 @@ import { TERM_CSS } from "../src/bundles/terminal_view/terminal_view.js";
 
 // desktop hides the chrome off hover; a minimized cell is its bar alone, so the
 // bar must show regardless or the cell vanishes (owner 2026-10-12)
-test("a minimized cell's head bar and bezel show without hover", () => {
+test("a cell's head always shows; its buttons show under the pointer, for the chosen cell and for the keyboard (#1366)", () => {
   const css = CANVAS_CSS.replace(/\s+/g, " ");
-  assert.match(css, /\.agent-frame\.minimized > \.frame-head \{ opacity: 1 !important; pointer-events: auto !important; \}/);
-  assert.match(css, /\.agent-frame\.minimized::before \{ opacity: 1 !important; \}/);
+  for (const [, head] of css.matchAll(/ \.frame-head \{([^}]*)\}/g)) assert.doesNotMatch(head, /opacity: 0|pointer-events: none/);
+  for (const at of [":hover", ".chosen", ":focus-within"]) assert.ok(css.includes(`.agent-frame${at} > .frame-head .actions`), at);
 });
 
 test("a minimized cell hides its body, not unmounts it", () => {
@@ -70,8 +70,8 @@ test("every view that moves stands still under prefers-reduced-motion, pseudo-el
   const crates = [new URL("../../../../lib/rust/crates/bundles/", import.meta.url), new URL("../../../bundles/", import.meta.url)];
   const views = crates.flatMap((d) => readdirSync(d).map((c) => new URL(`${c}/src/`, d)).filter((u) => statSync(u, { throwIfNoEntry: false })?.isDirectory())).flatMap((u) => files(u).filter((f) => f.pathname.endsWith("renderer.js")));
   const all = [...files(new URL("../src/", import.meta.url)), ...views];
-  // the popup's style is in the page's head, with the canvas's
-  const moving = all.filter((f) => /\b(?:animation|transition)\s*:\s*[^;"]*(?:ms\b|\ds\b|\$\{)/.test(readFileSync(f, "utf8")) && !f.pathname.endsWith("/action_popup.js"));
+  // the popup's style is in the page's head, with the canvas's; the faces' is a part of the canvas's and the dock's
+  const moving = all.filter((f) => /\b(?:animation|transition)\s*:\s*[^;"]*(?:ms\b|\ds\b|\$\{)/.test(readFileSync(f, "utf8")) && !/\/(action_popup|cell_face)\.js$/.test(f.pathname));
   const names = moving.map((f) => f.pathname.split("/").slice(-2).join("/")).sort();
   assert.deepEqual(names, ["canvas/styles.js", "preview/styles.js", "src/agents_renderer.js", "src/chat_renderer.js"]);
   for (const f of moving) {

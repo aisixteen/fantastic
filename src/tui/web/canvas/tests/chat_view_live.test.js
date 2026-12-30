@@ -787,6 +787,9 @@ test("the live status row: thinking, calling a target's verb while its reply is 
   ev({ type: "status", phase: "done", detail: { send_id: "s", reason: "ok" } });
   await fire();
   assert.deepEqual([row().hidden, state()], [true, "done"], "refused calls are not waited for");
+  // the report is one closed line, its text beneath it (#1452)
+  const report = pg.root.querySelector(".report"), said = report.children.map((c) => c.textContent);
+  assert.deepEqual([report.open === true, ...said], [false, "1 broken callthe other calls ran", "[malformed call — the other calls ran] line 1"]);
   ev({ type: "status", phase: "thinking", detail: { send_id: "d" } });
   // a stored reply row arrives, the pass ends: the row is gone
   ev({ type: "part_start", kind: "text", stream_id: "t1" });
@@ -862,7 +865,7 @@ test("an answer of text alone ends the pass: working while a reply is still out,
   v.unmount();
 });
 
-test("the live status row says 'asks you' while a question is open, and 'waiting on job N' while a started job runs (#1250)", async () => {
+test("the line over the composer counts the open questions (#1260), and the live status row says 'waiting on job N' while a started job runs (#1250)", async () => {
   const pg = page();
   const st = store();
   let open = true;
@@ -872,11 +875,12 @@ test("the live status row says 'asks you' while a question is open, and 'waiting
     const n = pg.root.getElementById("dialog").querySelector('[data-part="live-status"]');
     return { text: n.textContent, hidden: n.hidden };
   };
-  assert.equal(e().text, "asks you");
+  const count = pg.root.getElementById("asks");
+  assert.deepEqual([count.textContent, count.hidden, e().hidden], ["1 question for you", false, true]);
   open = false;
   pg.emit({ type: "inquiry_closed", asker: "lead" });
   await drain();
-  assert.equal(e().hidden, true);
+  assert.deepEqual([count.hidden, e().hidden], [true, true]);
   st.add("user", '[reply to 2 · shell run]\n{"job_id":12,"status":"running"}');
   pg.reconnect();
   while (pg.t.fire() > 0) await drain();
@@ -2506,6 +2510,7 @@ test("a reply that lands is marked once, on the group's line while it is closed 
   box.open = true;
   st.add("user", '[reply to 10 · files list · ↑2 · 2 of 2 in batch 2]\n{"error":"no such folder","reason":"not_found"}', "lead");
   await read();
+  assert.deepEqual(box.querySelectorAll("pre").map((n) => n.classList.contains("bad")), [false, false, false, true], "the failed reply alone has the colours of a failure (#1452)");
   assert.deepEqual(marks(), ["call 1:m-fail"]);
   st.add("assistant", call("stat"));
   await read();

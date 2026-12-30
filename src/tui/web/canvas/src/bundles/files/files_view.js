@@ -25,6 +25,8 @@ export function mountFiles(ctx, o = {}) {
   const saved = o["state"] ?? {};
   const persist = typeof o["persist"] === "function" ? o["persist"] : () => {};
   const bridge = agentBridge(ctx.agent);
+  // the head over this view says what it is, where it stands for a part of the project the folder
+  ctx.page.head?.({ state: "", label: root === "" ? "file tree" : root });
   const files = filesVM("tree_panel");
   files.ensureRoster();
   const vm = new TreeVM({

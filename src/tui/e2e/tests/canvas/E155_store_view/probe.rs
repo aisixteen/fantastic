@@ -107,6 +107,8 @@ fn launch(_: &str) -> Fut<'_, World> {
         cells.extend(e56::seeds(&rig, port)?);
         let servers = e351::servers().await?;
         cells.extend(e351::seeds(&servers));
+        // E306 reads the list beside the canvas
+        rig.lists = true;
         if let Err(e) = rig.init(&cells, &e56::host_agents(port), false).await {
             rig.stop().await;
             return Err(e);

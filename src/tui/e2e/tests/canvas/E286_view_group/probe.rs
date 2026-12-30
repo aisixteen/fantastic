@@ -94,6 +94,8 @@ fn launch(_: &str) -> Fut<'_, World> {
         let up: Result<BTreeSet<String>> = async {
             w.rig.build(&[], None).await?;
             w.rig.make_home()?;
+            // its cases draw the lists beside the canvas, the view switch and fit
+            w.rig.lists = true;
             w.rig.init(&[], &[], false).await?;
             reset::children(&w.rig, CANVAS).await
         }

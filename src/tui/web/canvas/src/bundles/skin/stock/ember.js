@@ -137,6 +137,20 @@ export default {
           "components": [0.8784, 0.2745, 0.498],
           "hex": "#e0467f"
         }
+      },
+      "deep-on": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [1.0, 1.0, 1.0],
+          "hex": "#ffffff"
+        }
+      },
+      "deep-end": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.6902, 0.2275, 0.1098],
+          "hex": "#b03a1c"
+        }
       }
     },
     "status": {
@@ -522,6 +536,20 @@ export default {
           "hex": "#0a0508",
           "alpha": 0.6
         }
+      },
+      "cell": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.0902, 0.051, 0.0431],
+          "hex": "#170d0b"
+        }
+      },
+      "cell-lit": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1647, 0.0902, 0.0706],
+          "hex": "#2a1712"
+        }
       }
     },
     "line": {
@@ -561,7 +589,7 @@ export default {
           "colorSpace": "srgb",
           "components": [0.0, 0.0, 0.0],
           "hex": "#000000",
-          "alpha": 0.0
+          "alpha": 0
         }
       },
       "fg": {
@@ -576,6 +604,80 @@ export default {
           "colorSpace": "srgb",
           "components": [1.0, 0.4157, 0.1216],
           "hex": "#ff6a1f"
+        }
+      }
+    },
+    "light": {
+      "a": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.3529, 0.1216, 0.0627],
+          "hex": "#5a1f10"
+        }
+      },
+      "b": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.2353, 0.0706, 0.1882],
+          "hex": "#3c1230"
+        }
+      },
+      "c": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.4196, 0.1412, 0.0627],
+          "hex": "#6b2410"
+        }
+      },
+      "d": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1647, 0.0627, 0.0471],
+          "hex": "#2a100c"
+        }
+      }
+    },
+    "face": {
+      "a": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9137, 0.651, 0.949],
+          "hex": "#e9a6f2"
+        }
+      },
+      "b": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.6549, 0.5451, 0.9804],
+          "hex": "#a78bfa"
+        }
+      },
+      "c": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.6471, 0.7059, 0.9882],
+          "hex": "#a5b4fc"
+        }
+      },
+      "d": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9569, 0.6039, 0.7843],
+          "hex": "#f49ac8"
+        }
+      },
+      "e": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.8275, 0.7529, 0.9843],
+          "hex": "#d3c0fb"
+        }
+      },
+      "ink": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1412, 0.0392, 0.2902],
+          "hex": "#240a4a"
         }
       }
     }
@@ -1172,13 +1274,28 @@ export default {
     "$type": "fontFamily",
     "family": {
       "sans": {
-        "$value": ["system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "sans-serif"]
+        "$value": [
+          "system-ui",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "Segoe UI",
+          "sans-serif"
+        ]
       },
       "mono": {
-        "$value": ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"]
+        "$value": [
+          "ui-monospace",
+          "SFMono-Regular",
+          "Menlo",
+          "monospace"
+        ]
       },
       "terminal": {
-        "$value": ["SF Mono", "Menlo", "monospace"]
+        "$value": [
+          "SF Mono",
+          "Menlo",
+          "monospace"
+        ]
       }
     }
   },
@@ -1206,10 +1323,10 @@ export default {
   "easing": {
     "$type": "cubicBezier",
     "standard": {
-      "$value": [0.25, 0.1, 0.25, 1]
+      "$value": [0.25, 0.1, 0.25, 1.0]
     },
     "in-out": {
-      "$value": [0.42, 0, 0.58, 1]
+      "$value": [0.42, 0.0, 0.58, 1.0]
     }
   },
   "blur": {

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CanvasVM, TOAST_MS } from "../src/bundles/canvas/canvas_vm.js";
+import { followed } from "../src/bundles/canvas/canvas_state.js";
 import { modeKey } from "../src/bundles/canvas/view_mode.js";
 import { fakeClock, fakeKernel, flush, memoryStorage } from "./testkit.js";
 
@@ -127,14 +128,42 @@ test("Esc sends the cell viewed full back, not in fit, not while typing", () => 
   assert.deepEqual(kernel.sent("c", "max"), [{ type: "max", id: "a" }]);
 });
 
-test("the tree's moveTo centres the cell in spatial and picks it in fit", () => {
+test("the tree's moveTo brings the cell into view in spatial, only as far as needed, and picks it in fit", () => {
   const { vm } = make();
   vm.took(STATE);
   assert.equal(vm.moveTo("b"), null);
   assert.equal(vm.model.value.picked, "b");
   vm.setMode("spatial");
   assert.equal(vm.moveTo("a"), "a");
-  assert.deepEqual(vm.camera.value, { z: 1, ox: 340, oy: 180 });
+  assert.deepEqual(vm.camera.value, { z: 1, ox: 14, oy: 4 });
+  assert.equal(vm.at.value, "a", "the cell the person is at");
+});
+
+test("a scroll of the pane by the browser moves the free canvas's camera, and nothing in another view", () => {
+  const { vm } = make();
+  vm.took(STATE);
+  vm.scrolled(100, 20);
+  assert.deepEqual(vm.camera.value, { z: 1, ox: 0, oy: 0 }, "fit");
+  vm.setMode("spatial");
+  vm.scrolled(100, 20);
+  assert.deepEqual(vm.camera.value, { z: 1, ox: -100, oy: -20 });
+});
+
+test("the camera follows the browser to a field until its whole cell is seen, when the pane has room for it", () => {
+  const pane = { width: 1000, height: 800 }, cam = { z: 1, ox: 0, oy: 0 }, r = { x: 900, y: 40, width: 400, height: 500 };
+  assert.deepEqual(followed(r, pane, cam, 150, 0), { z: 1, ox: -324, oy: 0 }, "its right edge too");
+  assert.deepEqual(followed({ ...r, width: 1200 }, pane, cam, 150, 0), { z: 1, ox: -150, oy: 0 }, "larger than the pane: as far as the browser went");
+  assert.deepEqual(followed(undefined, pane, cam, 150, 0), { z: 1, ox: -150, oy: 0 });
+});
+
+test("a hidden cell viewed from the tree is shown full, and the person is at it", () => {
+  const { kernel, vm } = make();
+  vm.took({ ...STATE, cells: [STATE.cells[0], { ...STATE.cells[1], place: { ...STATE.cells[1].place, hidden: true } }] });
+  vm.setMode("spatial");
+  vm.view("b", false);
+  assert.deepEqual([kernel.sent("c", "show").length, kernel.sent("c", "max").length], [1, 1]);
+  kernel.emit("c", { type: "frame", cell: { ...STATE.cells[1], place: { ...STATE.cells[1].place, max: true } } });
+  assert.equal(vm.at.value, "b");
 });
 
 test("a file the list opens: its view made once, shown once its cell is here, and not past a later pick", async () => {

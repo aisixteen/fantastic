@@ -50,14 +50,31 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "side-open",
             "full-hint",
             "frame",
-            "frame-head",
-            "frame-title",
-            "frame-body",
-            "resize:",
-            "close",
             "cell-menu",
             "menu:",
         ],
+    ),
+    (
+        "src/tui/web/canvas/src/bundles/canvas/cell_frame.js",
+        &[
+            "frame-head",
+            "frame-face",
+            "frame-title",
+            "frame-line",
+            "controls",
+            "frame-body",
+            "far-card",
+            "resize:",
+            "close",
+        ],
+    ),
+    (
+        "src/tui/web/canvas/src/bundles/canvas/canvas_light.js",
+        &["canvas-empty"],
+    ),
+    (
+        "src/tui/web/canvas/src/bundles/canvas/add_here.js",
+        &["add-here"],
     ),
     (
         "src/tui/web/canvas/src/bundles/canvas/action_popup.js",
@@ -101,6 +118,8 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "dock",
             "leaf",
             "leaf-head",
+            "leaf-title",
+            "leaf-line",
             "leaf-body",
             "tab:",
             "dock-handle",
@@ -1199,6 +1218,22 @@ impl<'p> Canvas<'p> {
             .await
     }
 
+    /// The free canvas, as a person has it: a page with no lists shows it alone (#1366); one with
+    /// lists opens in fit, and it is picked with the view switch.
+    ///
+    /// # Errors
+    /// As [`Canvas::set_view_mode`], or the page does not draw it in [`ACT_S`].
+    pub async fn free(&self) -> crate::Result<()> {
+        if self.view_switch().shown().await? {
+            return self.set_view_mode("spatial").await;
+        }
+        self.ui
+            .expect("the free canvas", ACT_S, || async {
+                Ok(self.shown_mode().await?.as_deref() == Some("spatial"))
+            })
+            .await
+    }
+
     /// A spot on the bare canvas near (x, y) (page coordinates): nothing but the canvas under it, with room for a cell to the right and below it. `None` when there is none.
     ///
     /// # Errors
@@ -1505,6 +1540,22 @@ impl<'p> Popup<'p> {
                 Ok(input.eval(IS_FOCUSED).await?.as_bool() == Some(true))
             })
             .await
+    }
+
+    /// Where a person adds a cell on a phone: the middle of the strip after the last cell, scrolled to. A double tap
+    /// there opens it.
+    ///
+    /// # Errors
+    /// The page draws no such strip (a wide page, or one with lists).
+    pub async fn end_of_phone(&self) -> crate::Result<(f64, f64)> {
+        let end = self.ui.at(&[Q::part("add-here")]);
+        end.eval("(e) => (e.scrollIntoView({block: 'end'}), true)")
+            .await?;
+        let r = end
+            .rect()
+            .await?
+            .ok_or("the page has no strip after its last cell")?;
+        Ok((r.x + r.w / 2.0, r.y + r.h / 2.0))
     }
 
     /// Open it with the keyboard, Ctrl+K (the page takes Ctrl or Cmd): it opens at the pointer,

@@ -4,8 +4,9 @@
 // `canvas.js` reads its inputs off the page, calls these and binds what they return.
 
 import { exactLine } from "./action_popup.js";
+import { sublineOf } from "./cell_face.js";
 import { MOBILE_MAX_WIDTH, layoutFor, ordered } from "./layout.js";
-import { VIEW_MODES, cameraAfterCol, effectiveMode, fitRect, fitTarget, guestKey } from "./view_mode.js";
+import { SWITCH_H, VIEW_MODES, cameraAfterCol, effectiveMode, fitRect, fitTarget, guestKey } from "./view_mode.js";
 import { nameOf } from "../files/paths.js";
 
 // ─── the wire ─────────────────────────────────────────────────────
@@ -229,18 +230,34 @@ export function escapes(m, mode, popupOpen, typing) {
 /** A cell's title: its display name, else its id. */
 export const titleOf = (c) => (c.display_name !== "" ? c.display_name : c.id);
 
-/** What a frame's head shows: the name (with ` · ` and the id beside it when they differ) and the lock. */
-export function headOf(c) {
+/** What a frame's head shows: the name (its tip is the id when they differ), the line under it, how the agent does
+ *  (`said`: what its view says of itself, `ctx.page.head`) and the lock. */
+export function headOf(c, said = undefined) {
   const title = titleOf(c);
   const locked = c.delete_lock;
   return {
-    name: title === c.id ? title : `${title} · `,
-    id: title === c.id ? null : c.id,
+    name: title,
+    tip: title === c.id ? "" : c.id,
+    sub: sublineOf(c.handler_module, said),
+    state: said?.state ?? "",
     locked,
-    lock: locked ? "🔒" : "🔓",
     lockTitle: locked ? "unlock (allow delete)" : "lock (refuse delete)",
   };
 }
+
+/** The head of agent `id`'s leaf in a dock: `headOf` with its kind, by the first of `maps` (id -> cell) that knows it, else
+ *  its id alone. */
+export function leafHead(maps, id, said) {
+  const c = maps.map((m) => m.get(id)).find((x) => x !== undefined);
+  return c === undefined ? { name: id, sub: "", state: "", handler: "" } : { ...headOf(c, said), handler: c.handler_module };
+}
+
+/** Whether a press on the "add here" button adds: its second one (`detail`, two taps as on the bare canvas), or one by
+ *  the keyboard (0). */
+export const addsAt = (detail) => detail === 0 || detail === 2;
+
+/** Where the column view starts: under the view switch where the page has lists, else (#1366) at the top. */
+export const columnsTop = (lists) => (lists ? SWITCH_H : 0);
 
 /** An agent the list selected that is no cell of this canvas: drawn in fit, and under 768px in col as the column (#1288). */
 export const guestOf = (id) => ({ id, display_name: "", handler_module: "", has_renderer: true, delete_lock: false, place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false } });
@@ -272,8 +289,8 @@ export const pressedOf = (v) => [
   ["max", v.full],
 ];
 
-/** The drawing of `m` in `mode`, the pane `pane` px. */
-export function planOf(m, mode, pane, narrow = false) {
+/** The drawing of `m` in `mode`, the pane `pane` px, under the view switch's `strip` (0: no switch). */
+export function planOf(m, mode, pane, narrow = false, strip = SWITCH_H) {
   const ids = ordered(m.order, m.cells.keys());
   const cell = (id) => m.cells.get(id);
   // a docked cell is drawn by its group (#1099), never as a frame of its own
@@ -313,7 +330,7 @@ export function planOf(m, mode, pane, narrow = false) {
     const p = cell(id).place;
     free[id] = { x: p.x, y: p.y, width: p.w, height: p.h };
   }
-  if (fitId !== null) free[fitId] = fitRect(pane.width, pane.height);
+  if (fitId !== null) free[fitId] = fitRect(pane.width, pane.height, strip);
   // the two share the pane's width in halves: the chat the left one, the file the right one
   if (besideId !== null) {
     const all = free[fitId];
@@ -321,7 +338,7 @@ export function planOf(m, mode, pane, narrow = false) {
     free[fitId] = { ...all, width: left };
     free[besideId] = { ...all, x: all.x + left, width: all.width - left };
   }
-  if (overId !== null) free[overId] = fitRect(pane.width, pane.height);
+  if (overId !== null) free[overId] = fitRect(pane.width, pane.height, strip);
   const mins = new Set(shown.filter((id) => cell(id).place.min));
   const rects = free;
   // the opened file's frame is the last one: on top of what it is drawn over
@@ -357,10 +374,11 @@ export function planOf(m, mode, pane, narrow = false) {
   };
 }
 
-/** The view switch's buttons: the pressed one, whether the strip is offered (not under 768px), and the canvas's `data-view`. */
-export function switchOf(chosen, width) {
+/** The view switch's buttons: the pressed one, whether the strip is offered (not under 768px, and not on a canvas with
+ *  no lists beside it, `lists`), and the canvas's `data-view`. */
+export function switchOf(chosen, width, lists = true) {
   const pressed = Object.fromEntries(VIEW_MODES.map((v) => [v, v === chosen]));
-  return { pressed, hidden: layoutFor(width) === "column", view: effectiveMode(chosen, width) };
+  return { pressed, hidden: !lists || layoutFor(width) === "column", view: effectiveMode(chosen, width) };
 }
 
 /** The sidebar is hidden until mounted, and under 768px (the canvas edge to edge) unless the person
@@ -411,6 +429,60 @@ export const centreOn = (r, pane, z) => ({
   ox: pane.width / 2 - (r.x + r.width / 2) * z,
   oy: pane.height / 2 - (r.y + r.height / 2) * z,
 });
+
+/** Under this zoom a cell's text cannot be read: each cell is a card that says who it is and how it does (#1366). */
+export const FAR = 0.46;
+
+/** The room kept round a cell the camera goes to, px. */
+export const REVEAL_PAD = 24;
+
+// how far one side moves so that `at..at+size` stands inside `pane` with the pad: not at all when it does already; a
+// cell larger than the pane shows its start
+const nudge = (at, size, pane) => {
+  const end = pane - REVEAL_PAD;
+  if (size > pane - 2 * REVEAL_PAD || at < REVEAL_PAD) return REVEAL_PAD - at;
+  return at + size > end ? end - at - size : 0;
+};
+
+/** The camera that shows `r` in the pane: moved only as far as needed. From far away, where a cell is a card, it is
+ *  brought to its own size in the middle. */
+export function revealed(r, pane, cam) {
+  if (cam.z < FAR) return { z: 1, ...centreOn(r, pane, 1) };
+  return {
+    z: cam.z,
+    ox: cam.ox + nudge(r.x * cam.z + cam.ox, r.width * cam.z, pane.width),
+    oy: cam.oy + nudge(r.y * cam.z + cam.oy, r.height * cam.z, pane.height),
+  };
+}
+
+/** The camera after the browser scrolled the pane by (x, y) to a field of the cell at `r` (absent: of none): it moves
+ *  so far, and on until the whole cell is seen when the pane has room for it. */
+export function followed(r, pane, cam, x, y) {
+  const to = { ...cam, ox: cam.ox - x, oy: cam.oy - y };
+  const room = (size, of) => size * cam.z <= of - 2 * REVEAL_PAD;
+  return r && cam.z >= FAR && room(r.width, pane.width) && room(r.height, pane.height) ? revealed(r, pane, to) : to;
+}
+
+/** The dots of the free canvas at camera `c`: the step between two of them (40px of the canvas, doubled or halved so it
+ *  stays 28 to 56px on the screen) and where the first stands. */
+export function gridOf(c) {
+  let step = 40 * c.z;
+  while (step < 28) step *= 2;
+  while (step >= 56) step /= 2;
+  const mod = (v) => ((v % step) + step) % step;
+  return { step, x: mod(c.ox), y: mod(c.oy) };
+}
+
+/** THE NEXT QUESTION (#1260): of the agents that ask (`heads`: id -> {state, since}), the longest waiting first, the one
+ *  after `at`, from the first again; null: nobody asks. */
+export function nextAsker(heads, at) {
+  const asking = [...heads].filter(([, h]) => h.state === "asks").sort((a, b) => (a[1].since ?? 0) - (b[1].since ?? 0));
+  if (asking.length === 0) return null;
+  return asking[(asking.findIndex(([id]) => id === at) + 1) % asking.length][0];
+}
+
+/** The key that goes to the next question: Alt+N (Option+N on a Mac), but in a terminal, whose key it is. */
+export const isNextKey = (e, inTerminal) => e.altKey && !e.metaKey && !e.ctrlKey && e.code === "KeyN" && !inTerminal;
 
 /** The head menu's top-left: at the click, kept 4px inside the window. */
 export const menuAt = (x, y, menu, win) => ({

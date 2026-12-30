@@ -14,6 +14,9 @@ const CSS = `
 .view{padding:20px max(24px, calc((100% - 780px) / 2));color:var(--fc-color-text-primary);font:14px/1.5 var(--fc-font-family-sans);box-sizing:border-box;height:100%;overflow:auto}
 .view *{box-sizing:border-box}
 h1{font-size:18px;margin:0}
+/* a host with a head of its own over the view names the agent there */
+:host([data-host-head]) h1{display:none}
+:host([data-host-head]) .view{padding-top:6px}
 h2{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--fc-color-text-subtle);margin:22px 0 8px}
 .sub{color:var(--fc-color-text-muted)}
 .card{background:var(--fc-color-surface-raised);border:1px solid var(--fc-color-line-faint);border-radius:var(--fc-radius-card);padding:10px 12px;margin:0 0 8px}

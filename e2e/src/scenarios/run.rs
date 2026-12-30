@@ -204,6 +204,8 @@ fn launch(state: &str) -> Fut<'_, World> {
             // the page's own default view (no remembered choice), and the debug page hook
             rig.view = None;
             rig.page_hook = true;
+            // its scenarios press the list beside the canvas and the view switch
+            rig.lists = true;
         }
         rig.build(&[], None).await?;
         rig.make_home()?;

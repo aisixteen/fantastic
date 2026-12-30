@@ -13,7 +13,7 @@ import { fakeKernel, flush } from "./testkit.js";
 test("the record picks none: the backdrop's stock skin, dark on the web, glass under a native material", () => {
   const web = skinShown({ backdrop: "web" });
   assert.deepEqual([web.name.value, web.backdrop.value, web.colorScheme.value], ["dark", "web", "dark"]);
-  assert.match(web.text.value, /^:root \{\n  --fc-color-page-bg: rgb\(6 6 12\);/);
+  assert.match(web.text.value, /^:root \{\n  --fc-color-page-bg: rgb\(18 7 38\);/);
   const native = skinShown({ backdrop: "native" });
   assert.deepEqual([native.name.value, native.backdrop.value], ["glass", "native"]);
 });

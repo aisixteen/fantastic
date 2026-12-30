@@ -242,7 +242,7 @@ test("mergeTokens: a partial skin over a base compiles; an over-token replaces t
   assert.deepEqual((((base["color"])["b"])["$value"])["alpha"], 0.5);
 });
 
-test("the stock skins compile: day, dark and ember are web, glass is native; dark's values are the earlier literals", () => {
+test("the stock skins compile: day, dark and ember are web, glass is native; a cell's plate hides what is behind it", () => {
   assert.deepEqual(STOCK_SKINS.map((s) => s.name), ["day", "dark", "glass", "ember"]);
   const ember = compileSkin(stockSkin("ember").tokens);
   assert.ok(ember.ok, JSON.stringify(ember));
@@ -259,9 +259,7 @@ test("the stock skins compile: day, dark and ember are web, glass is native; dar
   if (day.ok) {
     assert.equal(day.skin.backdrop, "web");
     assert.equal(day.skin.css.size, SKIN_SCHEMA.length);
-    assert.equal(day.skin.css.get("color.page.bg"), "rgb(237 237 237)");
-    assert.equal(day.skin.css.get("color.status.error"), "rgb(179 38 30)");
-    assert.ok((day.skin.values.get("color.surface.bezel")).alpha < 0.6, "glass: translucent panels");
+    assert.equal(day.skin.css.get("color.page.bg"), "rgb(227 213 250)");
   }
   assert.ok(dark.ok, JSON.stringify(dark));
   assert.ok(glass.ok, JSON.stringify(glass));
@@ -269,18 +267,18 @@ test("the stock skins compile: day, dark and ember are web, glass is native; dar
   assert.equal(dark.skin.backdrop, "web");
   assert.equal(glass.skin.backdrop, "native");
   assert.equal(dark.skin.css.size, SKIN_SCHEMA.length);
-  assert.equal(SKIN_SCHEMA.length, 104);
+  assert.equal(SKIN_SCHEMA.length, 118);
   const css = (p) => dark.skin.css.get(p);
-  assert.equal(css("color.surface.bezel"), "rgb(15 15 25 / 0.88)");
-  assert.equal(css("color.page.bg"), "rgb(6 6 12)");
-  assert.equal(css("color.accent.base"), "rgb(183 140 255)");
-  assert.equal(css("color.terminal.fg"), "rgb(229 229 229)");
+  assert.equal(css("color.surface.cell"), "rgb(42 21 78)");
+  assert.equal(css("color.page.bg"), "rgb(18 7 38)");
+  assert.equal(css("color.accent.base"), "rgb(180 140 255)");
+  assert.equal(css("color.terminal.fg"), "rgb(240 233 255)");
   assert.equal(css("color.terminal.bg"), "rgb(0 0 0 / 0)");
-  assert.equal(css("radius.bezel"), "16px");
+  assert.equal(css("radius.bezel"), "20px");
   assert.equal(css("font.family.mono"), "ui-monospace, SFMono-Regular, Menlo, monospace");
   assert.equal(css("font.family.terminal"), '"SF Mono", Menlo, monospace');
-  assert.equal(css("shadow.bezel"), "0px 8px 32px 0px rgb(0 0 0 / 0.4), inset 0px 1px 0px 0px rgb(255 255 255 / 0.04)");
-  assert.equal(dark.skin.text.split("\n")[1], "  --fc-color-page-bg: rgb(6 6 12);");
+  assert.equal(css("shadow.bezel"), "inset 0px 0px 0px 1px rgb(255 255 255 / 0.09), inset 0px 1px 0px 0px rgb(255 255 255 / 0.18), 0px 6px 20px 0px rgb(0 0 0 / 0.24)");
+  assert.equal(dark.skin.text.split("\n")[1], "  --fc-color-page-bg: rgb(18 7 38);");
   // glass: a transparent page, translucent bezels
   assert.equal(glass.skin.css.get("color.page.bg"), "rgb(0 0 0 / 0)");
   assert.ok((glass.skin.values.get("color.surface.bezel")).alpha < 0.6);

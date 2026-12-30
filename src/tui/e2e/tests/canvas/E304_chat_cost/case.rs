@@ -147,7 +147,7 @@ pub async fn case(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<Str
         (format!("{ANSWER}"), Plan::default())
     });
     stub.set_prompt_tokens(PROMPT).set_completion_tokens(Some(COMPLETION));
-    let rp = rig.page(1600, 1000, &[]).await?;
+    let rp = rig.page(1700, 1000, &[]).await?;
     let res = drive(stub, &rp, r, info).await;
     reset::clear_page(rig, rp).await?;
     res

@@ -63,6 +63,11 @@
 //                               (its own line) → Promise<data>
 //   ctx.page.schedules(id)      scheduler `id`'s schedules: the page's leg's `list` on it
 //                               (its own line) → Promise<data>
+//   ctx.page.head({state, label, since, next})  what the head over this view says of its agent (#1366): `label` a
+//                               few words, `state` asks | working | done | failed | "" (nothing to mark). A page
+//                               with a head of its own over the view (its host has `data-host-head`) draws it.
+//                               `since`: when its oldest open question was asked; `next()` goes to its next one,
+//                               false past the last (the page's key for the next question, #1260)
 //   ctx.page.watch(id, fn) -> off  fn(payload) for every event emitted on agent `id` (the
 //                               page's leg's `watch`, its own line); ends with the frame
 //   ctx.page.onReconnect(fn) -> off  fn() when the page's socket came back or the server dropped
@@ -133,7 +138,7 @@ export function embedRefusal(above, id) {
   return null;
 }
 
-const NAME_CSS = `.name-only:has(+ .refused-why){height:auto;padding-top:24px}.refused-why{padding:0 12px 12px;font:12px var(--fc-font-family-sans,system-ui,sans-serif);color:var(--fc-color-text-muted,inherit);text-align:center;word-break:break-word}.name-only{display:flex;align-items:center;justify-content:center;height:100%;box-sizing:border-box;padding:12px;font:600 14px var(--fc-font-family-sans,system-ui,sans-serif);color:var(--fc-color-text-bright,inherit);opacity:.8;text-align:center;word-break:break-word}.view{position:relative;width:100%;height:100%;overflow:auto;box-sizing:border-box}`;
+const NAME_CSS = `.no-view{display:none;align-items:center;justify-content:center;height:100%;box-sizing:border-box;padding:12px 20px 24px;font:13px/1.45 var(--fc-font-family-sans,system-ui,sans-serif);color:var(--fc-color-text-muted,inherit);text-align:center}:host([data-host-head]) .no-view{display:flex}:host([data-host-head]) .name-only:has(+ .no-view){display:none}.name-only:has(+ .refused-why){height:auto;padding-top:24px}.refused-why{padding:0 12px 12px;font:12px var(--fc-font-family-sans,system-ui,sans-serif);color:var(--fc-color-text-muted,inherit);text-align:center;word-break:break-word}.name-only{display:flex;align-items:center;justify-content:center;height:100%;box-sizing:border-box;padding:12px;font:600 14px var(--fc-font-family-sans,system-ui,sans-serif);color:var(--fc-color-text-bright,inherit);opacity:.8;text-align:center;word-break:break-word}.view{position:relative;width:100%;height:100%;overflow:auto;box-sizing:border-box}`;
 
 export class Renderers {
   o;
@@ -143,6 +148,8 @@ export class Renderers {
   /** who answers `ctx.page.face`: the mounted agents list's `of(id)`; null with none; undefined while the host
    *  waits for its list */
   faces = signal(null);
+  /** what each agent's view says of it (`ctx.page.head`), by agent id: who draws a head reads it */
+  heads = signal(new Map());
   /** whether the host said a list comes (`awaitList`): with none mounted, nothing is known yet */
   listed = false;
   embeds = 0;
@@ -157,10 +164,10 @@ export class Renderers {
     if (this.faces.peek() === null) this.faces.value = undefined;
   }
 
-  /** The host has no agents list after all: `ctx.page.face` answers null. */
-  noList() {
+  /** The host has no agents list after all: `ctx.page.face` answers what `of(id)` does (the host's own pictures), else null. */
+  noList(of = null) {
     this.listed = false;
-    if (this.faces.peek() === undefined) this.faces.value = null;
+    if (typeof this.faces.peek() !== "function") this.faces.value = of;
   }
 
   /** The frames mounted now (their keys: the agent id, or an embed's own key). */
@@ -194,9 +201,20 @@ export class Renderers {
     m.gone = gone;
     if (gone && m.o.card !== true) this.kept.delete(m.agent);
     this.mounted.delete(key);
+    if (![...this.mounted.values()].some((x) => x.agent === m.agent)) this.said(m.agent, null);
     m.seq++;
     this.release(m);
     m.root.replaceChildren();
+  }
+
+  /** Agent `id`'s view says `h` ({state, label}) of it; null: it says nothing any more. */
+  said(id, h) {
+    const was = this.heads.peek().get(id);
+    if (h === null ? was === undefined : was !== undefined && was.state === h.state && was.label === h.label && was.since === h.since) return;
+    const next = new Map(this.heads.peek());
+    if (h === null) next.delete(id);
+    else next.set(id, { state: String(h.state ?? ""), label: String(h.label ?? ""), since: h.since, next: h.next });
+    this.heads.value = next;
   }
 
   release(m) {
@@ -221,7 +239,13 @@ export class Renderers {
     const el = document.createElement("div");
     el.className = "name-only";
     el.textContent = m.o.name;
-    if (why === "") return m.root.replaceChildren(style, el);
+    if (why === "") {
+      // a head over it has the name already
+      const none = document.createElement("div");
+      none.className = "no-view";
+      none.textContent = "This agent has no view of its own";
+      return m.root.replaceChildren(style, el, none);
+    }
     const reason = document.createElement("div");
     reason.className = "refused-why";
     reason.textContent = why;
@@ -343,6 +367,7 @@ export class Renderers {
       // a page that hosts no file list knows no path
       stat: (paths) => (typeof services.stat === "function" ? services.stat(paths) : Promise.resolve(paths.map(() => null))),
       picture: (path) => (typeof services.picture === "function" ? services.picture(path) : Promise.resolve(null)),
+      head: (h) => this.said(m.agent, h),
       face: (id) => {
         const of = this.faces.value;
         return typeof of === "function" ? of(id) : of;

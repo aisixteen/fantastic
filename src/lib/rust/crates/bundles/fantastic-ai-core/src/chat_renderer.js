@@ -43,29 +43,37 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .state[hidden]{display:none}
 .cost{font-size:11px;line-height:18px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
 .cost[hidden]{display:none}
+/* a host with a head of its own over the view says who the agent is and how it does there (#1366) */
+:host([data-host-head]) .head{display:none}
 .runs{height:18px;padding:0 8px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);font-size:11px;font-weight:600;line-height:18px;box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
 .runs[hidden]{display:none}
-.runs-list{flex:none;max-height:30%;overflow-y:auto;padding:6px var(--pad);border-bottom:1px solid var(--fc-color-line-button);font:12px/1.6 var(--fc-font-family-mono);color:var(--fc-color-text-muted)}
+.runs-list{flex:none;max-height:30%;overflow-y:auto;padding:6px var(--pad);border-top:1px solid var(--fc-color-line-button);font:12px/1.6 var(--fc-font-family-mono);color:var(--fc-color-text-muted)}
 .runs-list[hidden]{display:none}
 .runs-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .who .pass-cost,details.tools .pass-cost{flex:none;font-size:10px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
 .state[data-state=asks]{color:var(--fc-color-status-warn);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
 .state[data-state=failed]{color:var(--fc-color-status-error);background:var(--fc-color-status-error-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-error-line)}
-.head .stop{height:36px;padding:0 14px;border:1px solid var(--fc-color-status-error-line);border-radius:var(--fc-radius-card);background:var(--fc-color-status-error-surface);color:var(--fc-color-status-error);font-weight:600}
-.head .stop[hidden]{display:none}
+.field .stop{flex:none;display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:0;border-radius:var(--fc-radius-panel);background:var(--fc-color-surface-button);color:var(--fc-color-text-primary);font-size:0}
+.field .stop::before{content:"";width:11px;height:11px;border-radius:var(--fc-radius-tag);background:currentColor}
+.field .stop:hover{background:var(--fc-color-status-error-surface);color:var(--fc-color-status-error)}
+.field .stop[hidden]{display:none}
 .dialog{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px;padding:16px var(--pad) 18px;line-height:1.55}
 .who{display:flex;flex-direction:column;gap:3px;max-width:85%;min-width:0}
 .who.user{align-self:flex-end;align-items:flex-end}
 .who.assistant{align-self:flex-start;align-items:flex-start}
-.meta{font:11px/1.4 var(--fc-font-family-mono);color:var(--fc-color-text-subtle)}
-.meta .pic{display:inline-block;width:14px;height:14px;margin-right:4px;vertical-align:-3px}
-.meta .pic>*{display:block;width:14px;height:14px;object-fit:contain}
+.meta{font:600 12px/1.4 var(--fc-font-family-sans);color:var(--fc-color-text-muted)}
+.meta .pic{display:inline-block;width:18px;height:18px;margin-right:6px;vertical-align:-5px}
+.meta .pic>*{display:block;width:18px;height:18px;object-fit:contain}
 .earlier{align-self:center;height:28px;padding:0 12px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:12px}
 .earlier[hidden]{display:none}
 .earlier:disabled{opacity:.5;cursor:default}
 .msg{padding:8px 12px;border-radius:var(--fc-radius-bubble);white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;min-width:0;box-sizing:border-box;box-shadow:var(--fc-shadow-bubble);background:var(--fc-color-surface-bubble)}
 .msg>.md{overflow-x:auto;overflow-y:hidden}
-.who.user .msg{background:var(--fc-color-surface-bubble-user)}
+/* an agent's own answer is the text itself; what came to it stands in a bubble, the person's in the accent */
+.who.assistant:not(.muted) .msg{padding:0;border-radius:0;box-shadow:none;background:none}
+.who.assistant:not(.muted){max-width:100%}
+.who.user .msg{border-bottom-right-radius:var(--fc-radius-chip)}
+.who.user.mine .msg{background:linear-gradient(135deg,var(--fc-color-accent-deep),var(--fc-color-accent-deep-end));color:var(--fc-color-accent-deep-on)}
 .who.muted{align-self:flex-start;align-items:flex-start}
 .who.muted .msg{background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);box-shadow:none;font:12px/1.45 var(--fc-font-family-mono)}
 .msg.not-sent{opacity:.5;text-decoration:line-through}
@@ -75,7 +83,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 /* a bubble being written: a dot beside its last line, in the room every bubble leaves on its right (inside the
    bubble it would count as its width) */
 .who.writes{position:relative}
-.who.writes::after{content:"";position:absolute;left:100%;bottom:15px;width:6px;height:6px;margin-left:8px;border-radius:50%;background:var(--fc-color-text-subtle);opacity:0;transition:opacity var(--m-mid) var(--fc-easing-standard)}
+.who.writes::after{content:"";position:absolute;left:100%;bottom:8px;width:6px;height:6px;margin-left:8px;border-radius:50%;background:var(--fc-color-text-subtle);opacity:0;transition:opacity var(--m-mid) var(--fc-easing-standard)}
 .who.writes.live::after{opacity:1;animation:pulse var(--fc-duration-pulse) var(--fc-easing-in-out) infinite}
 .waits{display:flex;align-items:center;gap:8px;font-size:12px;font-style:italic;color:var(--fc-color-text-muted)}
 .waits button{height:24px;padding:0 10px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-raised);color:var(--fc-color-text-primary);font-size:12px;font-weight:600;font-style:normal}
@@ -97,22 +105,29 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .queue:empty{display:none}
 .notice{align-self:center;max-width:92%;padding:3px 10px;border-radius:var(--fc-radius-pill);font-size:12px;color:var(--fc-color-text-muted);background:var(--fc-color-surface-well);text-align:center;white-space:pre-wrap;overflow-wrap:anywhere}
 .notice.warn{color:var(--fc-color-status-warn);background:var(--fc-color-status-warn-surface)}
-.notice.error{color:var(--fc-color-status-error);box-shadow:inset 0 0 0 1px var(--fc-color-status-error)}
+.notice.error{color:var(--fc-color-status-error-text);background:var(--fc-color-status-error-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-error-line)}
 .notice.report{align-self:stretch;text-align:left;border-radius:var(--fc-radius-card);font:11.5px/1.45 var(--fc-font-family-mono)}
-details.tools,details.think{align-self:flex-start;width:85%;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-code);box-shadow:inset 0 0 0 1px var(--fc-color-line-button);font-size:12px}
-details.tools>summary,details.think>summary{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 12px;cursor:pointer;list-style:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+details.tools,details.think{align-self:flex-start;width:fit-content;max-width:100%;border-radius:var(--fc-radius-panel);background:var(--fc-color-surface-button);font-size:13px}
+details.tools[open],details.think[open]{width:100%;box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
+details.tools>summary,details.think>summary{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 12px;border-radius:var(--fc-radius-panel);cursor:pointer;list-style:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 details.tools>summary::-webkit-details-marker,details.think>summary::-webkit-details-marker{display:none}
 details.tools>summary::before,details.think>summary::before{content:"";flex:none;width:6px;height:6px;margin:0 3px 0 1px;border-right:1.5px solid var(--fc-color-text-subtle);border-bottom:1.5px solid var(--fc-color-text-subtle);transform:rotate(45deg);transition:transform 120ms var(--fc-easing-in-out)}
 details.tools:not([open])>summary::before,details.think:not([open])>summary::before{transform:rotate(-45deg)}
-details.tools .n{font-weight:500;flex:none}
-details.tools .verbs{flex:1;min-width:0;font-family:var(--fc-font-family-mono);color:var(--fc-color-text-subtle);overflow:hidden;text-overflow:ellipsis}
+details.tools>summary:hover,details.think>summary:hover{background:var(--fc-color-surface-hover)}
+details.tools .n{font-weight:600;flex:none;color:var(--fc-color-text-bright)}
+details.tools .verbs{flex:1;min-width:0;color:var(--fc-color-text-muted);overflow:hidden;text-overflow:ellipsis}
 details.think>summary{font-style:italic;color:var(--fc-color-text-muted)}
 details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-easing-in-out) infinite}
 .think .body{padding:0 12px 10px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fc-color-text-muted);max-height:320px;overflow:auto}
 .call{padding:6px 12px;border-top:1px solid var(--fc-color-line-faint);overflow-wrap:anywhere}
 .call .ct{font:12px var(--fc-font-family-mono);color:var(--fc-color-text-cool)}
 .call .ct.run::after{content:" …";animation:pulse var(--fc-duration-pulse) var(--fc-easing-in-out) infinite}
-.call pre{margin:4px 0 0;padding:6px 8px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well);font:11.5px/1.45 var(--fc-font-family-mono);color:var(--fc-color-text-code);white-space:pre-wrap;word-break:break-all}
+.call pre{margin:6px 0 0;padding:8px 10px;border-radius:var(--fc-radius-control);background:var(--fc-color-surface-code);box-shadow:inset 0 0 0 1px var(--fc-color-line-faint);font:11.5px/1.5 var(--fc-font-family-mono);color:var(--fc-color-text-code);white-space:pre-wrap;word-break:break-all}
+/* a reply that says it failed, in the colours of a failure; a correction of a broken call, in the warning's */
+.call pre.bad{color:var(--fc-color-status-error-text);background:var(--fc-color-status-error-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-error-line)}
+.report .call pre{color:var(--fc-color-status-warn-text);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
+details.report .n{color:var(--fc-color-status-warn)}
+.report .call{border-top:0;padding-top:0}
 .call .more,.who .more{margin:4px 0 0;height:24px;padding:0 10px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:11.5px}
 .file-open{display:inline-block;margin:0 0 0 6px;padding:0 7px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);box-shadow:inset 0 0 0 1px var(--fc-color-line-button);color:var(--fc-color-text-muted);font:600 11px/18px var(--fc-font-family-sans);white-space:nowrap;vertical-align:baseline}
 .file-open:hover,.files-file:hover{background:var(--fc-color-surface-hover)}
@@ -131,31 +146,52 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .card .x{flex:none;margin-left:auto;width:24px;height:24px;padding:0;border:0;border-radius:var(--fc-radius-control);background:transparent;color:var(--fc-color-text-subtle);font-size:12px}
 .card .x:hover,.card .x:focus-visible{background:var(--fc-color-surface-button);color:var(--fc-color-text-primary)}
 .inq{align-self:stretch;display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:var(--fc-radius-bubble);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
-.inq .k{font:600 11px var(--fc-font-family-mono);letter-spacing:.5px;text-transform:uppercase;color:var(--fc-color-status-warn)}
+/* several in a row are one block */
+.inq+.inq{margin-top:-13px;border-top-left-radius:var(--fc-radius-tag);border-top-right-radius:var(--fc-radius-tag)}
+.inq:has(+.inq){border-bottom-left-radius:var(--fc-radius-tag);border-bottom-right-radius:var(--fc-radius-tag)}
+.inq .k{font-size:12px;font-weight:650;color:var(--fc-color-status-warn-text)}
 .inq .q{font-size:15px;line-height:1.4;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere}
-.inq .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.inq button{min-height:40px;padding:0 14px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);font-size:13px;font-weight:500}
-.inq button.primary{background:var(--fc-color-status-warn);border-color:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on);font-weight:600}
-.inq .free{flex:1 1 100%;display:flex;align-items:center;gap:6px;min-width:0;padding:4px 4px 4px 12px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised)}
+.inq .row{display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.inq button{min-height:38px;padding:6px 12px;border:0;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);font-size:14px;font-weight:500;text-align:left}
+.inq button:hover{background:var(--fc-color-surface-hover)}
+.inq button.primary{background:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on);font-weight:600}
+.inq label{display:flex;align-items:center;gap:8px;min-height:38px;padding:6px 12px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised)}
+/* its number: the key that picks it while the question has the keyboard */
+.inq [data-n]::before{content:attr(data-n);display:inline-block;min-width:18px;margin-right:8px;color:var(--fc-color-status-warn-text);font-weight:650;font-variant-numeric:tabular-nums}
+.inq button.primary[data-n]::before{color:inherit}
+.inq .free{display:flex;align-items:center;gap:6px;min-width:0;padding:3px 3px 3px 12px;border-radius:var(--fc-radius-card);background:var(--fc-color-status-warn-field)}
 .inq .free:focus-within{box-shadow:var(--fc-shadow-focus)}
 .inq .free input[type=text]{flex:1;min-width:0;height:32px;padding:0;border:0;outline:none;background:transparent;font:inherit;color:inherit}
-.inq .free button{min-height:32px;padding:0 12px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-control);background:var(--fc-color-surface-raised);font-weight:500}
+.inq .free button{min-height:32px;padding:0 12px;border-radius:var(--fc-radius-control);font-weight:600}
 .inq .st{font-size:12px;color:var(--fc-color-status-warn-muted)}
 .inq{transition:opacity var(--m-mid) var(--fc-easing-standard)}
-.inq.answered{opacity:.75}
-.foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px;padding:2px var(--pad);font:11px var(--fc-font-family-mono);color:var(--fc-color-text-subtle)}
-.foot .clear{border:0;background:transparent;color:var(--fc-color-text-subtle);padding:2px 8px;border-radius:var(--fc-radius-control)}
+.inq .st:empty{display:none}
+/* answered it is one line: what was asked, and the answer */
+.inq.answered{flex-direction:row;align-items:baseline;gap:10px;margin-top:0;padding:0 2px;background:none;box-shadow:none}
+.inq.answered .k,.inq.answered .row{display:none}
+.inq.answered .q{flex:0 1 auto;min-width:0;font-size:13px;font-weight:400;color:var(--fc-color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inq.answered .st{flex:1 1 0;min-width:40%;font-size:13px;font-weight:600;color:var(--fc-color-text-bright);overflow-wrap:anywhere}
+/* the open questions of this chat, counted over the composer; a press goes to the next one */
+.asks{flex:none;align-self:center;height:30px;margin:4px 0;padding:0 14px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line);color:var(--fc-color-status-warn-text);font-size:13px;font-weight:600}
+.asks[hidden]{display:none}
+.foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px;padding:2px var(--pad);font-size:12px;color:var(--fc-color-text-muted)}
+.foot .about{display:flex;align-items:center;gap:8px;min-width:0}
+.foot .clear{border:0;background:transparent;color:var(--fc-color-text-muted);padding:2px 8px;border-radius:var(--fc-radius-control)}
 .foot .clear:hover{background:var(--fc-color-surface-button)}
 .input{flex:none;padding:0 var(--pad) 16px}
-.field{display:flex;align-items:flex-end;gap:8px;padding:4px;border-radius:var(--fc-radius-panel);background:var(--fc-color-surface-field);box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
+.field{display:flex;align-items:flex-end;gap:6px;padding:5px;border-radius:var(--fc-radius-bubble);background:var(--fc-color-surface-field);box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
 .field:focus-within{box-shadow:var(--fc-shadow-focus)}
 .field .grow{position:relative;flex:1;min-width:0;min-height:36px;max-height:140px;overflow:hidden}
 .field .grow::after{content:attr(data-text) "\\a";display:block;padding:8px 8px;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word}
 .field textarea{position:absolute;inset:0;box-sizing:border-box;width:100%;height:100%;resize:none;margin:0;padding:8px 8px;border:0;outline:none;background:transparent;font:inherit;color:inherit}
-.field .send{flex:none;height:36px;padding:0 16px;border:0;border-radius:var(--fc-radius-card);background:var(--fc-color-accent-deep);color:var(--fc-color-accent-on);font-weight:600}
+.field .send{flex:none;display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:0;border-radius:var(--fc-radius-panel);background:linear-gradient(135deg,var(--fc-color-accent-deep),var(--fc-color-accent-deep-end));color:var(--fc-color-accent-deep-on);font-size:0}
+/* its words stay on one line in a narrow cell */
+.field textarea::placeholder,.inq input::placeholder{color:var(--fc-color-text-muted);opacity:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.field .send::before{content:"↑";font-size:20px;line-height:1;font-weight:600}
 .field .sendnow{flex:none;height:36px;padding:0 12px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);font-weight:600}
 .field .sendnow[hidden]{display:none}
 .field .send:hover{background:var(--fc-color-accent-deep-hover)}
+:host([data-host-head]) .dialog{padding-top:4px}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
 @keyframes spin{to{transform:rotate(360deg)}}
 /* MOTION: a class and its keyframes share a name (MOTIONS). An offset downward stays under the dialog's 18px of
@@ -187,7 +223,7 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 @keyframes m-done{from{opacity:.8}}
 @keyframes m-fail{from,50%{opacity:1}25%{opacity:.2}}
 @container (max-width:520px){
-.view{--pad:16px;font-size:15px}
+.view{--pad:14px}
 .head{flex-wrap:nowrap;gap:12px;padding:10px 12px 10px 16px}
 .avatar{width:38px;height:38px}
 .avatar .face{width:24px}
@@ -198,31 +234,32 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .state{padding:0;font-size:13px;font-weight:400;line-height:1.3;background:none;box-shadow:none!important}
 .state[data-state=asks]{background:none}
 .state[data-state=failed]{background:none}
-.head .stop{height:36px}
-.field .send{width:44px;height:44px;padding:0;font-size:0}
-.field .send::before{content:"↑";font-size:22px;line-height:1}
+}
+/* a small screen (a cell of a wide one is narrow too, and is read as the rest of the page): room for a finger */
+@media (max-width:767px){
+/* its end reached, the page under it goes on */
+.dialog{overscroll-behavior:auto}
+.field .send,.field .stop{width:44px;height:44px}
 .field .grow{min-height:44px;font-size:16px}
+.field .grow::after,.field textarea{padding-block:10px}
 details.tools>summary,details.think>summary{min-height:40px}
 .inq .q{font-size:16px}
-.inq .row{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
-.inq .free{flex:none}
-.inq button{min-height:44px;text-align:left}
+.inq button,.inq label{min-height:44px}
 .waits button{height:36px;padding:0 14px}
-.inq .row>button{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.inq .row>button::after{content:"›";color:var(--fc-color-text-subtle);font-size:18px}
-.inq .row>button.primary::after{color:inherit}
-.inq .free{padding:4px 4px 4px 12px}
+.asks{height:38px}
 .inq .free input[type=text]{height:44px;font-size:16px}
-.inq .free button{min-height:44px;text-align:center}
+.inq .free button{min-height:44px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 `;
 
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A bubble is
 // `msg:user` or `msg:assistant`; a run of tool calls is `tools` (its title `tools-name`, its verbs
-// `tools-verbs`, each call `tool-call`, each text it shows `tool-text`, the button for its lines past the first 20 `tool-more`); a thinking box is `think`
+// `tools-verbs`, each call `tool-call`, each text it shows `tool-text`, the button for its lines past the first 20 `tool-more`); a correction
+// of a broken call is `report`, closed as a run is under its line `report-line` (#1452); a thinking box is `think`
 // (`aria-busy` while open) with `think-body`; an inquiry card is `inquiry` (`data-state` open or
-// answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`. The head's count of the
+// answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`, the line that counts the open ones over the
+// composer `inquiry-count`. The foot's count of the
 // jobs and monitors the chat's own calls run is `jobs`, the list it opens `jobs-list`, one `jobs-line` each (#1290).
 // Under a message no call has read yet stand `waiting`, the word, and `waiting-send`, its "Send now" (#1354).
 // A path in an agent's finished answer that the page's file list names has `file-open`, its Open button (`data-path`: the
@@ -233,7 +270,7 @@ details.tools>summary,details.think>summary{min-height:40px}
 // A stored message carries `rewind`, its "back to here" (#1355); pressed, `rewind-ask` asks with `rewind-yes` and
 // `rewind-no`. The rows a rewind set aside are one `aside`: its line `aside-line`, the rows it shows `aside-rows`.
 // An embedded agent's card is `card` (`data-agent`); `card-remove` is its ✕, which takes the card out (#339).
-var PARTS = ["card", "card-remove", "dialog", "msg:", "sender", "sender-face", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
+var PARTS = ["card", "card-remove", "dialog", "msg:", "sender", "sender-face", "tools", "tools-name", "tools-verbs", "report", "report-line", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "inquiry-count", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
 // a sender the page's agents list has no row for (#1312): a plain head and shoulders, in the line's own colour
 var NOBODY = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.6" r="2.7"/><path d="M2.9 13.6a5.1 5.1 0 0 1 10.2 0"/></svg>';
 // What the ✕ of an embedded agent's card says it does (#339).
@@ -243,15 +280,15 @@ var CARD_PICTURES = 8;
 var MARKUP = `
 <div class="head">
 <div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
-<div class="titles"><div class="line"><h1 class="name" id="name" data-part="name"></h1><span class="state" id="state" data-part="state" data-state="idle" hidden></span><span class="cost" id="cost" data-part="cost" hidden></span><button class="runs" id="runs" data-part="jobs" type="button" aria-expanded="false" title="the jobs and monitors this chat's own calls run" hidden></button></div></div>
-<button class="stop" id="stop" data-part="stop" type="button" hidden>Stop</button>
+<div class="titles"><div class="line"><h1 class="name" id="name" data-part="name"></h1><span class="state" id="state" data-part="state" data-state="idle" hidden></span></div></div>
 </div>
-<div class="runs-list" id="runslist" data-part="jobs-list" hidden></div>
 <div class="dialog" id="dialog" data-part="dialog"><button class="earlier" id="earlier" data-part="earlier" type="button" hidden></button><div class="live-status" id="livestatus" data-part="live-status" role="status" hidden></div></div>
 <button class="down" id="down" data-part="down" type="button" hidden>↓ down</button>
 <div class="queue" id="queue"></div>
-<div class="foot"><span></span><button class="clear" id="clear" data-part="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
-<div class="input"><div class="field"><div class="grow" id="grow"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea></div><button class="sendnow" id="sendnow" data-part="send-now" type="button" hidden>Send now</button><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
+<button class="asks" id="asks" data-part="inquiry-count" type="button" title="go to the next open question (Alt+N)" hidden></button>
+<div class="runs-list" id="runslist" data-part="jobs-list" hidden></div>
+<div class="foot"><span class="about"><button class="runs" id="runs" data-part="jobs" type="button" aria-expanded="false" title="the jobs and monitors this chat's own calls run" hidden></button><span class="cost" id="cost" data-part="cost" hidden></span></span><button class="clear" id="clear" data-part="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
+<div class="input"><div class="field"><div class="grow" id="grow"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea></div><button class="sendnow" id="sendnow" data-part="send-now" type="button" hidden>Send now</button><button class="stop" id="stop" data-part="stop" type="button" title="stop" hidden>Stop</button><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
 `;
 
 // WHAT IS SHOWN: the rows and events shaped for the view (no DOM, no calls but the ones handed in)
@@ -502,6 +539,14 @@ export function groupTitle(g) {
   g.calls.forEach(function (c) { var v = c.verb || c.target; if (v && verbs.indexOf(v) < 0) verbs.push(v); });
   var n = g.calls.length;
   return { n: n + " tool call" + (n === 1 ? "" : "s"), verbs: verbs.join(", ") };
+}
+// the line a correction folds to (#1452), in the words of a group of calls: how many broken calls it tells of (one a
+// head, those it only counts, all of it as often as it came) and whether the others of the answer ran
+export function reportTitle(text) {
+  var times = / ×(\d+)$/.exec(text), more = /\((\d+) more malformed calls? not shown\.\)/.exec(text);
+  var n = (text.match(/^\[malformed call — /gm) || [0]).length + (more ? Number(more[1]) : 0);
+  n *= times ? Number(times[1]) : 1;
+  return { n: n + " broken call" + (n === 1 ? "" : "s"), verbs: text.indexOf("— the other calls ran]") >= 0 ? "the other calls ran" : "nothing ran" };
 }
 // the agents on show: an embed row puts a name card in its place, a later unembed takes it out
 export function cardRows(rows) {
@@ -776,7 +821,7 @@ export function inquiryShape(q) {
     if (x !== null && typeof x === "object") { var v = String(x.value !== undefined ? x.value : x.label); return { value: v, label: String(x.label !== undefined ? x.label : v) }; }
     return { value: String(x), label: String(x) };
   });
-  return { re: Number(q.re), kind: str(q, "kind") || "text", text: str(q, "text"), options: opts };
+  return { re: Number(q.re), kind: str(q, "kind") || "text", text: str(q, "text"), options: opts, ts: typeof q.ts === "number" ? q.ts : 0 };
 }
 
 // THE HEAD, from the model (`m`), the time (`nowMs`) and chat_state's steps (`st`): the badge on the
@@ -806,7 +851,8 @@ export function headOf(m, nowMs, st) {
 //   {kind: "think", text, cut}                       a kept thought (`live`: text, busy, summary signals)
 //   {kind: "tools", calls, cost, rev}                a run of tool calls (`rev` moves when one changes)
 //   {kind: "card", agent}                            an embedded agent, drawn by its own renderer
-//   {kind: "notice", text, cls}                      a notice, a report
+//   {kind: "notice", text, cls}                      a notice
+//   {kind: "report", text}                           a correction of a broken call
 //   {kind: "inquiry", q, state, status}              a question for the person (state: open, sending, answered)
 //
 //   inputs     the kept model (chat_state.js), stepped by the commands and by the replies and events
@@ -844,6 +890,10 @@ export class ChatVM extends ViewModel {
     this.rev.value;
     return headOf(this.model, this.now.value, this.st);
   });
+  // THE OPEN QUESTIONS (#1260), the longest waiting first
+  asks = computed(() =>
+    this.entries.value.filter((e) => e.kind === "inquiry" && e.state.value !== "answered").sort((a, b) => a.q.ts - b.q.ts || a.q.re - b.q.re),
+  );
   draft = computed(() => {
     this.rev.value;
     return this.model.draft;
@@ -886,6 +936,8 @@ export class ChatVM extends ViewModel {
   #drawings = 0;
   #drawn = 0;
   #following = false;
+  // the question gone to last (`nextAsk`), by its `re`
+  #gone = null;
   #followAgain = false;
   #timer = null;
   #rowTimer = null;
@@ -1050,7 +1102,7 @@ export class ChatVM extends ViewModel {
     if (it.kind === "tools") return { kind: "tools", calls: it.calls, cost: it.cost };
     if (it.kind === "think") return { kind: "think", text: it.text, cut: it.cut };
     if (it.kind === "card") return { kind: "card", agent: it.agent };
-    if (it.kind === "report") return { kind: "notice", text: it.text, cls: "report warn" };
+    if (it.kind === "report") return { kind: "report", text: it.text };
     if (it.kind === "aside") return { kind: "aside", fold: it.id, n: it.n };
     if (it.kind === "monitor") return { kind: "msg", role: "assistant", text: it.text, meta: it.tag, muted: false, cost: "" };
     return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), sender: it.sender, muted: it.muted === true, cost: it.cost || "", row: it.id };
@@ -1334,6 +1386,14 @@ export class ChatVM extends ViewModel {
     });
   }
 
+  /** The open question after the one gone to last, from the first again with `around`; null past the last one. */
+  nextAsk(around) {
+    const list = this.asks.peek(), at = list.findIndex((e) => e.q.re === this.#gone);
+    const next = list[at + 1] || (around ? list[0] : null) || null;
+    this.#gone = next === null ? null : next.q.re;
+    return next;
+  }
+
   /** The person answers inquiry card `e` with `text` (shown as `shownAs`), in the chat: a message
    *  whose `re` is the question's (#1260). The card is kept over a redraw from the moment it is
    *  sent: the call it wakes can redraw before the answer returns. */
@@ -1415,7 +1475,7 @@ export class ChatVM extends ViewModel {
           const e = this.#push(this.#entryOf({ kind: "card", agent: str(r, "head") }));
           this.#stored.set("card " + e.agent, { entry: e, says: JSON.stringify(e) });
         }
-      } else if (MALFORMED.test(str(r, "head"))) this.#notice(str(r, "head").slice(str(r, "head").search(MALFORMED)), "report warn");
+      } else if (MALFORMED.test(str(r, "head"))) this.#push({ kind: "report", text: str(r, "head").slice(str(r, "head").search(MALFORMED)) });
     });
     // the answer row of a call that streamed is stored: its live text (a call form's raw text
     // among it) gives way to the row as drawn. A pass that broke or was stopped ends in a row of its
@@ -1899,7 +1959,8 @@ export function arrivals(list, had, gone, redrawn, sent) {
   const live = (e) => e.live === true || e.partial === true;
   const answer = (e) => e.kind === "msg" && e.role === "assistant" && !e.meta;
   // new rows come after the last row that was there; what is always drawn under the rows marks no end
-  const under = (e) => live(e) || e.kind === "inquiry" || e.kind === "notice" || (e.waits !== undefined && e.waits.peek());
+  const told = (e) => e.kind === "notice" || e.kind === "report";
+  const under = (e) => live(e) || e.kind === "inquiry" || told(e) || (e.waits !== undefined && e.waits.peek());
   let from = list.length;
   while (from > 0 && (!had(list[from - 1]) || under(list[from - 1]))) from--;
   const fresh = list.slice(from).filter((e) => !had(e) && !redrawn.has(e));
@@ -1920,7 +1981,7 @@ export function arrivals(list, had, gone, redrawn, sent) {
     else if (e.kind === "tools" && calls > 0) {
       calls--;
       cls = "";
-    } else if (e.kind === "notice" && gone.some((g) => g.kind === "notice" && g.text === e.text)) cls = "";
+    } else if (told(e) && gone.some((g) => g.kind === e.kind && g.text === e.text)) cls = "";
     else if (e.kind === "msg" && e.role === "user" && !e.muted) {
       // my message leaves the queue for its place; one that waits stays as faded as it was
       if (taken(mine, (q) => q.re === e.row)) cls = e.waits !== undefined && e.waits.peek() ? "m-place" : "m-solid";
@@ -2124,6 +2185,8 @@ export function render(root, vm) {
     const w = el("div", "who " + role + (muted ? " muted" : "")), m = el("div", "msg");
     m.dataset.part = "msg:" + role;
     if (meta) w.appendChild(el("div", "meta", meta));
+    // the person's own words, not another agent's
+    else if (role === "user" && !muted) w.classList.add("mine");
     w.appendChild(m);
     // a job's end or a late reply is as long as its output: cut as a tool's text is
     if (muted) folded(el, m, txt).forEach((n) => w.appendChild(n));
@@ -2298,7 +2361,11 @@ export function render(root, vm) {
         } else if (had.length > 0 && box.open) play(row, "m-in");
         row.appendChild(el("div", "ct" + (c.reply === null && c.waits ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
         if (c.args) toolText(el, c.args).forEach((n) => row.appendChild(n));
-        if (c.reply !== null) toolText(el, c.reply).forEach((n) => row.appendChild(n));
+        if (c.reply !== null) {
+          const [said, ...rest] = toolText(el, c.reply);
+          if (failedReply(c.reply)) said.classList.add("bad");
+          row.append(said, ...rest);
+        }
         return { row: row, says: says, waits: c.reply === null };
       });
       rows.forEach((r, i) => {
@@ -2307,6 +2374,18 @@ export function render(root, vm) {
       while (body.children.length > rows.length) body.children[rows.length].remove();
     });
     return { node: box, off: off };
+  };
+  // a correction of a broken call: closed as a group of calls is, its text once opened
+  const reportNode = (e) => {
+    const box = el("details", "tools report"), sum = el("summary"), body = el("div"), row = el("div", "call"), title = reportTitle(e.text);
+    box.dataset.part = "report";
+    sum.dataset.part = "report-line";
+    sum.append(el("span", "n", title.n), el("span", "verbs", title.verbs));
+    toolText(el, e.text).forEach((n) => row.appendChild(n));
+    body.append(row);
+    box.append(sum, body);
+    opens(box, sum, body);
+    return { node: box };
   };
   // a CARD: the embedded agent drawn by its own renderer, mounted by the page
   const cardNode = (e) => {
@@ -2344,7 +2423,20 @@ export function render(root, vm) {
     st.dataset.part = "inquiry-status";
     card.dataset.state = "open";
     card.append(el("div", "k", "Question for you"), qq, row, st);
-    const controls = [];
+    const controls = [], numbered = [];
+    // the options are numbered: while the question has the keyboard, outside its field, the number picks one
+    const number = (n) => {
+      numbered.push(n);
+      n.dataset.n = String(numbered.length);
+      return n;
+    };
+    card.addEventListener("keydown", (ev) => {
+      if (ev.target.type === "text" || ev.metaKey || ev.ctrlKey || ev.altKey || !/^[1-9]$/.test(ev.key)) return;
+      const n = numbered[Number(ev.key) - 1];
+      if (n === undefined) return;
+      ev.preventDefault();
+      n.click();
+    });
     const button = (label, fn, primary) => {
       const b = el("button", primary ? "primary" : "", label);
       b.dataset.part = "inquiry-option";
@@ -2353,8 +2445,8 @@ export function render(root, vm) {
       controls.push(b);
       return b;
     };
-    if (q.kind === "confirm") row.append(button("Yes", () => vm.answer(e, "yes"), true), button("No", () => vm.answer(e, "no")));
-    else if (q.kind === "single") q.options.forEach((x) => row.append(button(x.label, () => vm.answer(e, x.value, x.label))));
+    if (q.kind === "confirm") row.append(number(button("Yes", () => vm.answer(e, "yes"), true)), number(button("No", () => vm.answer(e, "no"))));
+    else if (q.kind === "single") q.options.forEach((x) => row.append(number(button(x.label, () => vm.answer(e, x.value, x.label)))));
     else if (q.kind === "multi") {
       const picks = [];
       q.options.forEach((x) => {
@@ -2364,7 +2456,7 @@ export function render(root, vm) {
         picks.push(c);
         controls.push(c);
         l.append(c, " " + x.label);
-        row.append(l);
+        row.append(number(l));
       });
       row.append(button("Answer", () => vm.answerPicked(e, picks.filter((c) => c.checked).map((c) => c.value)), true));
     }
@@ -2394,6 +2486,7 @@ export function render(root, vm) {
         card.classList.add("answered");
         play(st, "m-show");
         card.dataset.state = "answered";
+        qq.title = q.text;
         row.textContent = "";
       }
     });
@@ -2443,6 +2536,7 @@ export function render(root, vm) {
       : e.kind === "aside" ? asideNode(e)
       : e.kind === "think" ? thinkNode(e)
       : e.kind === "tools" ? toolsNode(e)
+      : e.kind === "report" ? reportNode(e)
       : e.kind === "card" ? cardNode(e)
       : e.kind === "inquiry" ? inquiryNode(e)
       : { node: el("div", "notice" + (e.cls ? " " + e.cls : ""), e.text) },
@@ -2571,6 +2665,30 @@ export function render(root, vm) {
     }),
   ];
 
+  // to question `e`: its card is brought into the dialog's view and its first control has the keyboard (the person
+  // asked for it; a question that comes takes nothing). The dialog alone scrolls: a page may be drawn at a zoom
+  const toAsk = (e) => {
+    const n = e && nodes.get(e);
+    if (!n) return false;
+    const a = n.node.getBoundingClientRect(), d = dialog.getBoundingClientRect(), z = d.height / dialog.offsetHeight || 1;
+    dialog.scrollTop += (a.top - d.top) / z - Math.max(12, (d.height / z - a.height / z) / 2);
+    const first = n.node.querySelector("button,input");
+    if (first) first.focus({ preventScroll: true });
+    return true;
+  };
+  offs.push(
+    effect(() => {
+      const n = vm.asks.value.length, b = $("asks");
+      b.textContent = n === 1 ? "1 question for you" : n + " questions for you";
+      shown(b, n > 0);
+    }),
+    // what a head over this view says of the agent (`ctx.page.head`), and how the page's next key steps through its questions
+    effect(() => {
+      const h = vm.head.value, asks = vm.asks.value;
+      if (vm.page && typeof vm.page.head === "function") vm.page.head({ state: h.state === "idle" ? "" : h.state, label: h.label, since: asks.length ? asks[0].q.ts : 0, next: () => toAsk(vm.nextAsk(false)) });
+    }),
+  );
+  $("asks").onclick = () => toAsk(vm.nextAsk(true));
   down.onclick = () => vm.down();
   $("send").onclick = () => {
     vm.typed(text.value);

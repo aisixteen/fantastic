@@ -846,6 +846,8 @@ pub async fn launch(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>
     let (x, y, w, h) = TREE_CELL.1;
     let tree = json!({"id": TREE_CELL.0, "handler_module": TREE_MODULE, "files_id": "files", "x": x, "y": y, "w": w, "h": h,
                       "can": {ROOT: call(&["reflect"]), "files": call(&["list", "watch_path", "unwatch_path"])}});
+    // its cases draw the lists beside the canvas, the view switch and fit
+    rig.lists = true;
     rig.init(&[tree], &[], false).await?;
     // the list sees only the canvas: the project's `files` agent is placed inside it
     rig.adopt(&["files"]).await?;

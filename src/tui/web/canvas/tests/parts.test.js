@@ -9,6 +9,9 @@ import { fileURLToPath } from "node:url";
 
 const FILES = [
   "../src/bundles/canvas/canvas.js",
+  "../src/bundles/canvas/cell_frame.js",
+  "../src/bundles/canvas/add_here.js",
+  "../src/bundles/canvas/canvas_light.js",
   "../src/bundles/canvas/action_popup.js",
   "../src/bundles/canvas/cut_text.js",
   "../src/bundles/terminal_view/terminal_view.js",

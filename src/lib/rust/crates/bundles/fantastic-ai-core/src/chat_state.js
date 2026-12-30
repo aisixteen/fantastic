@@ -36,7 +36,7 @@ export function cmNew(me) {
     stale: false,
     // the chat's running cost in USD (#970), from the newest row that carries it (`costRow`); null while no pass was priced
     cost: null, costRow: 0,
-    following: true, scroll: 0,
+    following: true, scroll: 0, client: 0,
     draft: ""
   };
 }
@@ -158,7 +158,8 @@ export function cmCuts(m) {
 
 // THE LIVE STATUS ROW (#1250): never stored, drawn at the bottom of the conversation from the model
 export function cmStatus(m) {
-  if (m.asks > 0) return "asks you";
+  // the line over the composer counts them (#1260)
+  if (m.asks > 0) return "";
   // a view opened during a retry has not heard its count
   if (m.phase === "retrying") return m.retry || "retrying…";
   if (RUNNING[m.phase] === 1) return m.phase === "thinking" ? "thinking…" : "writing…";
@@ -171,17 +172,20 @@ export function cmStatus(m) {
 // FOLLOWING (#1242, #1289): at the last message the view follows new rows; scrolled up it does not.
 // Any scroll up stops following, however small; reaching the end again (or the down control) resumes
 // it; a scroll that only moved down, short of the end, leaves it as it was. A shrink of the content
-// that pulls the view up keeps it at the end, so it never reads as the reader's scroll.
+// that pulls the view up keeps it at the end, so it never reads as the reader's scroll; nor does one
+// where the view got shorter at the same moment (`client`: it was at the end of the view it had).
 export function cmScrolled(m, top, height, client) {
-  var up = top < m.scroll;
+  var up = top < m.scroll, had = m.following ? Math.max(client, m.client) : client;
   m.scroll = top;
-  if (height - top - client < END_PX) m.following = true;
+  m.client = client;
+  if (height - top - had < END_PX) m.following = true;
   else if (up) m.following = false;
 }
 // The reader opened or closed something in the view: nothing moves, and it follows only where that
 // leaves the end in view.
 export function cmStay(m, top, height, client) {
   m.scroll = top;
+  m.client = client;
   m.following = height - top - client < END_PX;
 }
 export function cmFollow(m) { m.following = true; }

@@ -1,6 +1,6 @@
 import { agentUrl, connect, openAgentPage } from "./index.js";
 import { mountCanvas } from "../bundles/canvas/canvas.js";
-import { stateOf } from "../bundles/canvas/canvas_state.js";
+import { presetsOf, stateOf } from "../bundles/canvas/canvas_state.js";
 import { backdropNow, readShell } from "../bundles/shell.js";
 import { SkinVM } from "../bundles/skin/skin_vm.js";
 import { mountSkin } from "../bundles/skin/skin_view.js";
@@ -135,6 +135,7 @@ export async function boot() {
     location.assign(agentUrl(location, target));
   };
   let state;
+  let lists;
   try {
     // the skin is drawn before any view: its agent's reply first (a skin it cannot give is said in place of the canvas)
     const noSkin = await skin.read();
@@ -154,12 +155,16 @@ export async function boot() {
       await openAgentPage({ calls: ws, bus, id: canvas, mount: document.body, services, skin, open });
       return;
     }
-    state = stateOf(await ws.call(canvas, { type: "state" }), canvas);
+    // a canvas whose record names a sidebar (its presets say so) has the lists beside it, and the view switch; one that
+    // names none is the free canvas alone (#1366)
+    const [said, presets] = await Promise.all([ws.call(canvas, { type: "state" }), ws.call(canvas, { type: "presets" })]);
+    state = stateOf(said, canvas);
+    lists = typeof presetsOf(presets)?.sidebar === "string";
   } catch (e) {
     refused(e.message);
     return;
   }
-  await mountCanvas({ ws, bus, canvas, mount: document.body, state, open, skin, background, terminal, gl });
+  await mountCanvas({ ws, bus, canvas, mount: document.body, state, lists, open, skin, background, terminal, gl });
 }
 
 if (typeof document !== "undefined" && typeof location !== "undefined") void boot();

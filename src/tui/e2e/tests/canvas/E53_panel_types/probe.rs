@@ -131,6 +131,8 @@ fn launch(_: &str) -> Fut<'_, World> {
         // E54's clip, before the boot: a clip that could not be made fails E54 alone
         let clip = e54::clip(&rig).await.err().map(|e| e.to_string());
         let up = async {
+            // its cases draw the lists beside the canvas, the view switch and fit
+            rig.lists = true;
             rig.init(&[], &[], false).await?;
             // the canvas's one file leg, `static_files` (deny-all): expose media/ (E54)
             rig.stop().await;

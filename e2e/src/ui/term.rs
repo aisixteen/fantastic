@@ -398,13 +398,13 @@ impl<'p> Ui<'p> {
             .await
     }
 
-    /// The computed background of the frame bezel (its `::before`) of agent `id`; null when it is absent.
+    /// The colours the plate of agent `id`'s frame is painted with (its `::before`'s gradient); null when it is absent.
     ///
     /// # Errors
     /// The page's.
     pub async fn bezel(&self, id: &str) -> crate::Result<Value> {
         let f = js::lit(&Q::of(id, "frame").css());
-        self.pg.js(&format!("(() => {{ const f = document.querySelector({f}); return f ? getComputedStyle(f, '::before').backgroundColor : null; }})()")).await
+        self.pg.js(&format!("(() => {{ const f = document.querySelector({f}); return f ? getComputedStyle(f, '::before').backgroundImage.match(/rgba?\\([^)]*\\)/g) : null; }})()")).await
     }
 
     /// The foreground colour terminal `id` draws with (its xterm theme); null until it has one.

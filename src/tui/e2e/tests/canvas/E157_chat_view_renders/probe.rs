@@ -170,6 +170,8 @@ fn launch(state: &str) -> Fut<'_, World> {
             cells.extend(c);
             agents.extend(a);
         }
+        // E297 and E349 read the list beside the canvas
+        rig.lists = true;
         if let Err(e) = rig.init(&cells, &agents, false).await {
             rig.stop().await;
             stub.stop();
