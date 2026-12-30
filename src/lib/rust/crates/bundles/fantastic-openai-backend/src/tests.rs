@@ -889,6 +889,19 @@ async fn a_cap_the_window_has_no_room_for_is_not_sent() {
     assert_eq!(caps, [Value::Null, json!(64000), json!(64000)]);
 }
 
+/// #495: a record that names no `max_tokens` sends the shared bounded default: an answer has a
+/// bound, and one long enough not to be cut short.
+#[tokio::test]
+async fn a_record_with_no_max_tokens_sends_the_shared_default() {
+    let (errs, sent) = pass_over("data: [DONE]\n\n", json!({})).await;
+    assert!(errs.is_empty(), "{errs:?}");
+    assert_eq!(
+        sent["max_tokens"],
+        json!(fantastic_ai::constants::DEFAULT_PASS_TOKENS),
+        "{sent}"
+    );
+}
+
 /// The errors a pass raises over the stream `sse`, and the body it sent, for a provider with
 /// the record fields `extra`.
 async fn pass_over(sse: &str, extra: Value) -> (Vec<ProviderError>, Value) {

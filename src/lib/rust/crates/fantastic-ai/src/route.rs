@@ -1902,6 +1902,32 @@ mod tests {
             line(serde_json::json!({"error": "x", "reason": "unauthorized"})),
             None
         );
+        // every reason by its name on the wire, and the side it is on
+        use crate::model_format::texts::{REPLY_FAULT_CALLER, REPLY_FAULT_SYSTEM};
+        for (reason, side) in [
+            ("missing_arg", Some(REPLY_FAULT_CALLER)),
+            ("bad_arg", Some(REPLY_FAULT_CALLER)),
+            ("unhandled", Some(REPLY_FAULT_CALLER)),
+            ("unknown_agent", Some(REPLY_FAULT_CALLER)),
+            ("not_found", Some(REPLY_FAULT_CALLER)),
+            ("invalid_meta", Some(REPLY_FAULT_CALLER)),
+            ("exists", Some(REPLY_FAULT_CALLER)),
+            ("not_here", Some(REPLY_FAULT_CALLER)),
+            ("not_connected", Some(REPLY_FAULT_SYSTEM)),
+            ("transport_error", Some(REPLY_FAULT_SYSTEM)),
+            ("transport_closed", Some(REPLY_FAULT_SYSTEM)),
+            ("timeout", Some(REPLY_FAULT_SYSTEM)),
+            ("store_refused", Some(REPLY_FAULT_SYSTEM)),
+            ("draining", Some(REPLY_FAULT_SYSTEM)),
+            ("limit", None),
+            ("not_allowed", None),
+        ] {
+            assert_eq!(
+                line(serde_json::json!({"error": "x", "reason": reason})),
+                side.map(|t| t.trim_end().replace("{reason}", reason)),
+                "{reason}"
+            );
+        }
         assert_eq!(line(serde_json::json!({"error": "x"})), None);
         assert_eq!(line(serde_json::json!({"reason": "bad_arg"})), None);
         assert_eq!(line(serde_json::json!("text")), None);

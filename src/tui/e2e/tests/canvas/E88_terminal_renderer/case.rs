@@ -23,7 +23,6 @@ use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::rig::{py_typed, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::fixtures::token_hex;
-use fantastic_e2e::probe::knob;
 use fantastic_e2e::ui::{term, Ui};
 use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::value::truthy;
@@ -40,6 +39,9 @@ const N: usize = 4;
 const ROUNDS: usize = 8;
 const GAP_FRAMES: u32 = 9;
 const UNANSWERED_MS: f64 = 5000.0;
+/// The most a typed key may take to show, as the median of a run's samples: far over what any
+/// runner shows (tens of ms, about 300 at 10 frames a second), far under a delay a person waits out.
+const MEDIAN_MS: f64 = 1000.0;
 const CANVAS: &str = "canvas_root";
 const SHELL: &str = r#"window.__FANTASTIC_SHELL__ = Object.freeze({name: "probe", os: "linux", webview: "webkitgtk", backdrop: "web"});"#;
 
@@ -187,6 +189,11 @@ async fn measure(page: &mut Lane<'_>, cids: &[String]) -> Result<Value> {
     Ok(out)
 }
 
+/// Typing feels immediate: the median keystroke -> render of `m` is within [`MEDIAN_MS`].
+fn immediate(m: &Value) -> bool {
+    num(&m["render"]["p50"]) <= MEDIAN_MS
+}
+
 struct Scene<'a> {
     rig: &'a Rig,
     /// the group's one set of checks: each name this case sets starts with [`ID`]
@@ -319,8 +326,10 @@ impl Scene<'_> {
         self.set(&format!("{tag}: the setting persists on the view"), disk3 == "dom" && disk5 == "auto");
         chrome.insert("auto".into(), chrome["webgl"].clone());
         let answered = ["webgl", "dom"].iter().all(|k| chrome[*k]["unanswered"] == 0);
+        let fast = immediate(&chrome["auto"]);
         self.table.insert(tag.to_string(), Value::Object(chrome));
         self.set(&format!("{tag}: every Chrome-lane sample answered"), answered);
+        self.set(&format!("{tag}: a typed key shows at once with auto"), fast);
         step(self.t0, &format!("{tag}: chrome: the flag path"));
         // 6: the flag path
         pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": SHELL})).await?;
@@ -444,6 +453,8 @@ impl Scene<'_> {
         let mut gtk = Map::new();
         gtk.insert("dom".into(), measure(&mut lane, cids).await?);
         gtk.insert("auto".into(), gtk["dom"].clone());
+        self.set(&format!("{tag}: every WebKitGTK sample of auto answered"), gtk["auto"]["unanswered"] == 0);
+        self.set(&format!("{tag}: a typed key shows at once with auto"), immediate(&gtk["auto"]));
         // 9: webgl, information only
         let set9 = self.view(Some("webgl")).await?;
         self.info.insert("9_set".into(), set9);
@@ -489,11 +500,9 @@ fn latency_note(table: &Map<String, Value>) -> String {
 /// # Errors
 /// A terminal could not be made, or a page or a call failed.
 pub async fn case(w: &mut World, info: &mut Map<String, Value>) -> Result<()> {
-    let p95: f64 = knob("LATENCY_P95_MS").and_then(|v| v.parse().ok()).unwrap_or(250.0);
     let terms = seeds(N);
     let cids: Vec<String> = terms.iter().map(|(c, _)| c["id"].as_str().unwrap_or("").to_string()).collect();
     let mut table = Map::new();
-    info.insert("latency_p95_ms".into(), json!(p95));
     let linux = cfg!(target_os = "linux");
     let t0 = Instant::now();
     // all terminals made by the page's create, each at its geometry
@@ -577,6 +586,13 @@ mod tests {
         assert_eq!(stats(&[7.0])["p95"], 7);
         assert_eq!(rnd(2.5), 2);
         assert_eq!(rnd(3.5), 4);
+    }
+
+    #[test]
+    fn typing_is_immediate_by_the_median_of_the_renders() {
+        let m = |p50: i64| json!({"p50": 4000, "render": {"p50": p50, "p95": 4000}});
+        assert!(immediate(&m(300)) && immediate(&m(1000)));
+        assert!(!immediate(&m(1001)) && !immediate(&json!({})));
     }
 
     #[test]

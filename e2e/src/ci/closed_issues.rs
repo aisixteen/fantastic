@@ -433,6 +433,41 @@ fn the_cli_has_no_embedded_feature() {
     assert!(!re(r"(?m)^embedded\s*=").is_match(feats), "{feats}");
 }
 
+// ── #278 ─────────────────────────────────────────────────────────────────────
+
+/// A plain build of the terminal binary links every AI provider its blueprint offers. Read from
+/// the manifest: a test behind the features could not see one of them leave the list.
+#[test]
+fn the_default_build_links_every_ai_provider() {
+    let c = read("src/tui/Cargo.toml");
+    let list = re(r"(?m)^default = \[(.*)\]$")
+        .captures(&c)
+        .expect("a default list")[1]
+        .to_string();
+    let linked: Vec<&str> = list
+        .split(',')
+        .map(|f| f.trim().trim_matches('"'))
+        .collect();
+    let offered = read("src/tui/blueprint.yaml");
+    for provider in [
+        "vllm",
+        "anthropic",
+        "ollama",
+        "openai",
+        "responses",
+        "stdio",
+    ] {
+        assert!(
+            linked.contains(&provider),
+            "{provider} is not in {linked:?}"
+        );
+        assert!(
+            offered.contains(&format!("{provider}_backend.tools")),
+            "{provider}: not offered"
+        );
+    }
+}
+
 /// The `src/tui/src` sources of `all` that allow dead code wholesale.
 fn dead_code_hits(all: &[(String, String)]) -> Vec<String> {
     tui_sources(all)

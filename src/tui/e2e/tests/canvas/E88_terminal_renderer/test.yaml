@@ -6,6 +6,4 @@ runner: probe.rs
 costs: free
 limits:
   seconds: 720
-env:
-  LATENCY_P95_MS: "250"
 cases: [E88, E70]

@@ -809,6 +809,23 @@ fn the_system_unit_is_type_notify_with_condition_user_and_execstart() {
     assert!(!u["Service"].contains_key("PAMName"));
 }
 
+/// #54: the app refuses `--fullscreen` with nothing to open, so the unit that starts it names one
+/// folder or url.
+#[test]
+#[ignore = "the unit names nothing to open yet: kiosk work is deferred"]
+fn the_kiosk_unit_gives_the_app_one_thing_to_open() {
+    let u = ini(&session("usr/lib/systemd/system/fantastic-kiosk.service"));
+    let argv = shlex(&u["Service"]["ExecStart"]);
+    let app = argv
+        .iter()
+        .position(|a| a == "/usr/bin/fantastic-app")
+        .expect("the app");
+    let args = &argv[app + 1..];
+    assert_eq!(args.first().map(String::as_str), Some("--fullscreen"));
+    assert_eq!(args.len(), 2, "one folder or url: {args:?}");
+    assert!(!args[1].starts_with('-'), "{args:?}");
+}
+
 #[test]
 fn the_system_unit_has_the_register_home_folder_execstartpost() {
     let u = ini(&session("usr/lib/systemd/user/fantastic-system.service"));

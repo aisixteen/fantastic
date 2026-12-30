@@ -247,6 +247,20 @@ async fn list_fetch_and_mark() {
     )
     .await;
     assert_eq!(limited.result["messages"][0]["uid"], json!(3), "the newest");
+    // the day goes to the server in the protocol's own form
+    let since = send(
+        &r.kernel,
+        json!({"type": "list", "mailbox": "INBOX", "since": "2026-03-05"}),
+    )
+    .await;
+    assert_eq!(since.status, Status::Completed, "{}", since.result);
+    let asked = r.imap.lock().unwrap().commands.clone();
+    assert!(
+        asked
+            .iter()
+            .any(|c| c.contains("SEARCH") && c.contains("SINCE 5-Mar-2026")),
+        "{asked:?}"
+    );
 
     let f = send(
         &r.kernel,
