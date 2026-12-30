@@ -284,6 +284,7 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: R
     // its view is waited for, so what the page says while it mounts is in check 8's log. (A row
     // the page's leg holds no line on, `files`, draws its name and the refusal, and logs it.)
     let mut guest = false;
+    let mut end = None;
     if offered {
         button.click().await?;
         let row = ui.agents_list().row(GUEST);
@@ -297,12 +298,20 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: R
             info.insert(format!("{tag} guest column"), json!(rounded(at)));
             let view = ui.until(20.0, || async { ui.chat_of(GUEST).drawn().await }).await?;
             info.insert(format!("{tag} guest view drawn"), json!(view));
+            end = ui.cell(GUEST).part("frame-head").style("padding-right").await?;
             guest = drawn && view && at.is_some_and(|f| f.x.round() == 0.0 && (f.w - vp.width).abs() <= 1.0);
         }
     }
     r.set(
         &format!("{tag}: 7c a guest picked in the lists opened over the column opens as the column, and the lists close"),
         offered && guest,
+    );
+    // 7d (#1366): no view switch is drawn here, so the head keeps no room for one: a name has the width
+    let end = end.and_then(|p| p.trim_end_matches("px").parse::<f64>().ok());
+    info.insert(format!("{tag} the head's end, px"), json!(end));
+    r.set(
+        &format!("{tag}: 7d its head reaches the tab's edge: no room is kept for the view switch, which is not drawn"),
+        end.is_some_and(|px| px < 40.0) && !ui.at(&[Q::part("view-switch")]).shown().await?,
     );
     info.insert(
         format!("{tag} not here"),

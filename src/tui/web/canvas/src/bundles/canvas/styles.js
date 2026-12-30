@@ -192,7 +192,7 @@ export const CANVAS_CSS = `
   #canvas.fit .agent-frame > .frame-head .who { -webkit-mask-image: none; mask-image: none; }
   #canvas.fit .agent-frame > .frame-head .who b { font-size: 18px; }
   #canvas.fit .agent-frame.chat > .frame-head { padding-left: max(24px, calc((100% - 780px) / 2)); }
-  .lists #canvas.fit .agent-frame:last-child > .frame-head { padding-right: ${SWITCH}; }
+  @media (min-width: 768px) { .lists #canvas.fit .agent-frame:last-child > .frame-head { padding-right: ${SWITCH}; } }
   @media (max-width: 767px) { .lists #canvas.fit .agent-frame > .frame-head { height: 58px; padding: 6px 14px 0 66px; --fs: 34px; } #canvas.fit .agent-frame > .frame-head .who b { font-size: 16px; } }
   /* a file opened from a chat stands beside it (#1374): a line between the two */
   #canvas.fit .agent-frame.beside > .frame-body { box-shadow: inset 1px 0 0 ${tok("color.line.button")}; }

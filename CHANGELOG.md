@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed, canvas page (#1366): on a phone the head of a view with lists shows the whole name. Room was kept for the view switch, which a phone does not draw, and a name was cut after three letters.
 - Canvas page (#1366): the lists beside the canvas have the new look. The kernels stand over the agents in one column: one line names this kernel and unfolds the connected ones. An agent's row has its coloured face, its state and what it does; one that asks you something says so, and a line over the list counts them. One control hides both lists. The view shown alone fills the whole pane, and the agent picked in the list joins it as one piece. On a phone the lists open from a button that carries the count of open questions, and Columns is one scroll from view to view.
 - For embedders (#1366): `@fantastic/client/face.js` gives a renderer the faces and the icons the page draws, and the skin has the colour `color.surface.sheet`.
 - Chat on the page (#1452): a correction of a broken call folds to one line, as a group of tool calls does: how many calls were broken and whether the others ran. A press opens the text. Opened blocks are drawn in the theme's colours: a failed reply in those of an error, a correction in those of a warning.
