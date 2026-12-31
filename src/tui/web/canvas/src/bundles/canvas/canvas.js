@@ -5,6 +5,7 @@ import { canGlide, cellAt, chosenDrawn, drawFar, emptyText, glideAlong, mountLig
 import { addHere } from "./add_here.js";
 import { onNextQuestion } from "./next_question.js";
 import { CANVAS_CSS } from "./styles.js";
+import { inPlace } from "./scroll_places.js";
 import { PROGRAMS_ARGV, codingOf, openActionPopup, withCoding } from "./action_popup.js";
 import { onMac } from "./viewer.js";
 import { CELL_MENU, closeIntent } from "./cell_menu.js";
@@ -637,10 +638,10 @@ export async function mountCanvas(o) {
     }
     for (const id of [...frames.keys()]) if (!members.includes(id)) removeFrame(id, wentWith(vm.model.value, id, frames.get(id).key));
     // DOM order follows the canvas's order (later on top) — moved only when it differs:
-    // a moved node reloads what it holds (a renderer's <iframe>)
+    // a moved node reloads what it holds (a renderer's <iframe>) and loses its scroll place (#1470)
     const want = members.map((id) => frames.get(id)?.el).filter((el) => el !== undefined);
     const have = [...world.children].filter((el) => el.classList.contains("agent-frame"));
-    if (want.some((el, i) => have[i] !== el)) for (const el of want) world.appendChild(el);
+    if (want.some((el, i) => have[i] !== el)) inPlace(want, () => want.forEach((el) => world.appendChild(el)));
     for (const v of plan.frames) {
       const f = frames.get(v.id);
       f.el.classList.toggle("minimized", v.minimized);

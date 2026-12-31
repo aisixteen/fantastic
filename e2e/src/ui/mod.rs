@@ -20,6 +20,7 @@
 pub mod bus;
 pub mod chat;
 pub mod dock;
+pub mod facts;
 pub mod files;
 pub mod js;
 pub mod markdown;
@@ -164,6 +165,45 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "preview.next",
             "preview.pos",
         ],
+    ),
+    (
+        "src/tui/web/canvas/src/client/agent_view.js",
+        &[
+            "agent-view",
+            "view-title",
+            "pill:",
+            "fact:",
+            "section:",
+            "section-count",
+            "right:",
+            "view-empty",
+            "view-refused",
+        ],
+    ),
+    ("src/tui/web/canvas/src/client/pick_view.js", &["pick:"]),
+    (
+        "src/tui/bundles/fantastic-skin/src/skin_renderer.js",
+        &["sample:"],
+    ),
+    (
+        "src/lib/rust/crates/bundles/fantastic-file/src/bridge_renderer.js",
+        &["entry:", "more:"],
+    ),
+    (
+        "src/tui/bundles/fantastic-web-mcp/src/leg_renderer.js",
+        &["config:"],
+    ),
+    (
+        "src/lib/rust/crates/bundles/fantastic-core/src/kernel_state_renderer.js",
+        &["kind:", "kind-count"],
+    ),
+    (
+        "src/tui/bundles/fantastic-canvas-page/src/page_renderer.js",
+        &["canvas:", "canvas-name", "canvas-main"],
+    ),
+    (
+        "src/lib/rust/crates/fantastic-ai/src/provider_renderer.js",
+        &["model:", "model-images"],
     ),
     (
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",

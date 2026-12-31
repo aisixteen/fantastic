@@ -35,6 +35,10 @@ pub mod verbs;
 /// What the bundle is for: its one short man text.
 const MAN: &str = include_str!("res/man.txt");
 
+/// THE RENDERER (#1462): the ES module the page mounts in the agent's frame: the stock skins with their colours,
+/// the one in use marked, a click picks one.
+const RENDERER: &str = include_str!("skin_renderer.js");
+
 /// This bundle's refusal and error texts (`res/refusals.txt`, #760).
 static TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
@@ -185,6 +189,10 @@ impl Handler for SkinBundle {
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
+    }
+
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     /// A `skin` the stock list lacks is refused, at create and at update.

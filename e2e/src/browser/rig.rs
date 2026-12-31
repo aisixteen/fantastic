@@ -1421,6 +1421,23 @@ impl Rig {
         Ok(())
     }
 
+    /// Every agent with a record on the host's disk, by its id, in order; the kernel's root is not among them.
+    #[must_use]
+    pub fn host_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = oslayer::walk(&self.state())
+            .into_iter()
+            .filter(|f| f.file_name().is_some_and(|n| n == "agent.yaml"))
+            .filter_map(|f| {
+                Some(
+                    (f.parent()?.parent()?.file_name()? == "agents")
+                        .then(|| f.parent()?.file_name()?.to_str().map(str::to_string))??,
+                )
+            })
+            .collect();
+        ids.sort();
+        ids
+    }
+
     fn host_files(&self, agent_id: &str) -> Vec<PathBuf> {
         oslayer::walk(&self.state())
             .into_iter()

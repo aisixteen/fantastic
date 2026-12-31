@@ -79,6 +79,14 @@
 /// THE RATATUI VIEW every provider backend ships ([`fantastic_kernel::Handler::ratatui`]): the default model and the models the provider lists, read through its own `models` verb.
 pub const PROVIDER_RATATUI: &str = include_str!("provider_ratatui.json");
 
+/// THE PAGE'S VIEW every provider backend ships ([`fantastic_kernel::Handler::renderer`], #1461), with the backend's own
+/// `needs` in its mount: the record fields it works with, which the view names when they are missing.
+#[must_use]
+pub fn provider_renderer(needs: &[&str]) -> String {
+    include_str!("provider_renderer.js")
+        .replace("[/* needs */]", &serde_json::json!(needs).to_string())
+}
+
 pub mod agent_loop;
 pub mod asked;
 pub mod assembly;

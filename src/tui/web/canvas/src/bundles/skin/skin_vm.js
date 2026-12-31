@@ -1,5 +1,6 @@
 import { ViewModel, batch, computed, signal, untracked } from "../../client/vm.js";
 import { readAgain } from "../../client/ws.js";
+import { backdropNow } from "../shell.js";
 import { STOCK_SKINS } from "./stock.js";
 import { compileSkin } from "./tokens.js";
 
@@ -31,6 +32,9 @@ export function stockOf(reply) {
   if (reply === null || typeof reply !== "object" || typeof reply["error"] === "string" || !Array.isArray(reply["stock"])) return null;
   return reply["stock"].filter((s) => s !== null && typeof s === "object" && typeof s.name === "string" && s.tokens !== null && typeof s.tokens === "object");
 }
+
+/** The skin a skin agent's reflect shows in this tab: the one its record picks, else the stock one of the tab's `backdrop`. */
+export const shownSkin = (reply, backdrop = backdropNow()) => (typeof reply["skin"] === "string" ? reply["skin"] : DEFAULT_SKINS[backdrop]);
 
 export class SkinVM extends ViewModel {
   stock = signal([]);
@@ -72,7 +76,7 @@ export class SkinVM extends ViewModel {
     const stock = stockOf(reply);
     if (stock === null) return `the skin agent ${this.id} answered no stock list: ${JSON.stringify(reply?.error ?? reply)}`;
     this.stock.value = stock;
-    return this.pick(typeof reply["skin"] === "string" ? reply["skin"] : DEFAULT_SKINS[this.tab]);
+    return this.pick(shownSkin(reply, this.tab));
   }
 
   /** The agent's own event: its record changed, so it is read again. */

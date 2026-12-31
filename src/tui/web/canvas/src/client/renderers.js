@@ -16,6 +16,8 @@
 //                               w/h → Promise<{width, height, overflowed}>
 //   ctx.agent.call(payload)     ctx.id's own verb payload.type → Promise<data> (a refusal resolves as data)
 //   ctx.agent.reflect(flags?)   the agent's reflect again (a fresh read)
+//   ctx.agent.update(fields)    the agent's own record: the kernel's `update_agent` with these fields, judged by the
+//                               page's leg's line on the agent (`update`) → Promise<data> (a refusal resolves as data)
 //   ctx.agent.on(fn) -> off     fn(payload) for every event emitted on ctx.id
 //   ctx.bus.post / ctx.bus.on   the page bus
 //   ctx.page.terminal(ctx)      the page's xterm in ctx.root (shared WebGL atlas)
@@ -62,6 +64,8 @@
 //   ctx.page.monitors(id)       exec agent `id`'s monitors: the page's leg's `monitors` on it
 //                               (its own line) → Promise<data>
 //   ctx.page.schedules(id)      scheduler `id`'s schedules: the page's leg's `list` on it
+//                               (its own line) → Promise<data>
+//   ctx.page.canvases()         the canvases of the kernel: the page's leg's `canvases` on the canvas it opened
 //                               (its own line) → Promise<data>
 //   ctx.page.head({state, label, chat, since, next})  what the head over this view says of its agent (#1366): `label` a
 //                               few words, `state` asks | working | done | failed | "" (nothing to mark), `chat`: it is
@@ -335,6 +339,7 @@ export class Renderers {
     const agent = {
       call: (payload) => calls.call(m.agent, payload),
       reflect: (args) => calls.reflect(m.agent, args),
+      update: (fields) => calls.call(KERNEL, { ...fields, type: "update_agent", id: m.agent }),
       gone: () => m.gone,
       on: (fn) => {
         const off = calls.watch(m.agent, fn);
@@ -390,6 +395,7 @@ export class Renderers {
       jobs: (id, jobId) => calls.status(id, jobId),
       monitors: (id) => calls.monitors(id),
       schedules: (id) => calls.schedules(id),
+      canvases: () => calls.call(canvas, { type: "canvases" }),
       // a watch ends with the frame that made it, even when its renderer forgets to
       watch: (id, fn) => {
         const off = calls.watch(id, fn);

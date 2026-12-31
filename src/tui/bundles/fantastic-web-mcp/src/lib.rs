@@ -66,6 +66,10 @@ pub struct WebMcpBundle;
 /// declared verbs (`docs`, `reflect`).
 const MAN: &str = include_str!("res/man.txt");
 
+/// The leg's own view (an ES module, `export function mount(ctx)`): its protocol, its config file and its rights
+/// (#1466).
+const RENDERER: &str = include_str!("leg_renderer.js");
+
 /// This bundle's refusal and error texts (`res/refusals.txt`, #760).
 static TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
@@ -93,6 +97,11 @@ impl Handler for WebMcpBundle {
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
+    }
+
+    /// The protocol, the config file and the rights (`leg_renderer.js`).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     async fn handle(
@@ -720,6 +729,13 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let problems = fantastic_kernel::refusal::check::check_sources(&TEXTS, &root);
         assert!(problems.is_empty(), "{problems:#?}");
+    }
+
+    /// #1466: the bundle ships its own view.
+    #[test]
+    fn renderer_is_declared() {
+        let src = Handler::renderer(&WebMcpBundle, &Map::new()).expect("a leg has a renderer");
+        assert!(src.contains("export const mount = (ctx) =>"), "{src}");
     }
 
     #[test]

@@ -506,12 +506,28 @@ async fn body(rig: &Rig, src: &Path, pg: &Page, r: &mut Checks, info: &mut Map<S
     Ok(())
 }
 
+/// Whether `program` has a bundle of the six: its file holds their names, and the base's holds none. A kernel tells its
+/// bundles to those who may create them, and the page may not.
+fn of_the_kiosk(program: &Path, src: &Path) -> Result<bool> {
+    let file = std::fs::read(program)?;
+    for a in IDS {
+        let name = regex::escape(&rust_facts(src, a)?.0);
+        if regex::bytes::Regex::new(&name)?.is_match(&file) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let src = ctx.repo.join("kiosk/src/fantastic-system-agents/src");
     // the page as the kiosk opens it: its lists beside one agent
     let mut rig = Rig::new_fit(&ctx.dir, false)?;
     rig.lists = true;
     rig.build(&[], None).await?;
+    if !of_the_kiosk(&rig.binary, &src)? {
+        return Ok(Outcome::Skip("the program under test has none of the six bundles: it is not the kiosk's".into()));
+    }
     rig.make_home()?;
     rig.init(&[], &[], false).await?;
     let (mut r, mut info) = (Checks::default(), Map::new());

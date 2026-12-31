@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. Scripted: no model, no key, no GPU.
+id: page_leg_view
+group: canvas
+title: "a page connection has a view of its own (#1465): its address, what it serves, its web host and the rights it holds, by agent; a change of its record shows without a reload, in a small and in a large cell; the shipped page connection opened from the agents list says its own"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 240
+env: {}

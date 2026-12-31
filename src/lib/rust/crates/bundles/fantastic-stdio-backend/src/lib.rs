@@ -475,6 +475,15 @@ impl Handler for StdioBackendBundle {
         &RECORD
     }
 
+    /// Drawn by the view every provider ships ([`fantastic_ai::provider_renderer`]).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(fantastic_ai::provider_renderer(&[
+            "command",
+            "tokenizer",
+            "model",
+        ]))
+    }
+
     /// The default model and the listed models (`fantastic_ai::PROVIDER_RATATUI`).
     fn ratatui(&self, _record: &Map<String, Value>) -> Option<String> {
         Some(fantastic_ai::PROVIDER_RATATUI.to_string())

@@ -214,6 +214,14 @@ test("a_refused_renderer_says_the_same_reason_in_a_cell_and_in_a_card", async ()
   assert.equal(said.length, 2);
 });
 
+test("agent_update_is_the_kernels_update_of_the_agents_own_record", async () => {
+  let ctx = null;
+  const { r, sent } = rig({ skin: "S" }, { S: { mount: (c) => void (ctx = c) } });
+  await r.mount("skin", new El("div"), { name: "skin" });
+  assert.deepEqual(await ctx.agent.update({ skin: "day", id: "other", type: "delete_agent" }), { ok: true });
+  assert.deepEqual(sent[sent.length - 1], ["kernel", { skin: "day", type: "update_agent", id: "skin" }], "of its own agent only");
+});
+
 test("agent_call_is_the_agents_own_verb", async () => {
   let ctx = null;
   const { r, sent } = rig({ term_1: "T" }, { T: { mount: (c) => void (ctx = c) } });
@@ -243,6 +251,9 @@ test("page_jobs_and_schedules_are_the_legs_own_reads_of_the_holder", async () =>
   assert.deepEqual(sent[sent.length - 1], ["box", { type: "status", job_id: 7 }]);
   assert.deepEqual(await page.monitors("box"), { monitors: [] });
   assert.deepEqual(sent[sent.length - 1], ["box", { type: "monitors" }]);
+  // #1467: the canvases, asked of the canvas the page opened
+  await page.canvases();
+  assert.deepEqual(sent[sent.length - 1], ["canvas_root", { type: "canvases" }]);
 });
 
 // #1002: a watch of another agent ends with the frame that made it, as its own events' ear does

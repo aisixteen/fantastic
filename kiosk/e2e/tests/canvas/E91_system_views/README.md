@@ -52,7 +52,8 @@ and what `unlock` answers are given to the page in the agent's place (`answers_j
 
 In the base's container (`e2e/in-container.sh` at the top of the repository), from there, with the
 kiosk's binary as the CLI under test. A folder of prebuilt binaries holds it under the CLI's name;
-the two others are named there and not used by this test:
+the two others are named there and not used by this test. With the base's program, as in the base's
+run of every test, it is skipped and says why.
 
     (cd kiosk && cargo build --workspace --locked)
     cargo build --manifest-path e2e/Cargo.toml --locked

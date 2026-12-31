@@ -260,3 +260,10 @@ async fn an_inbound_frame_is_decided_only_by_the_legs_lines() {
         "its own line holds on its own call: {r}"
     );
 }
+
+/// #1465: the bundle ships its own view.
+#[test]
+fn renderer_is_declared() {
+    let src = Handler::renderer(&WebWsBundle, &Map::new()).expect("a leg has a renderer");
+    assert!(src.contains("export const mount = (ctx) =>"), "{src}");
+}

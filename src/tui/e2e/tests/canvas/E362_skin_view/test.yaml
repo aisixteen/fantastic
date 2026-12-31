@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. Scripted: no model, no key, no GPU.
+id: skin_view
+group: canvas
+title: "the skin agent has a view of its own (#1462): its stock skins with their colours, the one in use marked; a press picks one and the page wears it at once; a change of the record by another caller shows without a reload, in a small and in a large cell"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 240
+env: {}

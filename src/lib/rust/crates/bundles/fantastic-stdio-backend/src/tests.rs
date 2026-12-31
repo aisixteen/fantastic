@@ -603,3 +603,19 @@ async fn deleting_the_agent_drops_its_engine() {
         "the slot (and with it the engine) is gone"
     );
 }
+
+/// The provider's view for the page: the one every backend ships, told what this one needs.
+#[test]
+fn renderer_is_declared() {
+    let source = fantastic_kernel::bundle::Handler::renderer(
+        &crate::StdioBackendBundle,
+        &serde_json::Map::new(),
+    )
+    .expect("a renderer");
+    assert!(
+        source.contains("export function providerShape("),
+        "{source}"
+    );
+    assert!(source
+        .ends_with("export const mount = mountWith([\"command\",\"tokenizer\",\"model\"]);\n"));
+}

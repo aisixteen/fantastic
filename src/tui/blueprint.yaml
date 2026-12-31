@@ -207,8 +207,13 @@ agents:
     can:
       # the cap of its legs' lines on the key stores: a key's `set` (a plain verb), each
       # on its own leg's store (#917)
-      page_credentials: {call: [set]}
-      cli_credentials: {call: [set]}
+      page_credentials: {call: [set, list]}
+      cli_credentials: {call: [set, list]}
+      # the cap of canvas_ws's lines that open every agent's view (#1469)
+      "@root": {call: [reflect, watch]}
+      home: {call: [list]}
+      store: {call: [list, watch_path, unwatch_path]}
+      prompt_file: {call: [read]}
       # the cap of its legs' lines on the main canvas: canvas_ws's call and create, and
       # mcp's create (both of its named bundles are canvas_ws's too)
       canvas_root:
@@ -297,8 +302,19 @@ agents:
                 mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
                 canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
                 view_group.tools: {layout: "*", display_name: "*", delete_lock: "*"}
+          # THE PERSON OPENS ANY AGENT (#1469): every agent of the tree tells what it is (`reflect`)
+          # and is followed (`watch`), and the reads its own view asks beside them. A read never
+          # changes an agent, and no `get`: a key store's view lists the names of its keys, and
+          # no key comes to the page
+          "@root": {call: [reflect, watch]}
+          home: {call: [list]}
+          files: {call: [list, watch_path, unwatch_path]}
+          store: {call: [list, watch_path, unwatch_path]}
+          prompt_file: {call: [read]}
+          mcp_config: {call: [list, watch_path, unwatch_path]}
+          cli_credentials: {call: [list]}
           # a key's `set` on the page's store (a plain verb)
-          page_credentials: {call: [set]}
+          page_credentials: {call: [set, list]}
           # the sidebar beside the canvas: its lists draw by their own renderers (#904)
           sidebar: {call: ["*"]}
           # the '+' popup's coding agents: the one line the `programs` agent runs

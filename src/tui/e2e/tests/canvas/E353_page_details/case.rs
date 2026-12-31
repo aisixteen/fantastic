@@ -17,6 +17,10 @@
 //!
 //! E353_folders (#222): two folders are open in a file tree when the page is reloaded: the same two are open. One of them
 //! is deleted while the page is away: the other is open, the deleted one is not there, and the page logs no error.
+//!
+//! E353_opens (#1469): the person opens any agent. Every agent of the shipped tree answers the page's `reflect`, and its
+//! view, when its bundle ships one, comes to the page; then each row of the agents list is clicked, and what opens is the
+//! agent, never a refusal. No key comes to the page: `get` on a key store is refused.
 
 use fantastic_e2e::browser::canvas::{emit_on, CANVAS};
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
@@ -25,7 +29,7 @@ use fantastic_e2e::browser::rig::{chat_pair, with, Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::kernel_fx;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan};
-use fantastic_e2e::ui::Ui;
+use fantastic_e2e::ui::{files, js, Ui};
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::time::Duration;
@@ -125,6 +129,7 @@ pub async fn case(
         "E353_icon" => icon(&rp, r, info).await,
         "E353_hidden" => hidden(rig.port, &rp, r, info).await,
         "E353_folders" => folders(rig, &rp, r, info).await,
+        "E353_opens" => opens(rig, &rp, r, info).await,
         other => Err(format!("{other}: no such case in this group").into()),
     };
     reset::clear_page(rig, rp).await?;
@@ -444,7 +449,8 @@ async fn hidden(port: u16, pg: &Page, r: &mut Checks, info: &mut Map<String, Val
         && ui
             .until(30.0, || async {
                 let now = bar.toggle();
-                Ok(now.present().await? && !now.marked().await?)
+                // the mark first: once the old control is gone, one that is there is the new one
+                Ok(!now.marked().await? && now.present().await?)
             })
             .await?;
     pg.settled().await?;
@@ -459,6 +465,49 @@ async fn hidden(port: u16, pg: &Page, r: &mut Checks, info: &mut Map<String, Val
         "E353_hidden: 2 the lists hidden before are still hidden",
         anew && now == Some(false) && !bar.slot(LIST).shown().await?,
     );
+    Ok(())
+}
+
+async fn opens(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    // every agent on the disk, the root's own folder aside
+    let agents: Vec<String> = rig.host_ids();
+    let mut refused = Vec::new();
+    for id in &agents {
+        let own = rig.page_call(CANVAS, id, json!({"type": "reflect", "tree": "none"})).await?;
+        let view = rig.page_call(CANVAS, "kernel", json!({"type": "renderer", "id": id})).await?;
+        if !own["error"].is_null() || !view["error"].is_null() {
+            refused.push(json!([id, own["error"], view["error"]]));
+        }
+    }
+    info.insert("E353_opens: agents".into(), json!(agents));
+    info.insert("E353_opens: refused".into(), json!(refused));
+    r.set("E353_opens: 1 every agent of the tree tells the page what it is, and its view", agents.len() > 20 && refused.is_empty());
+    let mut keys = Vec::new();
+    for store in ["page_credentials", "cli_credentials"] {
+        let got = rig.page_call(CANVAS, store, json!({"type": "get", "ref": "x"})).await?;
+        keys.push(got["error"].clone());
+    }
+    info.insert("E353_opens: get on a key store".into(), json!(keys));
+    r.set("E353_opens: 2 no key store gives the page a key", keys.iter().all(|e| e.as_str().is_some_and(|e| e.contains("get"))));
+    // the person's clicks, row by row
+    let ask = |body: String| async move { js::answer("the page", pg.js(&js::wrap(&body)).await?) };
+    ask(format!("(window.__before = true, localStorage.setItem('fantastic:canvas:{CANVAS}:view', 'fit'), location.reload(), true)")).await?;
+    kernel_fx::until(Duration::from_secs(30), || async { Ok(ask(files::PAGE_AGAIN.into()).await.is_ok_and(|v| v == json!(true))) }).await?;
+    let listed = kernel_fx::until(Duration::from_secs(30), || async { Ok(ask(files::AGENT_ROWS.into()).await?.as_array().is_some_and(|a| a.len() > 5)) }).await?;
+    // the page's own canvas is no cell of itself
+    let rows: Vec<String> = serde_json::from_value::<Vec<String>>(ask(files::AGENT_ROWS.into()).await?)?.into_iter().filter(|id| id != CANVAS).collect();
+    info.insert("E353_opens: rows".into(), json!(rows));
+    let mut wrong = Vec::new();
+    for id in &rows {
+        ask(files::press_agent_row(id)).await?;
+        let drawn = kernel_fx::until(Duration::from_secs(15), || async { Ok(!ask(files::opened(id)).await?.is_null()) }).await?;
+        let shown = ask(files::opened(id)).await?;
+        if !drawn || shown["refused"] != json!("") {
+            wrong.push(json!([id, shown]));
+        }
+    }
+    info.insert("E353_opens: not opened".into(), json!(wrong));
+    r.set("E353_opens: 3 a click on each row of the agents list opens that agent, none shows a refusal", listed && wrong.is_empty());
     Ok(())
 }
 

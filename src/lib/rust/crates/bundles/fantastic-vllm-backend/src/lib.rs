@@ -1286,6 +1286,11 @@ impl Handler for VllmBundle {
         validate(meta, record)
     }
 
+    /// Drawn by the view every provider ships ([`fantastic_ai::provider_renderer`]).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(fantastic_ai::provider_renderer(&["endpoint"]))
+    }
+
     /// The default model and the listed models (`fantastic_ai::PROVIDER_RATATUI`).
     fn ratatui(&self, _record: &Map<String, Value>) -> Option<String> {
         Some(fantastic_ai::PROVIDER_RATATUI.to_string())

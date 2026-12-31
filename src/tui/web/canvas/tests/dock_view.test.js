@@ -152,6 +152,30 @@ test("a layout of the same shape (another tab, other sizes) patches in place; a 
   assert.equal(part(w.host, "leaf-head").length, 2, "in a split each leaf has a head");
 });
 
+test("a leaf moved to another box keeps the scroll place of all in it, in its view's shadow root too (#1470)", () => {
+  const w = world(leaf("a"));
+  const body = part(w.host, "leaf-body")[0];
+  const [chat, code] = [new El("div"), new El("pre")];
+  // the browser's own: an element taken out of the page stands at its top when it is back
+  const out = El.prototype.remove;
+  El.prototype.remove = function () {
+    if (this.parent !== null) this.find(() => true).forEach((e) => ((e.scrollTop = 0), (e.scrollLeft = 0)));
+    if (this.parent !== null && this.find((e) => e === body).length > 0) [chat.scrollTop, code.scrollLeft] = [0, 0];
+    out.call(this);
+  };
+  try {
+    body.shadowRoot = { children: [chat] };
+    chat.appendChild(code);
+    [chat.scrollTop, code.scrollLeft] = [1591, 12];
+    w.set({ kind: "split", dir: "row", sizes: [0.5, 0.5], items: [leaf("a"), leaf("b")] });
+    assert.deepEqual([chat.scrollTop, code.scrollLeft], [1591, 12], "a cell came");
+    w.set(leaf("a"));
+    assert.deepEqual([chat.scrollTop, code.scrollLeft], [1591, 12], "and went");
+  } finally {
+    El.prototype.remove = out;
+  }
+});
+
 test("a leaf's head says its agent's name and what its view says of it, so the view draws no head of its own; in tabs it does (#1366)", () => {
   const w = world({ kind: "split", dir: "row", sizes: [0.5, 0.5], items: [leaf("a"), tabsOf(["b", "c"], 0)] });
   const at = (name, id) => part(w.host, "leaf").find((l) => l.dataset.agent === id).find((e) => e.dataset.part === name)[0];
