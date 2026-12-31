@@ -9,15 +9,14 @@ use crate::cdp::{Page, Rect};
 use crate::ui::Ui;
 use serde_json::{json, Map, Value};
 
-/// The page reads and follows every agent of the tree, and sets the fields `update` of agent `id`: the lines on the
-/// page's leg and on its host, in this tree (host stopped).
+/// The page sets the fields `update` of agent `id`: the lines on the page's leg and on its host, in this tree (host
+/// stopped).
 ///
 /// # Errors
 /// A record is missing or cannot be written.
 pub fn page_rights(rig: &Rig, id: &str, update: &[&str]) -> crate::Result<()> {
     for leg in ["web", "canvas_ws"] {
         let mut can = rig.host_record(leg).ok_or("no such record")?["can"].clone();
-        can["kernel_state"] = json!({"call": ["reflect", "watch"]});
         can[id] = json!({"update": update});
         rig.patch_host_agent(leg, &json!({"can": can}))?;
     }

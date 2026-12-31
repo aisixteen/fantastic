@@ -6,7 +6,7 @@ use fantastic_e2e::browser::canvas::CANVAS;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::Rig;
-use fantastic_e2e::browser::small_view::{alone, fits, page_reads, pictures};
+use fantastic_e2e::browser::small_view::{alone, fits, pictures};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
@@ -252,9 +252,6 @@ async fn play(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> R
     rig.make_home()?;
     rig.lists = true;
     rig.init(&[], &[], false).await?;
-    rig.stop().await;
-    page_reads(rig, &[SHIPPED])?;
-    rig.start().await?;
     let [x, y, w, h] = SMALL;
     let cell = json!({"id": PAGES, "handler_module": "canvas_page.tools", "verbs": {"read_stream": {}}, "x": x, "y": y, "w": w, "h": h});
     rig.seed(CANVAS, &cell).await?;

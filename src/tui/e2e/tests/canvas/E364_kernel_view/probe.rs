@@ -47,16 +47,6 @@ const PANEL_JS: &str = r#"export function mount(ctx) {
 /// The panel's program: it answers nothing, only its renderer is shown.
 const PANEL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
 
-/// The page's leg may read and follow the root: the line, under its host's cap.
-fn page_reads_root(rig: &Rig) -> Result<()> {
-    for id in ["web", "canvas_ws"] {
-        let mut can = rig.host_record(id).ok_or("no such record")?["can"].clone();
-        can[ROOT] = json!({"call": ["reflect", "watch"]});
-        rig.patch_host_agent(id, &json!({"can": can}))?;
-    }
-    Ok(())
-}
-
 /// How many agents the kernel keeps a record of, the root left out.
 fn on_disk(rig: &Rig) -> usize {
     oslayer::walk(&rig.state().join("agents"))
@@ -278,7 +268,6 @@ async fn play(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> R
     rig.make_home()?;
     rig.init(&[], &[], false).await?;
     rig.stop().await;
-    page_reads_root(rig)?;
     rig.panel(PANEL, "kernel", SMALL, PANEL_JS, "", PANEL_PY, &json!({}))
         .await?;
     reset::hide_except(rig, CANVAS, &[PANEL]).await?;

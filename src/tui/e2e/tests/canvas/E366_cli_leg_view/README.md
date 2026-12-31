@@ -10,6 +10,6 @@ The `web_mcp` agent `mcp` is what a coding CLI calls as. A tree has one, so this
 
 The view has no control of its own to click.
 
-The page's leg does not read this agent in the shipped tree. This case adds to its own tree a line on the root (`{call: [reflect, watch]}`) and, for the change of the record, one that sets `can` of `mcp`.
+This case adds to its own tree, for the change of the record, a line that sets `can` of `mcp`.
 
 Pictures (`web-mcp-<small|large>-<dark|day>.png`) are written beside the run's other files.

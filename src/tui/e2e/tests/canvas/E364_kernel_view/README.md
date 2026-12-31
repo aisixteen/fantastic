@@ -15,6 +15,6 @@ Large cell: 4. the same values, with nothing scrolled sideways (checked in the s
 
 5. No error on the page, read before the host is stopped for 3.
 
-The view has no control. The page's leg holds no line on the root in the shipped tree: this case adds `{call: [reflect, watch]}` on it to `web` and `canvas_ws` in its own tree.
+The view has no control.
 
 Pictures (`core-<small|large>-<dark|day>.png`) are written beside the run's other files.

@@ -17,6 +17,6 @@ Large cell: 4. the same values, with nothing scrolled sideways (checked in the s
 
 6. No error on the page.
 
-The case adds the line `canvas_page: {call: [reflect, watch]}` for the page's connection to its own tree.
+The tree is the shipped one.
 
 Pictures (`canvas-page-<small|large>-<dark|day>.png`) are written beside the run's other files.

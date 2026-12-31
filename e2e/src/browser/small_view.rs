@@ -1,5 +1,5 @@
-//! What the browser cases of an agent's small view share (`client/agent_view.js`): the page's lines on the agents a case
-//! opens, whether the view fits its cell, and its pictures in both skins.
+//! What the browser cases of an agent's small view share (`client/agent_view.js`): whether the view fits its cell, and
+//! its pictures in both skins.
 
 use super::canvas::CANVAS;
 use super::rig::Rig;
@@ -7,22 +7,6 @@ use crate::capture::png;
 use crate::cdp::{Page, Rect};
 use crate::ui::Ui;
 use serde_json::{json, Value};
-
-/// The page's connection may read and follow each of `agents`: the line in the case's own tree, under its web host's cap.
-/// The host is stopped.
-///
-/// # Errors
-/// A record is missing or cannot be written.
-pub fn page_reads(rig: &Rig, agents: &[&str]) -> crate::Result<()> {
-    for id in ["web", "canvas_ws"] {
-        let mut can = rig.host_record(id).ok_or("no such record")?["can"].clone();
-        for agent in agents {
-            can[*agent] = json!({"call": ["reflect", "watch"]});
-        }
-        rig.patch_host_agent(id, &json!({"can": can}))?;
-    }
-    Ok(())
-}
 
 /// Whether cell `id` holds its view without a sideways scroll.
 ///

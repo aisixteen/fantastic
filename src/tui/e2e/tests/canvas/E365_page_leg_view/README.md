@@ -10,6 +10,6 @@ A `web_ws` agent is what every open page calls as. One more, `desk`, is placed o
 
 The view has no control of its own to click.
 
-The page's leg reads only some agents in the shipped tree. This case adds to its own tree a line on the root (`{call: [reflect, watch]}`) and, for the change of the record, one that sets `route` and `can` of `desk`.
+This case adds to its own tree, for the change of the record, a line that sets `route` and `can` of `desk`.
 
 Pictures (`web-ws-<small|large|shipped>-<dark|day>.png`) are written beside the run's other files.

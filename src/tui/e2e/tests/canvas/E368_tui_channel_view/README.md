@@ -8,6 +8,6 @@ A `tui_channel` agent of the case's own, `channel`, is placed on the shipped can
 4. The shipped `tui` opens with a click in the agents list and shows its own rights.
 5. No error on the page.
 
-The view has no control to click. The case adds the line `tui: {call: [reflect, watch]}` for the page's connection to its own tree, and `channel: {update: [can]}` for check 2.
+The view has no control to click. The case adds the line `channel: {update: [can]}` for the page's connection to its own tree, for check 2.
 
 Pictures (`tui-channel-<small|large>-<dark|day>.png`) are written beside the run's other files.
