@@ -90,17 +90,18 @@ impl Renderers {
     }
 }
 
-/// Each followed agent: its tap of its own record's changes, and the wake of its task.
-/// Dropped (both), the task ends.
+/// Each followed agent: its tap of the tree's changes, and the wake of its task (the id of the
+/// agent that was made or changed). Dropped (both), the task ends.
 #[derive(Default)]
-struct Eyes(Mutex<HashMap<String, (SubscriberToken, mpsc::UnboundedSender<()>)>>);
+struct Eyes(Mutex<HashMap<String, (SubscriberToken, mpsc::UnboundedSender<String>)>>);
 
 fn eyes(kernel: &Kernel) -> Arc<Eyes> {
     kernel.extension::<Eyes>("py_agent.redraw")
 }
 
 /// Follow the renderer of agent `id`: once per agent; its task reads the record again at
-/// each change of it.
+/// each change of it, and tries again what waited for one of the two agents it goes through
+/// when that one is made or changed ([`crate::try_again`]).
 pub(crate) fn follow(id: &AgentId, kernel: &Arc<Kernel>, cache: &Arc<Renderers>) {
     let eyes = eyes(kernel);
     let mut eyes = eyes.0.lock().expect("py_agent redraw");
@@ -108,10 +109,10 @@ pub(crate) fn follow(id: &AgentId, kernel: &Arc<Kernel>, cache: &Arc<Renderers>)
         return;
     }
     let (tx, rx) = mpsc::unbounded_channel();
-    let (wake, me) = (tx.clone(), id.as_str().to_string());
+    let wake = tx.clone();
     let token = kernel.add_lifecycle_subscriber(Arc::new(move |ev: &Value, _| {
-        if ev["kind"] == "updated" && ev["agent_id"] == me.as_str() {
-            let _ = wake.send(());
+        if ev["kind"] == "added" || ev["kind"] == "updated" {
+            let _ = wake.send(ev["agent_id"].as_str().unwrap_or_default().to_string());
         }
     }));
     eyes.insert(id.as_str().to_string(), (token, tx));
@@ -161,18 +162,51 @@ async fn load(kernel: &Arc<Kernel>, t: &Target) -> Option<String> {
         .filter(|t| !t.trim().is_empty())
 }
 
+/// The next change that is this agent's: of itself, or of one of the two agents it goes
+/// through (made, or changed). A start that was refused is tried again on it. `None`: the agent
+/// is forgotten.
+async fn next_wake(
+    kernel: &Arc<Kernel>,
+    me: &AgentId,
+    cache: &Arc<Renderers>,
+    wakes: &mut mpsc::UnboundedReceiver<String>,
+) -> Option<()> {
+    loop {
+        let who = wakes.recv().await?;
+        let record = record_of(kernel, me);
+        let through = |field: &str| text_of(&record, field) == Some(who.as_str());
+        if who == me.as_str() || through("exec_bridge_id") || through("file_bridge_id") {
+            crate::try_again(me, kernel, cache);
+            return Some(());
+        }
+    }
+}
+
+/// The view of an agent whose renderer cannot be read: it says why, first that one of the two
+/// agents it goes through is not there.
+fn saying(kernel: &Kernel, me: &AgentId, refused: &Value) -> String {
+    let waits = crate::helpers_there(kernel, me, &record_of(kernel, me)).err();
+    let why = waits.as_ref().unwrap_or(refused);
+    let why = fantastic_kernel::error_text(why).unwrap_or_else(|| why.to_string());
+    let text = json!(crate::TEXTS.render("no_view", &[("why", &why)])).to_string();
+    include_str!("res/no_view.js").replace("\"{text}\"", &text)
+}
+
 /// The agent's renderer task: one renderer file at a time, until the agent is forgotten.
 async fn run(
     kernel: Arc<Kernel>,
     me: AgentId,
     cache: Arc<Renderers>,
-    mut wakes: mpsc::UnboundedReceiver<()>,
+    mut wakes: mpsc::UnboundedReceiver<String>,
 ) {
     let proxy = AgentId::from(format!("_py_r_{}", kernel.mint_id()).as_str());
+    // the file followed last and the text drawn from it: followed again, it is told only when
+    // its text is another one
+    let mut before = None::<(String, Option<String>)>;
     loop {
         let Some(t) = Target::of(&record_of(&kernel, &me)) else {
             // no renderer named: until the record changes
-            if wakes.recv().await.is_none() {
+            if next_wake(&kernel, &me, &cache, &mut wakes).await.is_none() {
                 return;
             }
             continue;
@@ -201,9 +235,16 @@ async fn run(
             fantastic_kernel::elog!("  [py_agent] {me}: its renderer is not watched: {why}");
         }
         let name = Path::new(&t.path).file_name().map(|n| n.to_os_string());
-        let (key, mut drawn, mut first) = (t.key(), None::<String>, true);
+        let key = t.key();
+        let (mut drawn, mut first) = match before.take().filter(|(k, _)| *k == key) {
+            Some((_, text)) => (text, false),
+            None => (None, true),
+        };
         let ended = 'file: loop {
-            let now = load(&kernel, &t).await;
+            let mut now = load(&kernel, &t).await;
+            if let (None, Err(why)) = (&now, &watched) {
+                now = Some(saying(&kernel, &me, why));
+            }
             let missed = cache.set(&key, now.as_ref());
             let tell = now.is_some() && if first { missed } else { now != drawn };
             if first || now.is_some() {
@@ -219,11 +260,15 @@ async fn run(
             }
             loop {
                 tokio::select! {
-                    wake = wakes.recv() => {
+                    wake = next_wake(&kernel, &me, &cache, &mut wakes) => {
                         if wake.is_none() {
                             break 'file true;
                         }
-                        if Target::of(&record_of(&kernel, &me)).as_ref() != Some(&t) {
+                        // another renderer, or one that could not be followed: read and
+                        // followed again
+                        let other = Target::of(&record_of(&kernel, &me)).as_ref() != Some(&t);
+                        if other || watched.is_err() {
+                            before = Some((key.clone(), drawn));
                             break 'file false;
                         }
                     }

@@ -133,9 +133,6 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     /// Refuse fields this kernel cannot honour (see [`Handler::validate_in`]).
     fn validate_in(&self, kernel: &Kernel, meta: &Map<String, Value>) -> Option<String>;
 
-    /// Refuse an agent of this bundle a create has just made (see [`Handler::refuse_made`]).
-    fn refuse_made(&self, kernel: &Kernel, agent: &crate::agent::Agent) -> Option<Value>;
-
     /// THE RENDERER of an agent of this bundle ([`Handler::renderer`]).
     fn renderer(&self, record: &Map<String, Value>) -> Option<String>;
 
@@ -246,9 +243,6 @@ impl<T: Handler> Bundle for T {
     }
     fn validate_in(&self, kernel: &Kernel, meta: &Map<String, Value>) -> Option<String> {
         Handler::validate_in(self, kernel, meta)
-    }
-    fn refuse_made(&self, kernel: &Kernel, agent: &crate::agent::Agent) -> Option<Value> {
-        Handler::refuse_made(self, kernel, agent)
     }
     fn renderer(&self, record: &Map<String, Value>) -> Option<String> {
         Handler::renderer(self, record)
@@ -421,14 +415,6 @@ pub trait Handler: Send + Sync + 'static {
     /// kernel and a record loaded from disk are not asked, so an agent still refuses such a
     /// value at use. Default: accept everything.
     fn validate_in(&self, _kernel: &Kernel, _meta: &Map<String, Value>) -> Option<String> {
-        None
-    }
-
-    /// What only the made agent shows: whether it may call the agents its record names. Asked
-    /// at create, once every agent of the call stands in the tree with its lines and before any
-    /// of them boots; the refusal answers the create, and none of them is made. Not asked at an
-    /// update or of a record loaded from disk. Default: accept.
-    fn refuse_made(&self, _kernel: &Kernel, _agent: &crate::agent::Agent) -> Option<Value> {
         None
     }
 

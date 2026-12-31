@@ -187,9 +187,9 @@ const STORE: &str = "memory";
 const PROMPT_BRIDGE: &str = "prompt_file";
 const KEY_STORE: &str = "page_credentials";
 /// The canvas verbs a probe's AI calls: reading the canvas, placing its cells,
-/// making and deleting them.
-pub const CANVAS_VERBS: [&str; 10] = [
-    "reflect", "state", "move", "lock", "hide", "show", "min", "max", "create", "delete",
+/// making and deleting them; and `result`, the line it hands the exec agent of a panel it makes.
+pub const CANVAS_VERBS: [&str; 11] = [
+    "reflect", "state", "move", "lock", "hide", "show", "min", "max", "create", "delete", "result",
 ];
 
 /// The lines a canvas probe's AI holds on the canvas and its work folder: the canvas verbs above

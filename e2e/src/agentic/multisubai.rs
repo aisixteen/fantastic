@@ -491,6 +491,31 @@ fn target_count(text: &str, id: &str) -> usize {
         .count()
 }
 
+/// The calls to `id` in `answers`, each read on its own: joined, an open quote or a broken call
+/// in one hides the calls of the next.
+fn calls_to(answers: &[String], id: &str) -> usize {
+    answers.iter().map(|a| target_count(a, id)).sum()
+}
+
+/// Where the creator was woken: the first message to it that carries `CONCLUDED` with a code
+/// (its task only says how such a message will look).
+fn woken_at(rows: &[Value]) -> Option<usize> {
+    let said = Regex::new(r"CONCLUDED\s+\d{3}\b").expect("a fixed pattern");
+    rows.iter()
+        .position(|r| r["role"] == "user" && said.is_match(&row_text(r)))
+}
+
+/// Whether its answers since then read the notes and say `VALIDATED <code>`.
+fn validated_after(rows: &[Value], code: &str) -> bool {
+    let answers: Vec<String> = rows
+        .iter()
+        .filter(|r| r["role"] == "assistant")
+        .map(row_text)
+        .collect();
+    let said = Regex::new(&format!(r"VALIDATED\s+{code}\b")).expect("a fixed pattern");
+    calls_to(&answers, NOTES) > 0 && answers.iter().any(|a| said.is_match(a))
+}
+
 /// Every message a solver sent to a peer (or the creator), as `(ts, from, to, text)`.
 fn exchange(
     sent: &mut Vec<(f64, String, String, String)>,
@@ -653,22 +678,17 @@ async fn solve_on(rig: &Rig, bk: &Backend, kn: &Knobs) -> Result<Outcome> {
         py_opt(answer.as_deref()),
         puzzle.code
     );
-    let mut text_of: BTreeMap<&str, String> = BTreeMap::new();
+    let mut text_of: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for s in SOLVERS {
         text_of.insert(
             s,
-            assistant_rows(k, s)
-                .await?
-                .iter()
-                .map(row_text)
-                .collect::<Vec<_>>()
-                .join(" "),
+            assistant_rows(k, s).await?.iter().map(row_text).collect(),
         );
     }
     let asked: BTreeMap<&str, usize> = SOLVERS
         .iter()
         .enumerate()
-        .map(|(i, s)| (*s, target_count(&text_of[s], ORACLES[i])))
+        .map(|(i, s)| (*s, calls_to(&text_of[s], ORACLES[i])))
         .collect();
     let c2 = asked.values().all(|v| *v >= 1);
     println!(
@@ -680,7 +700,7 @@ async fn solve_on(rig: &Rig, bk: &Backend, kn: &Knobs) -> Result<Outcome> {
     for (i, s) in SOLVERS.iter().enumerate() {
         for (j, t) in SOLVERS.iter().enumerate() {
             if i != j {
-                let n = target_count(&text_of[s], t);
+                let n = calls_to(&text_of[s], t);
                 peer_msgs += n;
                 if n > 0 {
                     talked.insert((i.min(j), i.max(j)));
@@ -699,8 +719,16 @@ async fn solve_on(rig: &Rig, bk: &Backend, kn: &Knobs) -> Result<Outcome> {
         pairs.len()
     );
     let (agree, cand) = (Regex::new(r"\bAGREE\b")?, Regex::new(r"\bCANDIDATE\b")?);
-    let agrees: usize = text_of.values().map(|t| agree.find_iter(t).count()).sum();
-    let candidates: usize = text_of.values().map(|t| cand.find_iter(t).count()).sum();
+    let agrees: usize = text_of
+        .values()
+        .flatten()
+        .map(|t| agree.find_iter(t).count())
+        .sum();
+    let candidates: usize = text_of
+        .values()
+        .flatten()
+        .map(|t| cand.find_iter(t).count())
+        .sum();
     let c4 = candidates >= 1 && agrees >= N - 1;
     println!(
         "    4. candidate broadcast + agreement  {} candidates={candidates} agrees={agrees}",
@@ -1361,20 +1389,9 @@ async fn score(
         let mut watch = QuietWatch::with(kn.quiet_end);
         while Instant::now() < end && !stopped {
             let rs = rows(k, CREATOR).await?;
-            // the wake: a root user row from a solver carrying CONCLUDED
-            if let Some(idx) = rs
-                .iter()
-                .position(|r| r["role"] == "user" && row_text(r).contains("CONCLUDED"))
-            {
+            if let Some(idx) = woken_at(&rs) {
                 woke = true;
-                let after: String = rs[idx..]
-                    .iter()
-                    .filter(|r| r["role"] == "assistant")
-                    .map(row_text)
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                validated = target_count(&after, NOTES) > 0
-                    && Regex::new(&format!(r"VALIDATED\s+{}", puzzle.code))?.is_match(&after);
+                validated = validated_after(&rs[idx..], &puzzle.code);
                 let ids: HashSet<String> = wire::agent_ids(k).await?.into_iter().collect();
                 let team = team_of(k, b, seen, &mine, &ai_module).await?.1;
                 deleted = validated && !team.iter().any(|s| ids.contains(s));
@@ -1716,5 +1733,30 @@ mod snapshot_tests {
         assert!(!wired("solver_1", &snaps["solver_1"]));
         keep_snapshot(&mut snaps, "solver_1", rec(&["solver_2", "solver_3"]));
         assert!(wired("solver_1", &snaps["solver_1"]));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::toolparse::send_text;
+
+    /// The creator's chat as a run left it: its task names the words, an early answer holds a
+    /// quote that never closes, and the wake, the read and the verdict come after it.
+    #[test]
+    fn a_creator_that_validates_after_an_answer_with_an_open_quote_is_seen() {
+        let read = send_text(NOTES, &json!({"type": "read", "path": ANSWER}));
+        let rows = [
+            json!({"role": "user", "content": "a solver sends `CONCLUDED <code>`; read it, say VALIDATED <code>"}),
+            json!({"role": "assistant", "content": "the ` before the call was too much"}),
+            json!({"role": "user", "content": "[from solver_2]\nCONCLUDED 791\nDigit 1: …"}),
+            json!({"role": "assistant", "content": format!("it says ` 791.\n{read}")}),
+            json!({"role": "assistant", "content": "VALIDATED 791 — `answer.txt` holds it"}),
+        ];
+        assert_eq!(woken_at(&rows[..2]), None, "the task itself is no wake");
+        assert_eq!(woken_at(&rows), Some(2));
+        assert!(validated_after(&rows[2..], "791"));
+        assert!(!validated_after(&rows[2..], "792"));
+        assert!(!validated_after(&rows[4..], "791"), "said without reading");
     }
 }
