@@ -5,6 +5,15 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Canvas page (#1460 to #1468): each kind of agent has a view of its own, in place of its bare name. All read again when the agent changes or the page's socket is back.
+  - A file agent: its folder, the paths it allows, whether it only reads, its entries. A folder opens in place, a file on the page.
+  - A model provider, one view for the six backends: its address or command, its models, its settings, the store and the name of its key (never the key), and what is missing when it is not configured.
+  - The skin and the background agent: what they offer, the one in use marked; a press picks one and the page wears it.
+  - The kernel's root: its name, work folder and store, who keeps its records and where, its agents by kind.
+  - The page's connection, the coding CLI's connection and the terminal UI's channel: what each serves and the rights it holds, by agent.
+  - The canvas page: its address, a link for each canvas, the files it serves.
+- For bundles with a view (#1460): `@fantastic/client/agent_view.js` is the shared base of a small view (the reading, facts, pills, sections, rights, empty and refused states). `ctx.agent.update(fields)` writes the agent's own record, judged by the page's line on it; `ctx.page.canvases()` reads the kernel's canvases.
+- Fixed: the background `raymarch-rings` failed when it was picked and is drawn again (#1463).
 - Canvas page (#1469): the person can open every agent of the tree. In a new installation the page's connection holds `reflect` and `watch` on the root, so on every agent, and the reads some views ask beside them: `list` on the home, the file agents and the key stores (names of keys only), `read` on the prompt file. It changes no agent by these, and no key's value comes to the page. An existing installation keeps its own lines.
 - Fixed, canvas page (#1470): a cell that comes or goes no longer scrolls the others to their top. The page puts frames and columns in order by moving them, and a moved element loses its scroll place: a chat stood at its first message and stopped following. The places are read before a move and put back after it.
 - Fixed, canvas page: a file view closed while the page's socket comes back logs no error for the watch it sent again.

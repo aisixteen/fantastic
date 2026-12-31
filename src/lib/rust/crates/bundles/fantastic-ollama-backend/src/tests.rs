@@ -1784,3 +1784,18 @@ async fn a_main_pass_cut_at_its_bound_fails_naming_it() {
     assert!(cut.text.is_some() && !cut.is_transient());
     assert!(ends[1].is_none(), "a side call's own bound is no failure");
 }
+
+/// The provider's view for the page: the one every backend ships, told what this one needs.
+#[test]
+fn renderer_is_declared() {
+    let source = fantastic_kernel::bundle::Handler::renderer(
+        &crate::OllamaBackendBundle,
+        &serde_json::Map::new(),
+    )
+    .expect("a renderer");
+    assert!(
+        source.contains("export function providerShape("),
+        "{source}"
+    );
+    assert!(source.ends_with("export const mount = mountWith([\"endpoint\"]);\n"));
+}

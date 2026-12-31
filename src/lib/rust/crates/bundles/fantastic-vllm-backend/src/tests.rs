@@ -2200,3 +2200,16 @@ async fn a_429_carries_the_wait_its_retry_after_states() {
         );
     }
 }
+
+/// The provider's view for the page: the one every backend ships, told what this one needs.
+#[test]
+fn renderer_is_declared() {
+    let source =
+        fantastic_kernel::bundle::Handler::renderer(&crate::VllmBundle, &serde_json::Map::new())
+            .expect("a renderer");
+    assert!(
+        source.contains("export function providerShape("),
+        "{source}"
+    );
+    assert!(source.ends_with("export const mount = mountWith([\"endpoint\"]);\n"));
+}

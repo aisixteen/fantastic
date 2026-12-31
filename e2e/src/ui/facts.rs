@@ -95,6 +95,20 @@ impl<'p> Facts<'p> {
         self.part("view-refused")
     }
 
+    /// How many controls the view has: what takes a click or the focus in it.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn controls(&self) -> crate::Result<u64> {
+        let n = self
+            .ui
+            .at(&self.path(&[]))
+            .eval("(e) => e.querySelectorAll('button, a, input, select, textarea, [tabindex]').length")
+            .await?;
+        n.as_u64()
+            .ok_or_else(|| format!("the controls of {}: {n}", self.id).into())
+    }
+
     /// The keys of the keyed parts `name:<key>`, in the order they are drawn.
     ///
     /// # Errors

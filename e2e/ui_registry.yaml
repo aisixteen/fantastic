@@ -55,6 +55,7 @@ tests:
   E354_missing_folder: {tag: independent, guards: "#121", reason: "what a preview shows once its missing file appears and how often an open store view reads, not where they sit"}
   E358_free_canvas: {tag: independent, guards: "#1366", reason: "the shipped page wide and on a phone; it opens both sizes itself"}
   E360_file_agent_view: {tag: independent, guards: "#1460", reason: "what a file agent's view says of its record and its folder; the case sizes the cell itself"}
+  E361_provider_view: {tag: independent, guards: "#1461", reason: "what a model provider's view says of its record; the case sizes the cells itself"}
   E362_skin_view: {tag: independent, guards: "#1462", reason: "what the skin agent's view says of its record and what a press in it does to the page; the case sizes the cell itself"}
   E363_background_view: {tag: independent, guards: "#1463", reason: "what the background agent's view says of its record and what a press in it does to the page; the case sizes the cell itself"}
   E364_kernel_view: {tag: independent, guards: "#1464", reason: "what the root's view says of its kernel; the case sizes the cell itself"}
