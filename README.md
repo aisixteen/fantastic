@@ -307,12 +307,28 @@ content (`html`, `gl`).
   `codex`, `aider`, `opencode`, `fantastic`), `python agent`, `mcp connector`,
   `file tree`, `preview`, `backgrounds`, `user store`, `tips`, and your bundles. Nothing
   floats on the canvas; every surface is a cell.
-- **AI agents** are records you write: a chat (`ai_chat.tools`, naming its
+- **Setting up an AI chat** happens in the chat itself, on the page and in the
+  terminal UI alike. A chat whose record names a setup backend
+  (`setup_aibackend_id`) and has no `provider_id` begins with it: the chat `lead` of
+  a new installation does. It is a script (`setup_backend.tools`), no model. It asks
+  for the provider, the address, the key, the model and the settings; you answer with
+  a button, its number or its text. Nothing is made before `Apply`, which then sends
+  the model one very short request, and the same chat goes on with that model. A key
+  is never typed into the chat: it shows a command that reads it hidden. Or give your
+  own coding agent the text it shows: it makes the provider over `web/rest`, plain
+  HTTP on this computer.
+- **To change it later**, or repair a chat that no longer answers, press `setup` under
+  the chat, or type `/setup` in it: it says what there is, and you go back or pick what
+  to change. A provider that is there already can be picked too: chats share it, and it
+  stays while another chat runs on it. A chat given its provider from outside (a file, a
+  coding agent, another agent) just works, and has the same button.
+- **AI agents** are records, whoever writes them: a chat (`ai_chat.tools`, naming its
   `provider_id`) and its provider (`responses`, `anthropic`, `ollama`, `vllm`…:
   its URL and model), each in `.fantastic/agents/<id>/agent.yaml` with its own
   lines (`can`). A key is the provider's `credentials` (a store and a ref) and
-  its `get` line on that store. There is no set-up page: nothing is guessed and
-  there are no default endpoints.
+  its `get` line on that store. Nothing is guessed and there are no default
+  endpoints. A chat's last line names its backend and model, and shows the context
+  in use of its limit, the tokens used, and the share its backend's cache served.
 - **Terminals** are `exec_bridge` PTY jobs running your login `$SHELL`, drawn by
   WebGL through one shared GPU context, so hundreds of them stay smooth. Nothing
   starts on its own: after a restart a terminal shows as stopped until you press

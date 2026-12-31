@@ -628,6 +628,22 @@ async fn the_chat_keeps_its_providers_capabilities_and_asks_again_only_on_a_chan
     ));
 }
 
+/// The first message of a chat may carry an image: what its provider can do is in the chat's
+/// record before the message is stored and its request built.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_image_of_the_first_message_reaches_a_model_that_sees() {
+    let tmp = TempDir::new().unwrap();
+    let e =
+        json!({"images": true, "max_images": 3, "max_bytes": 5_000_000, "max_pixels": 1_150_000});
+    let reply = json!({"capabilities": {"test-model": e}});
+    let (kernel, chat, _) = chat_with_provider(&tmp, "caps_first", reply).await;
+    put_file(&tmp, "pic.png", &png(32, 32));
+    say(&kernel, &chat, "look", json!([{"path": "pic.png"}])).await;
+    let sent = script_for(&chat).request_messages(0);
+    let images = message(&sent, "look")["images"].as_array().map(Vec::len);
+    assert_eq!(images, Some(1), "{sent:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_incarnation_asks_again_and_keeps_the_map_when_the_provider_does_not_answer() {
     let tmp = TempDir::new().unwrap();

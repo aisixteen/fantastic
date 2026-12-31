@@ -519,7 +519,13 @@ impl Handler for OpenAiBackendBundle {
             Some(KEYS),
             None,
             move |meta, key, usage| build_provider_with(meta, key, usage),
-            fantastic_ai::remote_provider::NO_LIVE,
+            Some({
+                let endpoint = endpoint_of(&helpers::agent_meta(agent_id, kernel));
+                move |key: Arc<dyn KeySource>| async move {
+                    let url = format!("{endpoint}/models");
+                    served_models(&endpoint, &url, key.as_ref()).await
+                }
+            }),
             || reflect_reply(agent_id, kernel),
         )
         .await
@@ -576,6 +582,46 @@ impl Handler for OpenAiBackendBundle {
     ) -> Result<(), BundleError> {
         verbs::on_cancel(agent_id, &task_id.0.to_string(), kernel).await
     }
+}
+
+/// THE MODELS THE SERVER SERVES: `GET {url}` with the key of `endpoint`.
+///
+/// # Errors
+/// Why there is no list: the key, the link, the server's status, a body that is none.
+async fn served_models(
+    endpoint: &str,
+    url: &str,
+    key: &dyn KeySource,
+) -> Result<Vec<String>, String> {
+    let secret = key.key(endpoint).await.map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder()
+        .connect_timeout(LIST_CONNECT)
+        .timeout(LIST_READ)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client.get(url);
+    if let Some(k) = secret.filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(k);
+    }
+    let unreachable = || REFUSALS.render("list_unreachable", &[("url", url)]);
+    let resp = req.send().await.map_err(|_| unreachable())?;
+    let code = resp.status().as_u16();
+    if code != 200 {
+        return Err(REFUSALS.render("list_status", &[("url", url), ("code", &code.to_string())]));
+    }
+    let body = resp.text().await.map_err(|_| unreachable())?;
+    fantastic_ai::remote_provider::listed_in(&body, "data", "id")
+        .ok_or_else(|| REFUSALS.render("no_list", &[("url", url)]))
+}
+
+/// How long the model list may take: to reach the server, and as a whole.
+const LIST_CONNECT: std::time::Duration = std::time::Duration::from_secs(5);
+const LIST_READ: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The record's `endpoint`, with no `/` at its end.
+fn endpoint_of(meta: &Map<String, Value>) -> String {
+    let set = meta.get("endpoint").and_then(Value::as_str);
+    set.unwrap_or("").trim_end_matches('/').to_string()
 }
 
 /// How this backend reads its key: a door's, optional.

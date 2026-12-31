@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. Scripted: no model, no key, no GPU.
+id: setup_chat
+group: canvas
+title: "the chat `lead` of a new installation sets itself up in its own conversation: it asks in ordinary messages, shows the server's own models, makes nothing before Apply, then answers with the model; `/setup` and the button bring it back, to leave again or to change one thing alone"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 240
+env: {}

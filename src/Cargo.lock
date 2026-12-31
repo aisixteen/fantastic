@@ -1608,6 +1608,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-setup-backend"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-ai",
+ "fantastic-bundle",
+ "fantastic-kernel",
+ "futures-util",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "fantastic-sidebar"
 version = "0.1.0"
 dependencies = [
@@ -1695,6 +1710,7 @@ dependencies = [
  "fantastic-ratatui",
  "fantastic-responses-backend",
  "fantastic-scheduler",
+ "fantastic-setup-backend",
  "fantastic-sidebar",
  "fantastic-skin",
  "fantastic-sqlite-store",
@@ -1705,6 +1721,7 @@ dependencies = [
  "fantastic-vllm-backend",
  "fantastic-web",
  "fantastic-web-mcp",
+ "fantastic-web-rest",
  "fantastic-web-ws",
  "futures-util",
  "getrandom 0.2.17",
@@ -1818,6 +1835,18 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "fantastic-web-rest"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-io-bridge",
+ "fantastic-kernel",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

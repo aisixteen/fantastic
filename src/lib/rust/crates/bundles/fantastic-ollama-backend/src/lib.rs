@@ -613,7 +613,14 @@ impl Handler for OllamaBackendBundle {
             }),
             Some(prepare),
             move |meta, key, usage| build_provider_with(meta, key, usage),
-            fantastic_ai::remote_provider::NO_LIVE,
+            Some({
+                let meta = helpers::agent_meta(agent_id, kernel);
+                let set = meta.get("endpoint").and_then(Value::as_str);
+                let endpoint = set.unwrap_or("").to_string();
+                move |key: Arc<dyn fantastic_ai::credentials::KeySource>| async move {
+                    server::models(&endpoint, key.as_ref()).await
+                }
+            }),
             || reflect_reply(agent_id, kernel),
         )
         .await

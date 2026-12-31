@@ -150,6 +150,8 @@ pub struct BackendState {
     /// The questions whose answer was taken, by their `re`: a second answer is refused
     /// ([`crate::asked::take`]). Read from the history at boot with `asked`.
     pub(crate) taken: Mutex<std::collections::HashSet<i64>>,
+    /// The setup that runs in the chat ([`crate::setup`], #1474), read from its history at boot.
+    pub(crate) setup: Mutex<Option<crate::setup::Running>>,
     /// Whether `asked` and `taken` were read from the history, and what goes on once they are
     /// ([`crate::asked::known`]).
     pub(crate) asked_read: Mutex<crate::asked::Known>,
@@ -287,6 +289,7 @@ impl BackendState {
             caps_checked: Mutex::new(None),
             arrivals: Arc::new(tokio::sync::Mutex::new(())),
             system_block: Mutex::new(None),
+            setup: Mutex::new(None),
             line_summary: Mutex::new(None),
             asked: Mutex::new(std::collections::BTreeMap::new()),
             taken: Mutex::new(std::collections::HashSet::new()),

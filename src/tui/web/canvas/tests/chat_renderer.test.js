@@ -288,7 +288,7 @@ test("the view-model boots: reflect, the history, the agent's state, the questio
   assert.equal(vm.name.value, "Lead");
   assert.equal(vm.placeholder.value, "Message Lead");
   assert.deepEqual(shownEntries(vm), [["msg", "hello"], ["msg", "hi there"]]);
-  assert.deepEqual(vm.head.value, { state: "idle", glyph: "", label: "", phase: "idle", reason: "", cost: "", status: "", stop: false, sendNow: false, down: false });
+  assert.deepEqual(vm.head.value, { state: "idle", glyph: "", label: "", phase: "idle", reason: "", about: [], cost: "", status: "", stop: false, sendNow: false, setup: false, down: false });
 });
 
 test("a send is queued, settles by its stored row, and the composer empties (#1245)", async () => {
@@ -618,4 +618,15 @@ test("a late row is muted, not the person's bubble, and the job's end or the rep
     [true, `${head}\n[reply to 8 · files read]\n{\n  "eof": true\n}`],
     [true, `${head}\n[reply to 9 · files read] gone`],
   ]);
+});
+
+// the page hands the view-model chat_state's steps by name: one it calls and is not handed breaks every chat on the
+// page, and no unit that hands in the whole module sees it
+test("every step of chat_state the renderer calls is handed in on the page", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js", import.meta.url), "utf8");
+  const handed = /state: \{ ([^}]+) \}/.exec(src)[1].split(", ");
+  const called = Object.keys(chatState).filter((name) => new RegExp(`\\b(st|state|this\\.st|this\\.state|this\\.s)\\.${name}\\b`).test(src));
+  assert.ok(called.length > 20, `${called.length} steps called`);
+  assert.deepEqual(called.filter((name) => !handed.includes(name)), []);
 });

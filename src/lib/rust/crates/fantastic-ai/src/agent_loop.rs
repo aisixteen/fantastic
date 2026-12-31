@@ -561,7 +561,9 @@ impl Prep {
             return;
         }
         let run = &self.run;
-        let due = *run.state.recall_due.lock().expect("recall_due poisoned");
+        // a setup reads its own rows as they are stored: the recall stays owed to the model (#1474)
+        let due = *run.state.recall_due.lock().expect("recall_due poisoned")
+            && !crate::setup::runs(&run.kernel, &run.self_id);
         if !due {
             let store = run.history.clone();
             return self.assemble(store).await;
@@ -1732,7 +1734,18 @@ struct Told {
 
 /// THE ANSWER ROW IS STORED: the pass is `done`, so who hears it reads the row; then its trace
 /// rows (steps), then the route.
-async fn stored(rec: Box<PassRec>, mut done: Answered) {
+async fn stored(rec: Box<PassRec>, done: Answered) {
+    let (k, me) = (Arc::clone(&rec.run.kernel), rec.run.self_id.clone());
+    if !crate::life::is_current(&k, &me, rec.run.epoch) {
+        return said(rec, done).await;
+    }
+    // the last answer of a setup ends it, before anyone hears that the pass is done (#1474)
+    let text = done.last_text.clone();
+    crate::setup::after_answer(&me, &k, &text, (rec, done), |(rec, done)| said(rec, done)).await;
+}
+
+/// The pass is `done`: said, traced, then its calls go out.
+async fn said(rec: Box<PassRec>, mut done: Answered) {
     let run = &rec.run;
     // stopped while its rows were written: the stop says how it ended
     if crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
@@ -2314,7 +2327,8 @@ fn assistant_attributes(
     if let Some(w) = window {
         attrs.insert("window".to_string(), w.to_value());
     }
-    if !model.is_empty() {
+    // the setup backend is no model: a row's `model` is one the chat can be answered by
+    if !model.is_empty() && !crate::setup::runs(kernel, self_id) {
         attrs.insert("model".to_string(), json!(model));
     }
     attrs.insert("provider".to_string(), json!(provider_id));

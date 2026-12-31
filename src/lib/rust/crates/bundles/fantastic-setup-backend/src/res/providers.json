@@ -1,0 +1,8 @@
+[
+  {"name": "anthropic_backend", "label": "Anthropic", "endpoint": "https://api.anthropic.com/v1/messages"},
+  {"name": "responses_backend", "label": "OpenAI", "endpoint": "https://api.openai.com/v1/responses"},
+  {"name": "openai_backend", "label": "OpenAI-compatible server"},
+  {"name": "ollama_backend", "label": "Ollama", "endpoint": "http://localhost:11434"},
+  {"name": "vllm_backend", "label": "vLLM"},
+  {"name": "stdio_backend", "label": "a program on this computer"}
+]

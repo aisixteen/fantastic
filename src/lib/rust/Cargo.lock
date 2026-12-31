@@ -1598,6 +1598,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-setup-backend"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-ai",
+ "fantastic-ai-core",
+ "fantastic-bundle",
+ "fantastic-credential-store",
+ "fantastic-kernel",
+ "fantastic-openai-backend",
+ "fantastic-ram-store",
+ "fantastic-vllm-backend",
+ "futures-util",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "wiremock",
+]
+
+[[package]]
 name = "fantastic-sqlite-store"
 version = "0.1.0"
 dependencies = [

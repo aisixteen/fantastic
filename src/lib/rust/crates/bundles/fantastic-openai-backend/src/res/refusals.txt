@@ -18,3 +18,12 @@ openai: the stream from {endpoint} ended without a finish_reason — the connect
 
 @@ cut_at_max_tokens
 {backend}: the pass was cut at max_tokens={bound} (finish_reason=length) — it did not finish; raise the chat's max_tokens, or lower its effort
+
+@@ list_unreachable
+the model list could not be read: {url} does not answer
+
+@@ list_status
+the model list could not be read: {url} answered HTTP {code}
+
+@@ no_list
+the model list could not be read: {url} answered with no list of models

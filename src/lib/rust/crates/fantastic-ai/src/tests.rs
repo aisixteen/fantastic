@@ -6643,6 +6643,7 @@ fn the_chat_declares_its_verbs_each_with_what_it_does() {
             "stop",
             "pause",
             "resume",
+            "setup",
             "rows",
             "inquiry",
             "history",
@@ -10267,6 +10268,28 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
     .remove(0)
     .result;
     assert_eq!(refl["provider_id"], "prov", "{refl}");
+    // what it runs on, for a view's line: its provider's bundle, on both replies alike
+    let kind = kernel
+        .resolve_target("prov")
+        .and_then(|p| p.record().handler_module.clone())
+        .expect("the provider names its bundle");
+    let kind = kind.trim_end_matches(".tools");
+    assert_eq!(refl["backend"], kind, "{refl}");
+    let status = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("chat1"),
+            json!({"type": "context_status"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(
+        (&status["backend"], &status["model"]),
+        (&json!(kind), &json!("m-small")),
+        "{status}"
+    );
 
     // a prompt file the chat could never read is refused at the write, as the provider's check did before the split
     for (field, bad) in [

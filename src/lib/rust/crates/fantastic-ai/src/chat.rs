@@ -39,6 +39,8 @@ const CFG: BackendConfig = BackendConfig {
 pub struct ChatRecord {
     /// The provider agent that completes this chat's passes (`<guid>|<id>` on a connected kernel).
     pub provider_id: Option<String>,
+    /// The setup backend that sets this chat up in its own conversation: it answers while the chat has no `provider_id`, and when `setup` is called.
+    pub setup_aibackend_id: Option<String>,
     /// The model this chat asks its provider for.
     pub model: Option<String>,
     /// How the conversation is kept in the model's view; `provider_cache` asks the provider for its cache markers.
@@ -84,7 +86,7 @@ pub async fn handle(
     let provider = move |k: &Arc<Kernel>| chat_provider(&me, k);
     let reflect = || {
         let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
-        let meta = crate::helpers::agent_meta(agent_id, kernel);
+        let meta = crate::helpers::record_meta(agent_id, kernel);
         // the name the view shows in its head: the record's `display_name`, else the id
         let shown = meta
             .get("display_name")
@@ -98,6 +100,13 @@ pub async fn handle(
             PROVIDER_FIELD.into(),
             meta.get(PROVIDER_FIELD).cloned().unwrap_or(Value::Null),
         );
+        out.insert(
+            crate::setup::FIELD.into(),
+            meta.get(crate::setup::FIELD)
+                .cloned()
+                .unwrap_or(Value::Null),
+        );
+        out.insert("backend".into(), verbs::backend_of(&meta, kernel));
         Value::Object(out)
     };
     verbs::handle(agent_id, call, kernel, CFG, provider, reflect).await

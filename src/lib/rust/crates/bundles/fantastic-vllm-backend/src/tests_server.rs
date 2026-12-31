@@ -598,3 +598,15 @@ async fn a_refused_key_on_the_server_read_is_permanent() {
     let e = server::read(&gone, &NoKey).await.unwrap_err();
     assert_eq!(e.reason, fantastic_kernel::refusal::TRANSPORT_ERROR);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_models_verb_lists_every_model_of_the_server() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = mk_kernel(&tmp).await;
+    let (_srv, ep) = vllm(models(&[(MODEL, 1), ("m-2", 1)]), String::new(), 200).await;
+    let mut meta = rec(&ep, json!({}));
+    meta.insert("id".into(), json!("v1"));
+    create(&kernel, meta).await;
+    let r = call(&kernel, "v1", json!({"type": "models"})).await;
+    assert_eq!(r["models"], json!([MODEL, "m-2"]), "{r}");
+}

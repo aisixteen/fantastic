@@ -13,6 +13,9 @@
 //! c) after the second pass: two bubble costs, and the head total moved to their sum;
 //! c2) after an answer that is only a tool call and the answer to its reply: the run of the call
 //!    and the bubble each carry `PASS_USD`, and the head total is the sum of all;
+//! c3) the line under the conversation names the backend and the model and shows the context in use
+//!    of its limit and the tokens used; of the cache it says nothing while the backend does not;
+//! c4) after an answer whose request the backend's cache served in part, the line shows the share of all input;
 //! d) a chat on a provider with no `prices` answers and shows no cost at all.
 //!
 //! Runs as a case of E280's group (#925): [`chats`] is seeded at the group's launch, and [`case`]
@@ -39,6 +42,9 @@ const PASS_USD: f64 = 2.5;
 const ANSWER: &str = "Noted.";
 /// The message answered with a tool call and no words.
 const ONLY_CALL: &str = "only-a-call";
+/// The message whose request the stub's cache serves in part, and that part.
+const CACHED: &str = "from-the-cache";
+const CACHE_READ: u64 = 1000;
 
 /// `$2.50` → 2.5; `None` for anything else (an empty head included).
 fn usd(s: &str) -> Option<f64> {
@@ -128,6 +134,19 @@ async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
         answers(&call) == 3 && p3.len() == 4 && p3.iter().all(|p| near(*p, PASS_USD)) && near(usd(call["head"].as_str().unwrap_or("")), 4.0 * PASS_USD),
     );
 
+    let about = priced.about().await?;
+    info.insert("E304: about".into(), about.clone());
+    r.set(
+        "E304: c3) the line under the conversation: backend, model, context, tokens, and no cache the backend did not name",
+        about == json!({"backend": "anthropic", "model": "stub", "context": "context 2k of 33k", "tokens": "10k tokens"}),
+    );
+    priced.say(CACHED).await?;
+    // 1000 of the 11000 input tokens of five requests
+    let want = json!({"backend": "anthropic", "model": "stub", "context": "context 3k of 33k", "tokens": "14k tokens", "cache": "cache 9%"});
+    let shared = ui.until(30.0, || async { Ok(priced.about().await? == want) }).await?;
+    info.insert("E304: cached".into(), priced.about().await?);
+    r.set("E304: c4) a request the backend's cache served in part: its share of all input", shared);
+
     let unpriced = ui.chat_of(UNPRICED);
     unpriced.say("first").await?;
     let u = until(pg, UNPRICED, |v| answers(v) >= 1, 30.0).await?;
@@ -144,7 +163,8 @@ pub async fn case(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<Str
         if newest_message(req).contains(ONLY_CALL) {
             return (send_text(PRICED, &json!({"type": "status"})), Plan::default());
         }
-        (format!("{ANSWER}"), Plan::default())
+        let cached = if newest_message(req).contains(CACHED) { CACHE_READ } else { 0 };
+        (format!("{ANSWER}"), Plan { cached, ..Plan::default() })
     });
     stub.set_prompt_tokens(PROMPT).set_completion_tokens(Some(COMPLETION));
     let rp = rig.page(1700, 1000, &[]).await?;

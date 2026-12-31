@@ -215,13 +215,15 @@ pub fn no_images(_model: &str) -> Value {
 }
 
 /// `reflect`, as a STEP: the backend's own reply `base` with the `capabilities` map
-/// ([`capabilities_of`], from the provider's config) added.
+/// ([`capabilities_of`], from the provider's config) added, and every request knob its record
+/// sets that the backend's reply does not name.
 pub async fn reflect_verb(
     agent_id: &AgentId,
     kernel: &Arc<Kernel>,
     base: Value,
     settle: crate::steps::Settle,
 ) {
+    let knobs = crate::record::knobs_of(&crate::helpers::agent_meta(agent_id, kernel));
     capabilities_of(
         agent_id,
         kernel,
@@ -230,6 +232,9 @@ pub async fn reflect_verb(
         move |settle, capabilities| async move {
             let mut base = base;
             if let Some(o) = base.as_object_mut() {
+                for (k, v) in knobs {
+                    o.entry(k).or_insert(v);
+                }
                 o.insert("capabilities".into(), capabilities);
             }
             settle.reply(base);
@@ -306,6 +311,22 @@ pub async fn keep_usage<R, F, Fut>(
         return next(rec, Ok(())).await;
     }
     keep_setting(agent_id, kernel, USAGE_FIELD, usage.clone(), rec, next).await;
+}
+
+/// The names a server's model list holds: `body` is an object whose `list` is an array of
+/// objects, each named by its `name`. `None`: the body is no such list.
+#[must_use]
+pub fn listed_in(body: &str, list: &str, name: &str) -> Option<Vec<String>> {
+    let parsed: Value = serde_json::from_str(body).ok()?;
+    let names = parsed.get(list)?.as_array()?;
+    Some(
+        names
+            .iter()
+            .filter_map(|m| m.get(name)?.as_str())
+            .filter(|n| !n.is_empty())
+            .map(String::from)
+            .collect(),
+    )
 }
 
 /// For a provider that cannot ask its API for its models: `handle(…, NO_LIVE, …)`.

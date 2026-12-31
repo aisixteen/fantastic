@@ -115,6 +115,9 @@ The fields a chat's record carries, beside the ones every record has.
 @@ record.ChatRecord.provider_id
 The provider agent that completes this chat's passes (`<guid>|<id>` on a connected kernel).
 
+@@ record.ChatRecord.setup_aibackend_id
+The setup backend that sets this chat up in its own conversation: it answers while the chat has no `provider_id`, and when `setup` is called.
+
 @@ record.ChatRecord.model
 The model this chat asks its provider for.
 
@@ -366,6 +369,9 @@ Resume this agent: write one resumed row, then ONE pass reads every message held
 
 @@ verb.resume.note
 Text added to the resumed row.
+
+@@ verb.setup
+Set this chat up in its own conversation: the setup backend its record names (`setup_aibackend_id`) answers from here on, reads what the chat runs on and asks what to change; the chat's own model answers again once it is done. A reply being written is stopped. Returns {setup, backend}.
 
 @@ verb.rows
 A view of this agent's conversation exactly as it HOLDS it in memory: its head, read from the store when it holds none yet. OLDEST FIRST: a page starts at the oldest row, and `next` is the cursor for `after` (newer rows). For the newest rows ask `history`. Returns {rows, next, total}.

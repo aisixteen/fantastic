@@ -168,7 +168,11 @@ fn draw_block(
     area: Rect,
     buf: &mut Buffer,
 ) {
-    let block = frame(b, focused);
+    // a block of one or two rows has no room for a border: its text alone
+    let block = match area.height {
+        0..=2 => Block::default(),
+        _ => frame(b, focused),
+    };
     match b.widget {
         Widget::Paragraph => {
             let mut lines: Vec<Line> = b.lines.iter().flatten().map(|l| line(l, reply)).collect();

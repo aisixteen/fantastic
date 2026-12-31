@@ -44,10 +44,14 @@
 #   │   ├── canvas_ws              the page's leg: its calls and cells on canvas_root, the sidebar
 #   │   ├── canvas_page            the canvas page
 #   │   ├── static_files           folder view of `files`, read-only: the files every view's cells load
-#   │   └── mcp                    the coding CLI's leg
-#   │       └── mcp_config         file_bridge for .mcp.json
+#   │   ├── mcp                    the coding CLI's leg
+#   │   │   └── mcp_config         file_bridge for .mcp.json
+#   │   └── rest                   the address an AI agent of the person's makes a provider through
+#   ├── setup                      the setup backend: a script that sets a chat up in its own
+#   │                              conversation; the providers it makes sit under it
 #   ├── tui                        the TUI's channel: the person's acts in the terminal UI
 #   └── canvas_root                ===== THE USER SPACE: the main canvas =====
+#       ├── lead                   the AI chat: no provider yet, so its setup begins at the first start
 #       └── canvas_garage          an open sub-canvas: the garage
 #
 # The person is outside the kernel (#1270): they reach it through the TUI (its channel,
@@ -196,6 +200,35 @@ agents:
   - id: background
     handler_module: background.tools
 
+  # THE SETUP BACKEND (#1474): a script, no model. Every chat whose record names it
+  # (`setup_aibackend_id: setup`) is set up by it, in that chat's own conversation: while the
+  # chat has no `provider_id`, and when `setup` is called on it. It reads and changes under its
+  # own lines, so no chat, and no model, holds them. The providers it makes are its children, by
+  # the one create line below: the bundles, each with the fields it may set; what they may do is
+  # forced here. A provider bundle added to this line is offered by it. None that runs a program
+  # (`stdio_backend`): another agent may answer its questions.
+  - id: setup
+    handler_module: setup_backend.tools
+    credential_store_id: cli_credentials
+    web_rest_id: rest
+    memory_store_id: memory
+    can:
+      memory: {call: [append, read]}
+      "@root": {call: [reflect]}
+      # it lists the store's entries and declares one more
+      cli_credentials: {update: [refs]}
+      # what a chat runs on, on the main canvas
+      canvas_root: {update: [provider_id, model, context_window]}
+      setup:
+        create: &setup_makes
+          who: ["*"]
+          what:
+            anthropic_backend.tools: {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: &setup_provider_can {memory: {call: [append, read]}, cli_credentials: {call: [get]}}}
+            responses_backend.tools: {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: *setup_provider_can}
+            openai_backend.tools: {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: *setup_provider_can}
+            ollama_backend.tools: {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", num_ctx: "*", memory_store_id: memory, can: *setup_provider_can}
+            vllm_backend.tools: {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", kv_overflow: "*", kv_slots: "*", memory_store_id: memory, can: *setup_provider_can}
+
   # THE WEB HOST: the one HTTP/WS listener, serving from its own boot on the port its
   # record holds. No port here: the first boot binds a free one and records it. It holds
   # its connections, its page and its static view (nothing outside points at them), and
@@ -208,7 +241,11 @@ agents:
       # the cap of its legs' lines on the key stores: a key's `set` (a plain verb), each
       # on its own leg's store (#917)
       page_credentials: {call: [set, list]}
-      cli_credentials: {call: [set, list]}
+      # and the lines of a provider `rest` makes: its key and its settings
+      cli_credentials: {call: [set, list, get]}
+      memory: {call: [append, read]}
+      # the cap of rest's line: the providers it makes there
+      setup: {create: *setup_makes}
       # the cap of canvas_ws's lines that open every agent's view (#1469)
       "@root": {call: [reflect, watch]}
       home: {call: [list]}
@@ -224,7 +261,7 @@ agents:
             exec_bridge.tools: {cwd: "*", inherit_env: "*", shell: "*", allowed: "*", display_name: "*", delete_lock: "*"}
             # a file view (canvas_ws, its line forced) or a bridge (mcp)
             file_bridge.tools: {view: "*", path: "*", bridge: "*", root: "*", allow: "*", readonly: "*", display_name: "*", delete_lock: "*", can: "*"}
-            ai_chat.tools: &ai_chat {provider_id: "*", model: "*", caching: "*", call_form: "*", context_titles: "*", context_async: "*", line_summaries: "*", render_cache_bytes: "*", context_window: "*", output_reserve: "*", context_strategy: "*", recent_n: "*", cache_primer_until: "*", transport_retries: "*", system_prompt: "*", file_bridge_id: "*", system_prompt_file: "*", pre_system_prompt: "*", post_system_prompt: "*", image_max_bytes: "*", image_max_pixels: "*", provider_capabilities: "*", memory_store_id: "*", display_name: "*", delete_lock: "*"}
+            ai_chat.tools: &ai_chat {provider_id: "*", setup_aibackend_id: "*", model: "*", caching: "*", call_form: "*", context_titles: "*", context_async: "*", line_summaries: "*", render_cache_bytes: "*", context_window: "*", output_reserve: "*", context_strategy: "*", recent_n: "*", cache_primer_until: "*", transport_retries: "*", system_prompt: "*", file_bridge_id: "*", system_prompt_file: "*", pre_system_prompt: "*", post_system_prompt: "*", image_max_bytes: "*", image_max_pixels: "*", provider_capabilities: "*", memory_store_id: "*", display_name: "*", delete_lock: "*"}
             anthropic_backend.tools: &anthropic_backend {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", context_window: "*", thinking_display: "*", prices: "*", price_input_long_per_mtok: "*", price_output_long_per_mtok: "*", price_cache_write_1h_per_mtok: "*", long_context_tokens: "*", usage_log: "*", file_bridge_id: "*", credentials: "*", memory_store_id: "*", models: "*", caching: "*", stream_idle_seconds: "*", display_name: "*", delete_lock: "*"}
             vllm_backend.tools: &vllm_backend {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", context_window: "*", kv_slots: "*", metrics_url: "*", kv_overflow: "*", server_dialect: "*", kv_ttl: "*", connect_timeout: "*", read_timeout: "*", stream_idle_seconds: "*", credentials: "*", memory_store_id: "*", models: "*", caching: "*", display_name: "*", delete_lock: "*"}
             # the person's legs only (this cap, `canvas_ws`, `canvas_root`): the program it names is run by the host, so the coding CLI's leg and the garage hold no line on it
@@ -365,6 +402,15 @@ agents:
             readonly: false
             allow: [.mcp.json]
 
+      # THE ADDRESS FOR AN AI AGENT OF THE PERSON'S: it makes a chat's provider by plain requests
+      # to this computer (a chat in setup shows the address and what to ask). It holds no line on
+      # a chat and none on a key: the chat's setup puts the chat on it, and asks for the key.
+      - id: rest
+        handler_module: web_rest.tools
+        can:
+          "@root": {call: [reflect]}
+          setup: {create: *setup_makes}
+
   # THE TUI'S CHANNEL (#1260): the terminal UI's counterpart of the page's leg `canvas_ws`,
   # and nothing of the web. The TUI hands the person's acts in to it (`inbound_call`) and it
   # sends each onward as itself, so a chat reads a message under `[from tui · re N]` and an
@@ -410,7 +456,7 @@ agents:
           what:
             exec_bridge.tools: {cwd: "*", inherit_env: "*", shell: "*", allowed: "*", display_name: "*", delete_lock: "*"}
             file_bridge.tools: {view: "*", path: "*", bridge: "*", root: "*", allow: "*", readonly: "*", display_name: "*", delete_lock: "*", can: "*"}
-            ai_chat.tools: {provider_id: "*", model: "*", caching: "*", call_form: "*", context_titles: "*", context_async: "*", line_summaries: "*", render_cache_bytes: "*", context_window: "*", output_reserve: "*", context_strategy: "*", recent_n: "*", cache_primer_until: "*", transport_retries: "*", system_prompt: "*", file_bridge_id: "*", system_prompt_file: "*", pre_system_prompt: "*", post_system_prompt: "*", image_max_bytes: "*", image_max_pixels: "*", provider_capabilities: "*", memory_store_id: "*", display_name: "*", delete_lock: "*", can: "*"}
+            ai_chat.tools: {provider_id: "*", setup_aibackend_id: "*", model: "*", caching: "*", call_form: "*", context_titles: "*", context_async: "*", line_summaries: "*", render_cache_bytes: "*", context_window: "*", output_reserve: "*", context_strategy: "*", recent_n: "*", cache_primer_until: "*", transport_retries: "*", system_prompt: "*", file_bridge_id: "*", system_prompt_file: "*", pre_system_prompt: "*", post_system_prompt: "*", image_max_bytes: "*", image_max_pixels: "*", provider_capabilities: "*", memory_store_id: "*", display_name: "*", delete_lock: "*", can: "*"}
             anthropic_backend.tools: {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", context_window: "*", thinking_display: "*", prices: "*", price_input_long_per_mtok: "*", price_output_long_per_mtok: "*", price_cache_write_1h_per_mtok: "*", long_context_tokens: "*", usage_log: "*", file_bridge_id: "*", credentials: "*", memory_store_id: "*", models: "*", caching: "*", stream_idle_seconds: "*", display_name: "*", delete_lock: "*", can: "*"}
             vllm_backend.tools: {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", context_window: "*", kv_slots: "*", metrics_url: "*", kv_overflow: "*", server_dialect: "*", kv_ttl: "*", connect_timeout: "*", read_timeout: "*", stream_idle_seconds: "*", credentials: "*", memory_store_id: "*", models: "*", caching: "*", display_name: "*", delete_lock: "*", can: "*"}
             stdio_backend.tools: {command: "*", tokenizer: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", stream_idle_seconds: "*", caching: "*", memory_store_id: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
@@ -430,6 +476,8 @@ agents:
       # chain for the garage's key users
       page_credentials: {call: [get]}
       cli_credentials: {call: [get]}
+      # the setup backend and the providers under it: the line of a chat it sets up
+      setup: {call: [complete, watch, capabilities]}
       # the one line that finds the coding agents on the person's login PATH
       programs: {call: [run]}
       # the project's files: the line its file views (a file tree, a previewer) get from
@@ -444,6 +492,27 @@ agents:
       skin: {update: [skin]}
       background: {update: [background]}
     agents:
+      # THE LEAD: the AI chat of a new installation. It has no provider, so its setup backend
+      # speaks first, here, and puts it on the provider the person picks (#1474).
+      - id: lead
+        handler_module: ai_chat.tools
+        setup_aibackend_id: setup
+        memory_store_id: memory
+        file_bridge_id: prompt_file
+        system_prompt_file: prompt.md
+        can:
+          memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
+          prompt_file: {call: [read, watch]}
+          # its setup backend, and the provider that one makes
+          setup: {call: [complete, watch, capabilities]}
+          canvas_root:
+            call: ["*"]
+            create:
+              who: ["*"]
+              what:
+                exec_bridge.tools: {cwd: "*", inherit_env: "*", shell: "*", allowed: "*", display_name: "*"}
+                file_bridge.tools: {root: "*", allow: "*", readonly: "*", display_name: "*"}
+
       # THE GARAGE: a sub-canvas made open.
       - id: canvas_garage
         handler_module: canvas.tools

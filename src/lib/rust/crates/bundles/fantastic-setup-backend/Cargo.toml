@@ -1,0 +1,30 @@
+[package]
+publish = false
+name = "fantastic-setup-backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A provider that is a script, not a model: a chat on it sets up an AI chat (its provider, key, model, settings) by questions and calls."
+
+[dependencies]
+fantastic-ai = { path = "../../fantastic-ai" }
+fantastic-bundle = { path = "../../fantastic-bundle" }
+fantastic-kernel = { path = "../../fantastic-kernel" }
+async-trait = { workspace = true }
+serde_json = { workspace = true }
+serde = { workspace = true }
+schemars = { workspace = true }
+futures-util = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+fantastic-ai-core = { path = "../fantastic-ai-core", features = ["test-support"] }
+fantastic-ai = { path = "../../fantastic-ai", features = ["test-support"] }
+fantastic-credential-store = { path = "../fantastic-credential-store", features = ["test-support"] }
+fantastic-openai-backend = { path = "../fantastic-openai-backend" }
+fantastic-vllm-backend = { path = "../fantastic-vllm-backend" }
+fantastic-ram-store = { path = "../fantastic-ram-store", features = ["test-support"] }
+fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
+wiremock = "0.6"

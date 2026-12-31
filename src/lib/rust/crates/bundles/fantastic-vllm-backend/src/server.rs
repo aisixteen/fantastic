@@ -117,6 +117,27 @@ async fn get(
     resp.text().await.map_err(|_| unreachable())
 }
 
+/// The names of every model the record's server serves.
+///
+/// # Errors
+/// The refusal text: the key, the link, the server's status, a body that is no list.
+pub async fn models(rec: &Map<String, Value>, key: &dyn KeySource) -> Result<Vec<String>, String> {
+    let set = rec.get("endpoint").and_then(Value::as_str);
+    let endpoint = set.unwrap_or("").trim_end_matches('/');
+    let secret = key.key(endpoint).await.map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs_f64(seconds(rec, "connect_timeout")))
+        .read_timeout(Duration::from_secs_f64(seconds(rec, "read_timeout")))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let url = format!("{endpoint}/models");
+    let body = get(&client, &url, secret.as_deref(), "models").await;
+    let body = body.map_err(|e| e.message)?;
+    fantastic_ai::remote_provider::listed_in(&body, "data", "id").ok_or_else(|| {
+        crate::REFUSALS.render("not_a_model_list", &[("field", "models"), ("url", &url)])
+    })
+}
+
 /// The `/models` entry the record names, or the ONE the server serves.
 ///
 /// # Errors

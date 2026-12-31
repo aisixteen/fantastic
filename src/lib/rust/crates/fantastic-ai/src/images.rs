@@ -142,7 +142,8 @@ pub(crate) fn parts_of(row: &Value) -> Option<&Vec<Value>> {
 /// Keep the chat's `provider_capabilities` right for its provider and model, as a STEP
 /// (#795): the provider is asked (`capabilities`) at the first pass of an incarnation and
 /// whenever `provider_id` or `model` changed since, and its answer is the next step; the
-/// record is written only when the map is not what it holds. A provider that does not
+/// record is written only when the map is not what it holds, and `next` runs once it is written:
+/// a request built before that would leave out the images. A provider that does not
 /// answer leaves what is there (a provider that was swapped for one that does not answer
 /// leaves an empty map). `next` runs once the map is right, at once when nothing is asked.
 pub(crate) async fn refresh<R, F, Fut>(
@@ -156,6 +157,10 @@ pub(crate) async fn refresh<R, F, Fut>(
     F: FnOnce(R) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
+    // the setup backend is no model: the map stays the one of the chat's own provider
+    if crate::setup::runs(kernel, agent_id) {
+        return next(rec).await;
+    }
     let meta = crate::helpers::agent_meta(agent_id, kernel);
     let Some(provider) = meta
         .get(crate::remote_provider::PROVIDER_FIELD)
@@ -186,24 +191,39 @@ pub(crate) async fn refresh<R, F, Fut>(
     );
     let (k, me) = (Arc::clone(kernel), agent_id.clone());
     crate::steps::call(kernel, item, rec, move |rec, out| async move {
-        *state.caps_checked.lock().expect("caps_checked poisoned") = Some(key);
-        took_capabilities(&me, &k, &state, &meta, &provider, &model, &out).await;
-        next(rec).await;
+        let patch = took_capabilities(&state, &meta, &provider, &model, &out);
+        let checked = move || {
+            *state.caps_checked.lock().expect("caps_checked poisoned") = Some(key);
+        };
+        let Some(patch) = patch else {
+            checked();
+            return next(rec).await;
+        };
+        // the chat's own field, written as itself: a call, and its reply goes on
+        let writer = me.clone();
+        k.write_own(&writer, patch, move |written| async move {
+            if fantastic_kernel::is_refused(&written) {
+                fantastic_kernel::elog!(
+                    "  [ai] {me}: the model's capabilities were not kept: {written}"
+                );
+            }
+            checked();
+            next(rec).await;
+        })
+        .await;
     })
     .await;
 }
 
-/// The provider's `capabilities` answer `out`, taken: the model it names noted, and the
-/// chat's `provider_capabilities` written when it changed.
-async fn took_capabilities(
-    agent_id: &AgentId,
-    kernel: &Arc<Kernel>,
+/// The provider's `capabilities` answer `out`, taken: the model it names noted. Returns the
+/// chat's `provider_capabilities` to write, when it changed.
+fn took_capabilities(
     state: &BackendState,
     meta: &Map<String, Value>,
     provider: &str,
     model: &str,
     out: &fantastic_kernel::Outcome,
-) {
+) -> Option<Map<String, Value>> {
     let held = meta.get(FIELD);
     let answered = Some(out)
         .filter(|o| {
@@ -226,27 +246,13 @@ async fn took_capabilities(
                     && h.get("model").and_then(Value::as_str) == Some(model)
             });
             if held.is_none() || same {
-                return;
+                return None;
             }
             json!({})
         }
     };
     let new = json!({"provider": provider, "model": model, "capabilities": capabilities});
-    if held != Some(&new) {
-        let mut patch = Map::new();
-        patch.insert(FIELD.to_string(), new);
-        // the chat's own field, written as itself (a call, #795: nothing waits for it)
-        let me = agent_id.clone();
-        kernel
-            .write_own(agent_id, patch, move |written| async move {
-                if fantastic_kernel::is_refused(&written) {
-                    fantastic_kernel::elog!(
-                        "  [ai] {me}: the model's capabilities were not kept: {written}"
-                    );
-                }
-            })
-            .await;
-    }
+    (held != Some(&new)).then(|| Map::from_iter([(FIELD.to_string(), new)]))
 }
 
 /// The entry of the chat's model in a provider's `capabilities` answer: its `capabilities`

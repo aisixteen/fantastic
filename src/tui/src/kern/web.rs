@@ -828,8 +828,11 @@ mod blueprint_grant_tests {
     }
 
     /// #756, #917, #918: WHO READS A KEY. The two key stores answer `get` to these agents of the
-    /// seeded tree and to no other; the legs (the page's, the coding CLI's) and their web host
-    /// only ever set one, each leg on its own store.
+    /// seeded tree and to no other. No leg reads one (the page's, the coding CLI's, the address
+    /// `rest`): the first two only ever set one, each on its own store. The web host holds the
+    /// line as the cap of the provider `rest` makes, and the setup backend, a script with no
+    /// model, declares the entries of the coding CLI's store (`refs`, which covers every verb).
+    /// The chat it sets up holds none.
     #[test]
     fn the_key_stores_answer_get_to_a_fixed_list_and_never_to_a_leg() {
         let k = blueprint_kernel();
@@ -847,13 +850,18 @@ mod blueprint_grant_tests {
             who("get", "page_credentials"),
             ["canvas_garage", "canvas_root", ROOT]
         );
-        assert_eq!(who("get", "cli_credentials"), ["canvas_root", ROOT]);
+        assert_eq!(
+            who("get", "cli_credentials"),
+            ["canvas_root", ROOT, "setup", "web"]
+        );
         assert_eq!(who("set", "page_credentials"), ["canvas_ws", ROOT, "web"]);
-        assert_eq!(who("set", "cli_credentials"), [ROOT, "mcp", "web"]);
+        assert_eq!(who("set", "cli_credentials"), [ROOT, "mcp", "setup", "web"]);
         // the names of its keys, for its view on the page (#1469)
-        for store in ["page_credentials", "cli_credentials"] {
-            assert_eq!(who("list", store), ["canvas_ws", ROOT, "web"], "{store}");
-        }
+        assert_eq!(who("list", "page_credentials"), ["canvas_ws", ROOT, "web"]);
+        assert_eq!(
+            who("list", "cli_credentials"),
+            ["canvas_ws", ROOT, "setup", "web"]
+        );
     }
 
     /// #1469: the person opens any agent on the page: the page's leg reads (`reflect`) and follows

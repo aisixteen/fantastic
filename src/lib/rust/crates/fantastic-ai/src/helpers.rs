@@ -35,10 +35,15 @@ pub fn required_meta(
     }
 }
 
-/// A snapshot of the agent record's meta map (the per-agent config). Empty
-/// if the agent is gone. Used by the context-budget functions, reading
-/// the record's meta map.
+/// The per-agent config an agent works by: its record's meta map ([`record_meta`]), with the
+/// setup backend's laid over it while a chat is in setup ([`crate::setup`]). Used by the
+/// context-budget functions and every pass.
 pub fn agent_meta(agent_id: &AgentId, kernel: &Kernel) -> serde_json::Map<String, Value> {
+    crate::setup::laid_over(agent_id, kernel, record_meta(agent_id, kernel))
+}
+
+/// A snapshot of the agent record's meta map, as the record has it. Empty if the agent is gone.
+pub fn record_meta(agent_id: &AgentId, kernel: &Kernel) -> serde_json::Map<String, Value> {
     match kernel.resolve_target(agent_id.as_str()) {
         Some(e) => e.record().meta.clone(),
         None => serde_json::Map::new(),

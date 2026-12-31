@@ -551,3 +551,26 @@ fn an_append_block_is_emptied_by_an_on_entry_and_never_by_its_own_event() {
     parse(r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 3}]}, "blocks": [
         {"id": "p", "widget": "paragraph", "append": {"event": "e", "path": "t"}}], "on": {"x": ["p"]}}"#).expect("append alone");
 }
+
+/// A BLOCK OF ONE ROW has no frame: its line takes the row. One of three rows has its frame.
+#[test]
+fn a_block_of_one_row_is_its_line_without_a_frame() {
+    let view = parse(
+        r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 1}, {"Length": 3}]},
+            "blocks": [{"id": "one", "widget": "paragraph", "read": {"verb": "a"}, "lines": [[{"path": "n"}]]},
+                       {"id": "three", "widget": "paragraph", "read": {"verb": "b"}, "lines": [[{"path": "n"}]]}]}"#,
+    )
+    .unwrap();
+    let mut r = Replies::new();
+    r.insert("one".into(), json!({"n": "first"}));
+    r.insert("three".into(), json!({"n": "second"}));
+    let area = Rect::new(0, 0, 12, 4);
+    let mut buf = Buffer::empty(area);
+    draw(&view, &r, &mut ViewState::default(), area, &mut buf);
+    let text = rows(&buf);
+    assert_eq!(text[0].trim_end(), "first");
+    assert!(
+        text[2].contains("second") && !text[2].starts_with("second"),
+        "{text:?}"
+    );
+}

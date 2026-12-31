@@ -182,6 +182,8 @@ pub struct Plan {
     pub stall_mid: std::time::Duration,
     /// The stream dies without a finish.
     pub cut: bool,
+    /// The input tokens the server says its cache served, beside the prompt's (Anthropic); 0: it says nothing.
+    pub cached: u64,
 }
 
 impl Plan {

@@ -231,9 +231,7 @@ async fn a_verb_that_runs_no_pass_reads_nothing() {
     let tmp = TempDir::new().unwrap();
     let srv = ollama(tags(&["m"]), 200).await;
     let kernel = mk(&tmp, &srv.uri()).await;
-    for verb in ["reflect", "models"] {
-        call(&kernel, "o1", json!({"type": verb})).await;
-    }
+    call(&kernel, "o1", json!({"type": "reflect"})).await;
     assert!(seen(&srv).await.is_empty());
 }
 
@@ -448,4 +446,16 @@ async fn image_support_comes_from_the_capabilities_setting_not_detection() {
     let r = call(&kernel, "o1", json!({"type": "reflect"})).await;
     assert_eq!(r["capabilities"]["vis"], kept["vis"], "{r}");
     assert_eq!(r["capabilities"]["txt"], json!({"images": false}), "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_models_verb_lists_every_model_of_the_server() {
+    let tmp = TempDir::new().unwrap();
+    let srv = ollama(tags(&["qwen3:8b", "gemma3:4b"]), 200).await;
+    let kernel = mk(&tmp, &srv.uri()).await;
+    let r = call(&kernel, "o1", json!({"type": "models"})).await;
+    assert_eq!(r["models"], json!(["qwen3:8b", "gemma3:4b"]), "{r}");
+    // the record still names none: a list is no choice
+    let rec = helpers::agent_meta(&AgentId::from("o1"), &kernel);
+    assert!(rec.get("model").is_none(), "{rec:?}");
 }

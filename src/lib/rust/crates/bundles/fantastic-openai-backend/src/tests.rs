@@ -1172,3 +1172,43 @@ fn renderer_is_declared() {
     );
     assert!(source.ends_with("export const mount = mountWith([\"endpoint\",\"model\"]);\n"));
 }
+
+/// A record that lists no models: the provider asks its server, and a server that lists none
+/// or does not answer is said as such.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_models_verb_lists_the_servers_models() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let p = paired(json!({})).await;
+    let list = json!({"data": [{"id": "m-small"}, {"object": "model"}, {"id": "m-big"}]});
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(list))
+        .up_to_n_times(1)
+        .mount(&p._server)
+        .await;
+    let r = ask(&p.kernel, PAIRED_ID, json!({"type": "models"})).await;
+    assert_eq!(r["models"], json!(["m-small", "m-big"]), "{r}");
+    // the one list is used up: the server answers 404
+    let r = ask(&p.kernel, PAIRED_ID, json!({"type": "models"})).await;
+    assert!(
+        r["error"].as_str().is_some_and(|e| e.contains("404")),
+        "{r}"
+    );
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html>"))
+        .mount(&p._server)
+        .await;
+    let r = ask(&p.kernel, PAIRED_ID, json!({"type": "models"})).await;
+    let why = REFUSALS
+        .text("no_list")
+        .split("{url}")
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(
+        r["error"].as_str().is_some_and(|e| e.contains(why.trim())),
+        "{r}"
+    );
+}

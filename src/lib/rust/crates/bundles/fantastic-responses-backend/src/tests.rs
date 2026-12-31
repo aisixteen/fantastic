@@ -1828,3 +1828,39 @@ fn renderer_is_declared() {
     assert!(source
         .ends_with("export const mount = mountWith([\"endpoint\",\"model\",\"credentials\"]);\n"));
 }
+
+/// The model list stands beside `/responses`, read with the provider's key; an endpoint of
+/// another form has none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_models_verb_lists_the_servers_models() {
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    async fn models(kernel: &Arc<Kernel>, id: &AgentId) -> Value {
+        let it = Item::new(id.clone(), json!({"type": "models"}));
+        let mut out = fantastic_kernel::test_support::send_settled(kernel, vec![it]).await;
+        out.remove(0).result
+    }
+    let srv = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .and(header("authorization", "Bearer k-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": "m-1"}]})))
+        .mount(&srv)
+        .await;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (kernel, id) = mk_kernel(&tmp, &format!("{}/v1/responses", srv.uri())).await;
+    set_key(&kernel, &tmp, &id, "k-1").await;
+    let r = models(&kernel, &id).await;
+    assert_eq!(r["models"], json!(["m-1"]), "{r}");
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (kernel, id) = mk_kernel(&tmp, &format!("{}/v1", srv.uri())).await;
+    set_key(&kernel, &tmp, &id, "k-1").await;
+    let r = models(&kernel, &id).await;
+    assert!(
+        r["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("/responses")),
+        "{r}"
+    );
+}

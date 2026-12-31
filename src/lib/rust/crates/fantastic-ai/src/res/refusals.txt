@@ -612,3 +612,12 @@ register the reader first — ctx.ensure_inbox({watcher}) — then watch
 
 @@ memory.keep_no_reply
 keep: there is no reply with id {of} in your conversation
+
+@@ setup.opening
+Set up this chat.
+
+@@ setup.none
+setup: this chat's record has no `{field}`
+
+@@ setup.gone
+setup: no agent `{backend}` is here
