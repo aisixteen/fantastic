@@ -16,6 +16,7 @@ use std::sync::Arc;
 use fantastic_kernel::bundle::BundleError;
 use fantastic_kernel::{AgentId, Kernel};
 use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::agent_loop::BackendConfig;
@@ -33,6 +34,15 @@ const CFG: BackendConfig = BackendConfig {
     name: NAME,
     model_window: crate::constants::DEFAULT_CONTEXT_WINDOW,
 };
+
+/// A chat's `ui`: how its view on the page looks.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatUi {
+    /// The skin of the robot in its view: `lead`, `worker`, `scout`, `guard` or `scribe`; left out, or a name the page does not know: the plain one.
+    #[schemars(length(min = 1))]
+    pub robot: Option<String>,
+}
 
 /// The fields a chat's record carries, beside the ones every record has.
 #[derive(Debug, JsonSchema)]
@@ -57,6 +67,8 @@ pub struct ChatRecord {
     /// Bytes of RAM this chat keeps of its rows rendered for its model's call format; above it the least recently used rows go and are rendered again when needed.
     #[schemars(range(min = 1), default = "default_render_cache_bytes")]
     pub render_cache_bytes: Option<i64>,
+    /// How its view on the page looks.
+    pub ui: Option<ChatUi>,
     /// The fields every ai_core agent takes.
     #[serde(flatten)]
     pub ai: AiRecord,
@@ -106,6 +118,7 @@ pub async fn handle(
                 .cloned()
                 .unwrap_or(Value::Null),
         );
+        out.insert("ui".into(), meta.get("ui").cloned().unwrap_or(Value::Null));
         out.insert("backend".into(), verbs::backend_of(&meta, kernel));
         Value::Object(out)
     };

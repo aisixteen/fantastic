@@ -280,7 +280,7 @@ details.tools>summary,details.think>summary{min-height:40px}
 // draws it (#1312), a placeholder for a sender that list has no row for.
 // A stored message carries `rewind`, its "back to here" (#1355); pressed, `rewind-ask` asks with `rewind-yes` and
 // `rewind-no`. The rows a rewind set aside are one `aside`: its line `aside-line`, the rows it shows `aside-rows`.
-// Beside the composer lives the chat's robot, `robot` (`data-mood`: how the chat does, #ROBOT).
+// Beside the composer lives the chat's robot, `robot` (`data-mood`: how the chat does, `data-skin`: its skin, #1481).
 // An embedded agent's card is `card` (`data-agent`); `card-remove` is its ✕, which takes the card out (#339).
 var PARTS = ["card", "card-remove", "dialog", "msg:", "sender", "sender-face", "tools", "tools-name", "tools-verbs", "report", "report-line", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-text", "inquiry-answer", "inquiry-status", "inquiry-count", "code", "state", "backend", "model", "context", "tokens", "cache", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "setup", "clear", "live-status", "robot", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
 // a sender the page's agents list has no row for (#1312): a plain head and shoulders, in the line's own colour
@@ -913,13 +913,18 @@ export class ChatVM extends ViewModel {
     this.rev.value;
     return this.model.draft;
   });
-  // how the chat does, for its robot (#ROBOT): from what this model holds and nothing else
+  // how the chat does, for its robot (#1481): from what this model holds and nothing else
   mood = computed(() => {
     // read for its changes: a part that begins is drawn
     this.entries.value;
     const h = this.head.value, m = this.model, now = this.#live[this.#live.length - 1];
     const part = now === undefined ? "" : now.kind === "think" && now.busy.value ? "thinking" : "text";
     return moodOf({ state: h.state, phase: h.phase, calls: this.st.cmCalling(m) ? m.calls : [], jobs: Object.keys(m.jobs).length, part, queued: m.queued.length, draft: m.draft });
+  });
+  // which skin its robot has (`@fantastic/robot/skins.js`), as the chat's record says (`ui.robot`)
+  skin = computed(() => {
+    this.rev.value;
+    return this.model.about.robot || "generic";
   });
   queue = computed(() => {
     this.rev.value;
@@ -984,8 +989,6 @@ export class ChatVM extends ViewModel {
 
   constructor({ agent, id, page, state, clock }) {
     super();
-    // which skin its robot has (`@fantastic/robot/skins.js`): every chat the generic one
-    this.skin = "generic";
     this.agent = agent;
     this.id = id;
     this.page = page;
@@ -1576,7 +1579,7 @@ export class ChatVM extends ViewModel {
   // what the chat runs on, from its reflect
   #runsOn(rf) {
     const w = rf && rf.context_window;
-    this.model.about = { backend: str(rf, "backend"), model: str(rf, "model"), window: typeof w === "number" ? w : 0, setup: str(rf, "setup_aibackend_id") !== "" };
+    this.model.about = { backend: str(rf, "backend"), model: str(rf, "model"), window: typeof w === "number" ? w : 0, setup: str(rf, "setup_aibackend_id") !== "", robot: rf && rf.ui ? str(rf.ui, "robot") : "" };
     this.#bump();
   }
   // the chat's record changed: its line may
@@ -2664,16 +2667,16 @@ export function render(root, vm) {
       // theirs, as older ones leave the top, moves it off the end, and that reads as the reader's scroll
       dialog.style.overflowAnchor = h.down ? "" : "none";
     }),
-    // THE LIVING ROBOT (#ROBOT): it feels how the chat does, wakes when a person comes near, and says its mood in words
+    // THE LIVING ROBOT (#1481): it feels how the chat does, wakes when a person comes near, and says its mood in words
     (() => {
       const face = $("robot");
       let mood = "idle";
       const says = () => { face.title = (vm.name.peek() || "this chat") + ": " + MOODS[mood].label; face.setAttribute("aria-label", face.title); };
-      const robot = mountRobot(face, { skin: vm.skin, mood: vm.mood.peek(), told: (m) => { mood = face.dataset.mood = m; says(); } });
+      const robot = mountRobot(face, { skin: vm.skin.peek(), mood: vm.mood.peek(), told: (m) => { mood = face.dataset.mood = m; says(); } });
       const wake = () => robot.wake();
       const near = root.querySelector(".view") || root;
       ["pointerenter", "focusin"].forEach((k) => near.addEventListener(k, wake));
-      const offs = [effect(() => robot.feel(vm.mood.value)), effect(() => { vm.name.value; untracked(says); })];
+      const offs = [effect(() => robot.feel(vm.mood.value)), effect(() => robot.wear(face.dataset.skin = vm.skin.value)), effect(() => { vm.name.value; untracked(says); })];
       return () => {
         offs.forEach((off) => off());
         ["pointerenter", "focusin"].forEach((k) => near.removeEventListener(k, wake));

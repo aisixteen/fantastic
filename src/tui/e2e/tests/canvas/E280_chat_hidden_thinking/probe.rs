@@ -21,7 +21,7 @@
 //! | E298 | a chat's embed cards for a terminal and a chat, live and after a socket drop; an agent the page may not view says one reason as a card and as a cell (#515) | chat_e298, other_e298; term_e298 made by a page `create`; sealed_e298, a store at the root |
 //! | E304 | each pass's cost and the head total; nothing for an unpriced chat (#970) | chat_e304, chat_e304u |
 //! | E305 | Markdown and math drawn in a message and in a file's preview (#1353), per run | chat_e305_wide, chat_e305_narrow, chat_e305_webkit; the file view md_e305 |
-//! | E370 | the chat's robot shows what the chat does and rests when it does nothing (#ROBOT) | chat_e370, other_e370 |
+//! | E370 | the chat's robot shows what the chat does and rests when it does nothing (#1481) | chat_e370, other_e370 |
 //! | E350 | an answer cut at the output limit with nothing dispatched: its words, then the error, also after a reload (#1320) | chat_e350 |
 //! | E307 | the files an answer names open from the chat, with a way back, also after a kernel restart (#1374), per run | chat_e307_wide, chat_e307_narrow, chat_e307_webkit; the file views its page makes |
 

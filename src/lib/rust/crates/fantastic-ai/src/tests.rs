@@ -10275,6 +10275,7 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
         .expect("the provider names its bundle");
     let kind = kind.trim_end_matches(".tools");
     assert_eq!(refl["backend"], kind, "{refl}");
+    assert_eq!(refl["ui"], Value::Null, "{refl}");
     let status = fantastic_kernel::test_support::send_settled(
         &kernel,
         vec![Item::new(
@@ -10295,6 +10296,9 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
     for (field, bad) in [
         ("system_prompt_file", json!("")),
         ("file_bridge_id", json!(5)),
+        // how its view looks has the declared fields and no other
+        ("ui", json!({"robo": "lead"})),
+        ("ui", json!({"robot": 5})),
     ] {
         let r = fantastic_kernel::test_support::send_settled(
             &kernel,
@@ -10310,6 +10314,18 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
             r["error"].as_str().unwrap_or_default().contains(field),
             "{field}: {r}"
         );
+    }
+
+    // how its view looks: its record says, and its reflect shows it
+    let ui = json!({"type": "update_agent", "id": "chat1", "ui": {"robot": "worker"}});
+    let see = json!({"type": "reflect"});
+    for (to, item) in [("kernel_state", ui), ("chat1", see)] {
+        let item = Item::new(AgentId::from(to), item);
+        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![item]).await;
+        assert!(r[0].result.get("error").is_none(), "{}", r[0].result);
+        if to == "chat1" {
+            assert_eq!(r[0].result["ui"], json!({"robot": "worker"}));
+        }
     }
 
     // the chat names its own model: the next pass runs on it, the conversation stays

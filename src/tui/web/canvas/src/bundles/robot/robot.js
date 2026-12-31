@@ -240,6 +240,7 @@ export function mountRobot(canvas, { skin = "generic", mood = "idle", told = () 
       else soon = setTimeout(come, after * 1000);
     },
     wear(next) {
+      if (next === robot.skin) return;
       robot.skin = next;
       robot.dressed = false;
       stage.run();

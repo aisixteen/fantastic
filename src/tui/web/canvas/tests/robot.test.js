@@ -9,7 +9,7 @@ import { LIGHTS, PAINTS, PARTS, SKINS, lit, mixed, paintOf, partsOf } from "../s
 import { SCHEMA_BY_PATH } from "../src/bundles/skin/schema.js";
 import { fakeAgent, fakeClock, fakeKernel, flush } from "./testkit.js";
 
-// THE LIVING ROBOT OF A CHAT (#ROBOT): which mood a chat's state is, how the robot goes from one to the next, what its
+// THE LIVING ROBOT OF A CHAT (#1481): which mood a chat's state is, how the robot goes from one to the next, what its
 // skins may hold, and how little a page with robots on it draws.
 
 const FRAME = 1 / 60;

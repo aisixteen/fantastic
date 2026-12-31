@@ -1,4 +1,4 @@
-//! E370 living_robot (#ROBOT): beside a chat's composer lives its robot. It shows what the chat does, each
+//! E370 living_robot (#1481): beside a chat's composer lives its robot. It shows what the chat does, each
 //! mood from the chat's own events, says it in words, and draws nothing when nothing moves.
 //!
 //! Why whole product: the moods come from the live events of a real chat on a stub model, the picture from
@@ -12,12 +12,14 @@
 //! f) a question to the person: it asks, until the answer; g) a request the server refuses: it failed;
 //! h) at rest it moves in short bursts, falls asleep, and asleep draws nothing; a pointer over the chat wakes it;
 //! i) with less motion asked for, one picture of the new mood and no more;
+//! k) it wears the skin its chat's record names (`ui.robot`), and another once that changes;
 //! j) on a wide and on a phone-wide page it stands left of the composer's field, inside the view.
 //!
 //! Runs as a case of E280's group (#925): [`chats`] is seeded at the group's launch, and [`case`] plays on that
 //! host with its own stub; every check is named `E370: <its name>`.
 
 use fantastic_e2e::ai::toolparse::send_text;
+use fantastic_e2e::browser::canvas::page_call;
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, exec_line, Rig, FOLDER};
@@ -48,6 +50,7 @@ pub fn chats(stub: &Mock, other: &Mock) -> (Vec<Value>, Vec<(String, Value)>) {
     let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": other.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
     let (c, a) = chat_cells(&plug, &[(OTHER, [600, 60, 440, 620])]);
     cells.extend(c);
+    cells[1]["ui"] = json!({"robot": "worker"});
     agents.extend(a);
     cells[0]["can"][OTHER] = json!({"call": ["send"]});
     cells[0]["can"][RUNS] = exec_line();
@@ -159,6 +162,7 @@ async fn picture(pg: &Page, art: &Path, name: &str) -> Result<()> {
 }
 
 async fn drive(
+    port: u16,
     stub: &Mock,
     pg: &Page,
     art: &Path,
@@ -193,6 +197,26 @@ async fn drive(
         "E370: j) it stands left of the composer's field, inside the view",
         beside(&first),
     );
+
+    r.set(
+        "E370: k) each wears its record's skin; one that names none is the plain one",
+        first["skin"] == "generic" && other.robot().await?["skin"] == "worker",
+    );
+    let set = page_call(
+        port,
+        "canvas_root",
+        "kernel",
+        json!({"type": "update_agent", "id": CHAT, "ui": {"robot": "lead"}}),
+        30.0,
+    )
+    .await?;
+    let worn = ui
+        .until(10.0, || async { Ok(chat.robot().await?["skin"] == "lead") })
+        .await?;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    picture(pg, art, "skins").await?;
+    info.insert("E370: the record's change".into(), set);
+    r.set("E370: k2) its record names another: it wears that one", worn);
 
     chat.part("text")?.type_text("think of it").await?;
     r.set(
@@ -330,7 +354,7 @@ pub async fn case(
     stub.set_script(answer);
     other.set_script(slow);
     let rp = rig.page(1400, 900, &[]).await?;
-    let res = drive(stub, &rp, &rig.art.clone(), r, info).await;
+    let res = drive(rig.port, stub, &rp, &rig.art.clone(), r, info).await;
     reset::clear_page(rig, rp).await?;
     res?;
     let rp = rig.page(390, 844, &[]).await?;

@@ -577,7 +577,7 @@ impl<'p> Chat<'p> {
         .map(|_| ())
     }
 
-    /// The chat's robot now (#ROBOT): `{mood, label, colours, box, field, view}`: its mood, its accessible label, how
+    /// The chat's robot now (#1481): `{mood, skin, label, colours, box, field, view}`: its mood, its skin, its accessible label, how
     /// many colours its picture has (one: nothing is drawn), and where it, the composer's field and the
     /// view stand (`{x, y, w, h}`).
     ///
@@ -586,7 +586,7 @@ impl<'p> Chat<'p> {
     pub async fn robot(&self) -> crate::Result<Value> {
         self.read(
             "robot",
-            "(() => { const c = P('robot')[0]; const at = (e) => { const b = e.getBoundingClientRect(); return {x: b.x, y: b.y, w: b.width, h: b.height}; }; const px = new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer); return {mood: c.dataset.mood, label: c.getAttribute('aria-label'), colours: new Set(px).size, box: at(c), field: at(P('text')[0]), view: at(d.host)}; })()",
+            "(() => { const c = P('robot')[0]; const at = (e) => { const b = e.getBoundingClientRect(); return {x: b.x, y: b.y, w: b.width, h: b.height}; }; const px = new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer); return {mood: c.dataset.mood, skin: c.dataset.skin, label: c.getAttribute('aria-label'), colours: new Set(px).size, box: at(c), field: at(P('text')[0]), view: at(d.host)}; })()",
         )
         .await
     }
