@@ -180,6 +180,11 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "view-refused",
         ],
     ),
+    ("src/tui/web/canvas/src/client/pick_view.js", &["pick:"]),
+    (
+        "src/tui/bundles/fantastic-skin/src/skin_renderer.js",
+        &["sample:"],
+    ),
     (
         "src/lib/rust/crates/bundles/fantastic-file/src/bridge_renderer.js",
         &["entry:", "more:"],

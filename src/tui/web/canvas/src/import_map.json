@@ -8,6 +8,8 @@
     "katex": "./vendor/katex.mjs",
     "@fantastic/client/": "./client/",
     "@fantastic/markdown/": "./bundles/markdown/",
+    "@fantastic/skin/": "./bundles/skin/",
+    "@fantastic/backgrounds/": "./bundles/backgrounds/",
     "@fantastic/file_head.mjs": "./shared/file_head.mjs"
   }
 }
