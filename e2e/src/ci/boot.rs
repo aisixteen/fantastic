@@ -10,14 +10,14 @@
 //!    starts each canvas in the login shell's environment); logind has a `wayland` session
 //!    on seat0/tty1, active; the app announced its home
 //! 4. the home kernel's loopback port, forwarded out of the guest
-//! 5. the kernel answers `home` `list` over /user/ws (`fantastic.home` v1)
+//! 5. the kernel answers `home` `list` over /canvas_ws/ws (`fantastic.home` v1)
 //! 7. the screen shows something (QMP screendump, not uniform)
 //! 8. a canvas started from the kiosk runs on the bundled sidecar, and the screen changes
 //!    when its page slides in
 //! 9. SIGTERM to the app: the kiosk comes back by itself, the canvas keeps its pid and is
 //!    adopted, and 5 and 7 pass again
 //!
-//! The QEMU parts ([`Vm`], the channels, the /user/ws client) are [`super::qemu`]'s, shared
+//! The QEMU parts ([`Vm`], the channels, the /canvas_ws/ws client) are [`super::qemu`]'s, shared
 //! with [`super::system`].
 
 use super::kclient::CallError;
@@ -280,11 +280,11 @@ async fn listed<G: Guest>(vm: &G, port: u16) -> Res<Option<Value>> {
     }
 }
 
-/// Step 5: `home` `list` over /user/ws answers a `fantastic.home` v1 state.
+/// Step 5: `home` `list` over /canvas_ws/ws answers a `fantastic.home` v1 state.
 pub async fn check_kernel<G: Guest>(vm: &G, run: &RunFile, step_s: f64) -> Res<Value> {
     let got = until(
         Some(vm),
-        "home list over /user/ws",
+        "home list over /canvas_ws/ws",
         || listed(vm, run.port),
         step_s,
         1.0,

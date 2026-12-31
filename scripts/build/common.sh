@@ -8,7 +8,13 @@
 #
 #   --profile debug|release   default: release
 #   --out <path>              default: dist/fantastic-<runtime>-<profile>.<ext>
-#   --target <triple>         cli.sh only: the rust target (default: the host's)
+#   --target <triple>         cli.sh, rust.sh, release.sh, app.sh, deb.sh: the rust target
+#                             (default: the host's)
+#
+# THE RELEASE TARGETS are in ONE file, `targets.json`: the programs of an archive and, for
+# each target, its CI runner (`os`), the runner whose e2e tests it (`e2e`), its container
+# architecture (`arch`) and its desktop app (`app`, `app_os`, `app_e2e`). The scripts and
+# the workflows read it.
 #
 # `release` is what the published artifact is built with; `debug` is the SAME
 # command, product and packaging with the optimiser off (and, for ts, the
@@ -54,9 +60,17 @@ default_out() {
 
 say() { echo "build/$(basename "$0" .sh): $*"; }
 
-# A built binary's file suffix: `.exe` on Windows (Git for Windows' sh, whose
-# `uname -s` names the MSYS2 flavour), nothing elsewhere.
-case "$(uname -s)" in
-  MINGW*|MSYS*) EXE=.exe ;;
-  *) EXE="" ;;
-esac
+# The target (default: the host's) and its programs' file suffix.
+default_target() {
+  [ -n "$TARGET" ] || TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+  case "$TARGET" in *-windows-*) BIN_EXE=.exe ;; *) BIN_EXE="" ;; esac
+}
+
+# `targets.json` read by jq; tr: jq on Windows ends its lines with CR LF.
+from_targets() {
+  command -v jq >/dev/null 2>&1 || { echo "$(basename "$0"): needs jq (it reads scripts/build/targets.json)" >&2; exit 2; }
+  jq -r "$1" "$REPO/scripts/build/targets.json" | tr -d '\r'
+}
+targets() { from_targets '.targets[].target'; }
+programs() { from_targets '.programs[]'; }
+is_target() { targets | grep -qx -- "$1"; }

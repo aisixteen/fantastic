@@ -1,5 +1,5 @@
 //! The kernel's sockets, for a check that talks to a fantastic from outside (a port map, a
-//! QEMU forward): `http_get`, `ws_connect`, `forward_call`.
+//! QEMU forward): `http_get`, `ws_connect`, `page_call`.
 //!
 //! Requests name the server's authority in `Host` and are dialled at a port map; no
 //! `Origin` is sent unless asked (a browser page's is checked by the guard).
@@ -16,6 +16,9 @@ use tokio_tungstenite::WebSocketStream;
 
 /// The port a check dials by default (the home kernel's forward out of a guest).
 pub const HOME_FORWARD: u16 = 18765;
+
+/// The socket every page of a fantastic calls on: its leg `canvas_ws`.
+pub const PAGE_WS: &str = "/canvas_ws/ws";
 
 /// A websocket dialled at a port map.
 pub type Ws = WebSocketStream<TcpStream>;
@@ -145,11 +148,11 @@ pub fn reply_data(frame: &Value, id: &Value) -> Result<Option<Value>, CallError>
     Ok(crate::ws::call_answer(frame, id))
 }
 
-/// A call to agent `target` the way a page makes one: through `user`'s `forward`.
+/// A call to agent `target` the way a page makes one: straight to it, on [`PAGE_WS`].
 ///
 /// # Errors
 /// A transport failure (retry it) or an `error` frame (a failure).
-pub async fn forward_call(
+pub async fn page_call(
     port: u16,
     target: &str,
     payload: Value,
@@ -158,9 +161,9 @@ pub async fn forward_call(
     authority: Option<&str>,
     origin: Option<&str>,
 ) -> Result<Value, CallError> {
-    let frame = user_frame(target, payload);
-    let id = frame["id"].clone();
-    let mut ws = ws_connect(port, "/user/ws", connect, authority, origin).await?;
+    let id = json!(crate::ws::token("host-call"));
+    let frame = json!({"type": "call", "target": target, "payload": payload, "id": id});
+    let mut ws = ws_connect(port, PAGE_WS, connect, authority, origin).await?;
     ws.send(Message::Text(frame.to_string()))
         .await
         .map_err(transport)?;
@@ -187,16 +190,6 @@ pub async fn forward_call(
             return Ok(data);
         }
     }
-}
-
-/// The call frame for `target` through `user`'s `forward` (a call to `user` goes as it is).
-fn user_frame(target: &str, payload: Value) -> Value {
-    let body = if target == "user" {
-        payload
-    } else {
-        json!({"type": "forward", "target": target, "payload": payload})
-    };
-    json!({"type": "call", "target": "user", "payload": body, "id": crate::ws::token("host-call")})
 }
 
 #[cfg(test)]
@@ -302,7 +295,7 @@ mod tests {
 
     #[tokio::test]
     #[allow(clippy::result_large_err)]
-    async fn a_call_goes_through_forward_and_waits_for_its_settle() {
+    async fn a_call_goes_straight_to_its_agent_on_the_pages_socket_and_waits_for_its_settle() {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         let srv = tokio::spawn(async move {
@@ -310,6 +303,7 @@ mod tests {
             let mut ws = tokio_tungstenite::accept_hdr_async(
                 s,
                 |req: &tokio_tungstenite::tungstenite::handshake::server::Request, resp| {
+                    assert_eq!(req.uri().path(), "/canvas_ws/ws");
                     assert_eq!(req.headers()["host"], "localhost:4444");
                     assert_eq!(req.headers()["origin"], "http://localhost:4444");
                     Ok(resp)
@@ -322,8 +316,8 @@ mod tests {
             };
             let f: Value = serde_json::from_str(&t).unwrap();
             assert_eq!(
-                f["payload"],
-                json!({"type": "forward", "target": "home", "payload": {"type": "list"}})
+                (&f["target"], &f["payload"]),
+                (&json!("home"), &json!({"type": "list"}))
             );
             let id = f["id"].clone();
             ws.send(Message::Text(
@@ -334,7 +328,7 @@ mod tests {
             .unwrap();
             ws.send(Message::Text(json!({"type": "event", "payload": {"type": "settle", "re": id, "data": {"rows": []}}}).to_string())).await.unwrap();
         });
-        let got = forward_call(
+        let got = page_call(
             4444,
             "home",
             json!({"type": "list"}),
@@ -367,7 +361,7 @@ mod tests {
             .await
             .unwrap();
         });
-        let e = forward_call(1, "home", json!({}), 2.0, port, None, None)
+        let e = page_call(1, "home", json!({}), 2.0, port, None, None)
             .await
             .unwrap_err();
         assert!(matches!(e, CallError::Transport(_)), "{e}");
@@ -383,7 +377,7 @@ mod tests {
             // NOT A WAIT: the test server holds the socket open (the subject: a peer that never answers)
             tokio::time::sleep(Duration::from_secs(5)).await;
         });
-        let e = forward_call(1, "home", json!({}), 0.3, port, None, None)
+        let e = page_call(1, "home", json!({}), 0.3, port, None, None)
             .await
             .unwrap_err();
         assert!(matches!(e, CallError::Transport(_)), "{e}");

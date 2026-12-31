@@ -8,7 +8,7 @@
 //!
 //! 1. start: the container runs, and its page answers through the port map. The image's
 //!    HEALTHCHECK passes too: docker waits for `healthy`, podman runs the check once
-//! 2. the kernel answers: `user` forwards a call to the root agent over /user/ws
+//! 2. the kernel answers: the main canvas reflects over the page's socket, `/canvas_ws/ws`
 //! 3. a canvas page loads: its document and its bundle
 //! 4. a terminal runs a command: a PTY job runs the login shell, which evaluates
 //!    `echo smoke-$((6*7))` and prints `smoke-42` (the typed line does not match).
@@ -26,7 +26,7 @@
 //!
 //! Each container's output is kept in --out (`<name>.log`) before it is removed.
 
-use super::kclient::{forward_call, page_served, CallError};
+use super::kclient::{page_call, page_served, CallError};
 use super::{at, log, retrying, set_log_file, step, until, Args, Fail, Res};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -38,8 +38,10 @@ pub const CANVAS_PAGE: &str = "/canvas_page/file/index.html";
 pub const CANVAS_BOOT: &str = "/canvas_page/file/client/boot.js";
 /// The canvas page's title.
 pub const CANVAS_TITLE: &str = "Aisixteen Fantastic · canvas";
-/// The root agent's id (the fantastic CLI's kernel_state root): the kernel's own verbs go to it.
+/// The root agent's id: the kernel's own verbs (a create) go to it.
 pub const ROOT: &str = "kernel_state";
+/// The main canvas of the stock tree: a page's cells are made on it.
+pub const CANVAS: &str = "canvas_root";
 /// The terminal agent's id.
 pub const TERM_ID: &str = "smoke_term";
 /// The line the terminal's shell evaluates.
@@ -361,7 +363,7 @@ impl Run {
     }
 
     async fn call(&self, target: &str, payload: Value) -> Result<Value, CallError> {
-        forward_call(
+        page_call(
             self.port,
             target,
             payload,
@@ -425,19 +427,19 @@ async fn retried(run: &Run, what: &str, target: &str, payload: Value) -> Res<Opt
     }
 }
 
-/// Step 2: a call to the root answers over /user/ws, through the port map.
-async fn step_kernel(run: &Run, step_s: f64) -> Res<String> {
+/// Step 2: a call to the main canvas answers over the page's socket, through the port map.
+async fn step_kernel(run: &Run, step_s: f64) -> Res<()> {
     at("2");
     let reply = until(
         None,
-        "the root answers reflect over /user/ws",
-        || retried(run, "reflect", ROOT, json!({"type": "reflect"})),
+        "the main canvas answers reflect over /canvas_ws/ws",
+        || retried(run, "reflect", CANVAS, json!({"type": "reflect"})),
         step_s,
         1.0,
     )
     .await?;
     if let Some(e) = reply.get("error") {
-        return Err(fail!("reflect on {ROOT} answered an error: {e}"));
+        return Err(fail!("reflect on {CANVAS} answered an error: {e}"));
     }
     let mut keys: Vec<&String> = reply
         .as_object()
@@ -445,8 +447,8 @@ async fn step_kernel(run: &Run, step_s: f64) -> Res<String> {
         .unwrap_or_default();
     keys.sort();
     keys.truncate(8);
-    log(&format!("step 2: {ROOT} reflects: {keys:?}"));
-    Ok(ROOT.into())
+    log(&format!("step 2: {CANVAS} reflects: {keys:?}"));
+    Ok(())
 }
 
 /// Step 3: the canvas document and its bundle.
@@ -467,7 +469,7 @@ async fn step_canvas(run: &Run, step_s: f64) -> Res<()> {
 }
 
 /// Step 4: a PTY job runs the login shell; the shell evaluates the line.
-async fn step_terminal(run: &Run, root: &str, step_s: f64) -> Res<String> {
+async fn step_terminal(run: &Run, step_s: f64) -> Res<String> {
     at("4");
     let call = |target: &str, payload: Value| {
         let target = target.to_string();
@@ -475,12 +477,12 @@ async fn step_terminal(run: &Run, root: &str, step_s: f64) -> Res<String> {
             let ty = payload["type"].as_str().unwrap_or("").to_string();
             run.call(&target, payload)
                 .await
-                .map_err(|e| fail!("{ty} on {target} over /user/ws: {e}"))
+                .map_err(|e| fail!("{ty} on {target} over /canvas_ws/ws: {e}"))
         }
     };
-    // a terminal sits under the root, as the app's terminal does (kern/terminal.rs)
-    let made = call(root, json!({
-        "type": "create_agent", "parent_id": root, "handler_module": "exec_bridge.tools", "id": TERM_ID,
+    // a terminal is a cell of the main canvas, as the page makes one
+    let made = call(ROOT, json!({
+        "type": "create_agent", "parent_id": CANVAS, "handler_module": "exec_bridge.tools", "id": TERM_ID,
         "shell": true, "cwd": WORK_DIR, "inherit_env": ["*"],
     })).await?;
     if let Some(e) = made.get("error") {
@@ -557,7 +559,7 @@ async fn step_stop(run: &Run, timeout: f64) -> Res<()> {
 }
 
 /// Step 6: a new container on the same volumes answers; the agents and the marker are still there.
-async fn step_restart(run2: &Run, root: &str, term: &str, step_s: f64) -> Res<()> {
+async fn step_restart(run2: &Run, term: &str, step_s: f64) -> Res<()> {
     at("6");
     run2.start().await?;
     until(
@@ -569,11 +571,9 @@ async fn step_restart(run2: &Run, root: &str, term: &str, step_s: f64) -> Res<()
     )
     .await?;
     let listed = || async {
-        Ok(
-            retried(run2, "list_agents", root, json!({"type": "list_agents"}))
-                .await?
-                .filter(|r| (r.is_object() || r.is_array()) && r.to_string().contains(term)),
-        )
+        Ok(retried(run2, "reflect", CANVAS, json!({"type": "reflect"}))
+            .await?
+            .filter(|r| (r.is_object() || r.is_array()) && r.to_string().contains(term)))
     };
     until(
         None,
@@ -601,11 +601,11 @@ async fn step_restart(run2: &Run, root: &str, term: &str, step_s: f64) -> Res<()
 
 async fn steps(first: &Run, second: &Run, step_s: f64, stop_s: f64) -> Res<()> {
     step_start(first, step_s).await?;
-    let root = step_kernel(first, step_s).await?;
+    step_kernel(first, step_s).await?;
     step_canvas(first, step_s).await?;
-    let term = step_terminal(first, &root, step_s).await?;
+    let term = step_terminal(first, step_s).await?;
     step_stop(first, stop_s).await?;
-    step_restart(second, &root, &term, step_s).await?;
+    step_restart(second, &term, step_s).await?;
     second.stop(stop_s).await?;
     Ok(())
 }
