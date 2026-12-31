@@ -185,6 +185,10 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
         &["entry:", "more:"],
     ),
     (
+        "src/lib/rust/crates/bundles/fantastic-core/src/kernel_state_renderer.js",
+        &["kind:", "kind-count"],
+    ),
+    (
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
         &[
             "card",
