@@ -9,14 +9,14 @@ import { PARTS } from "./skins.js";
 const SOFT = { w: 11, z: 0.75 };
 const SPRING = {
   open: { w: 42, z: 1 }, eyeX: { w: 24, z: 0.85 }, eyeY: { w: 24, z: 0.85 }, big: { w: 18, z: 0.6 },
-  joy: { w: 14, z: 1 }, cross: { w: 14, z: 1 }, dots: { w: 12, z: 1 }, talk: { w: 12, z: 1 },
-  mouthW: { w: 16, z: 0.7 }, mouthH: { w: 16, z: 0.7 }, curve: { w: 14, z: 0.8 },
+  joy: { w: 14, z: 1 }, cross: { w: 14, z: 1 }, scan: { w: 12, z: 1 }, talk: { w: 12, z: 1 },
+  lid: { w: 20, z: 1 }, low: { w: 18, z: 1 }, tilt: { w: 14, z: 0.8 }, jaw: { w: 20, z: 0.6 }, pads: { w: 20, z: 0.5 },
   y: { w: 20, z: 0.5 }, x: { w: 22, z: 0.7 }, shake: { w: 20, z: 1 },
-  eyes: { w: 14, z: 1 }, ball: { w: 9, z: 1 }, halo: { w: 6, z: 1 }, shield: { w: 13, z: 0.72 }, antenna: { w: 14, z: 0.45 },
+  eyes: { w: 14, z: 1 }, visor: { w: 9, z: 1 }, tips: { w: 9, z: 1 }, halo: { w: 6, z: 1 }, shield: { w: 13, z: 0.72 }, horns: { w: 18, z: 0.4 }, splay: { w: 14, z: 0.4 },
 };
 // what swings goes in and out without a jolt
-["read", "search", "nod", "sway", "gears", "sparks", "pulse"].forEach((k) => { SPRING[k] = { w: 9, z: 1 }; });
-/** The antenna follows the head late and swings on. */
+["read", "search", "nod", "sway", "sparks", "pulse"].forEach((k) => { SPRING[k] = { w: 9, z: 1 }; });
+/** The horns follow the head late and swing on. */
 const WHIP = { w: 24, z: 0.2 };
 const PAINT = { w: 7, z: 1 };
 
@@ -43,7 +43,6 @@ export class Rig {
   next = 0;
   act = null;
   clock = 0;
-  gear = 0;
   /** No acts: for a person who asked for less motion. */
   calm = false;
 
@@ -145,10 +144,12 @@ export class Rig {
       y: j.y + j.nod * 0.018 * s(c * 7.1 + 1),
       eyeX: j.eyeX + j.read * (along * 1.5 - 0.75) + j.search * 0.32 * s(c * 1.7) * s(c * 0.6 + 1),
       eyeY: j.eyeY + j.search * 0.15 * s(c * 1.1),
-      ball: Math.max(0, j.ball + j.pulse * 0.45 * s(c * 5.2)),
+      tips: Math.max(0, j.tips + j.pulse * 0.45 * s(c * 5.2)),
+      // the jaw goes in syllables: a few, a breath, a few
+      jaw: j.jaw + j.talk * 0.55 * s(c * 15.5) * (0.55 + 0.45 * s(c * 4.1)) * Math.min(1, 1.2 + s(c * 1.9)),
       // sparks come in showers
       spark: j.sparks * Math.max(0, 0.55 + 0.45 * s(c * 2.3)) * (0.45 + 0.55 * Math.abs(s(c * 43) * s(c * 29))),
-      gear: this.gear, whipX: this.whip[0].at, whipZ: this.whip[1].at, clock: c,
+      whipX: this.whip[0].at, whipZ: this.whip[1].at, clock: c,
       parts: Object.fromEntries(Object.entries(this.parts).map(([k, p]) => [k, p.at])),
       paints: this.paints.map((p) => p.at),
     };
@@ -160,7 +161,6 @@ export class Rig {
 
   #move(dt) {
     this.clock += dt;
-    this.gear += this.joints.gears.at * dt * 3.2;
     JOINTS.forEach((k) => pull(this.joints[k], SPRING[k] ?? SOFT, dt));
     Object.values(this.parts).forEach((p) => pull(p, SOFT, dt));
     this.paints.forEach((p) => pull(p, PAINT, dt));

@@ -5,7 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
-- Canvas page (#ROBOT): a living robot stands beside the composer of every AI chat. It shows what the chat does (idle, listening, reading, thinking, writing, using tools, waiting, asking you, trying again, failed, done, asleep) and goes from one to the next from where it is.
+- Canvas page (#ROBOT): a living robot, the one of the app's icon, stands beside the composer of every AI chat. It shows what the chat does (idle, listening, reading, thinking, writing, using tools, waiting, asking you, trying again, failed, done, asleep) and goes from one to the next from where it is.
   - It is drawn by the page itself, in the colours of the page's skin; all robots of a page share one WebGL context. Its state is also its label for a screen reader.
   - It draws only while it moves: at rest in short bursts, asleep, out of sight or in a page in the background not at all. With "reduce motion" set in the system there is one still picture of each state. A browser with no WebGL 2 shows no robot.
   - Robots have skins (`@fantastic/robot/skins.js`: generic, lead, worker, scout, guard, scribe); every chat has the generic one for now.

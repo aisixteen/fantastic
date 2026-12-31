@@ -82,6 +82,13 @@ test("the chat's own events lead its mood: it reads, thinks, writes, fails; a to
   vm.dispose();
 });
 
+/** The tokens a paint is made of; it is made of nothing else. */
+function tokensOf(paint) {
+  if (paint.hue === undefined) return paint.slice(0, 2);
+  assert.deepEqual(Object.keys(paint).sort(), ["full", "hue", "light"]);
+  return [paint.hue];
+}
+
 test("every mood, act and skin is whole: its joints, acts, lights and theme colours are there", () => {
   for (const [name, m] of Object.entries(MOODS)) {
     for (const k of Object.keys(m.pose)) assert.ok(k in REST, `${name}: joint ${k}`);
@@ -97,7 +104,7 @@ test("every mood, act and skin is whole: its joints, acts, lights and theme colo
   }
   for (const [name, s] of Object.entries(SKINS)) {
     for (const k of Object.keys(s.parts)) assert.ok(k in PARTS, `${name}: part ${k}`);
-    for (const p of PAINTS) for (const c of paintOf(name)[p].filter((x) => typeof x === "string")) assert.ok(SCHEMA_BY_PATH.has(c), `${name}: ${c}`);
+    for (const p of PAINTS) for (const c of tokensOf(paintOf(name)[p])) assert.ok(SCHEMA_BY_PATH.has(c), `${name}: ${c}`);
   }
   for (const l of Object.values(LIGHTS)) for (const c of l.filter((x) => typeof x === "string")) assert.ok(SCHEMA_BY_PATH.has(c), c);
   assert.deepEqual(partsOf("nobody"), PARTS, "a skin nobody made is the generic one");
@@ -121,10 +128,13 @@ test("a light shines on dark glass in every theme: a dark ink is lifted, a brigh
   assert.equal(c[1], 1);
   assert.ok(c[0] < c[2] && c[2] < c[1], "its hue is kept");
   assert.deepEqual(mixed(["a", "b", 0.5], (t) => (t === "a" ? [0, 0, 0] : [1, 1, 1])), [0.5, 0.5, 0.5]);
+  const blue = mixed({ hue: "a", full: 0.5, light: 0.4 }, () => [0.7, 0.8, 1]).map((v) => Math.round(v * 1000) / 1000);
+  assert.deepEqual(blue, [0.2, 0.333, 0.6], "the hue of the theme's, at a depth of its own");
+  assert.deepEqual(mixed({ hue: "a", full: 0.5, light: 0.4 }, () => [0.3, 0.3, 0.3]), [0.4, 0.4, 0.4], "a grey has no hue");
 });
 
 /** The joints that are places of the whole head: a jump in one is a jump on the screen. */
-const PLACES = ["yaw", "pitch", "roll", "x", "y", "lean", "open", "big", "joy", "cross", "shield", "antenna", "mouthW", "curve", "eyes", "ball", "halo"];
+const PLACES = ["yaw", "pitch", "roll", "x", "y", "lean", "open", "big", "joy", "cross", "shield", "horns", "splay", "jaw", "pads", "lid", "low", "eyes", "visor", "tips", "halo"];
 
 test("whatever comes, and in the middle of whatever, the robot goes on from where it is", () => {
   const rig = new Rig(dice(7)), throwOf = dice(11);

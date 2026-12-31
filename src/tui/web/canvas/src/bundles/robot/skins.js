@@ -1,50 +1,49 @@
 // THE ROBOT'S SKINS, as data: one robot, whose parts grow and shrink and whose paint is mixed from the page's theme. A
-// skin names a part it changes; every other is the generic one's. No colour is written here: each is a token of the
-// page's skin (`bundles/skin/schema.js`), or a mix of two: [token, other token, how much of the other].
+// skin names a part it changes; every other is the generic one's. No colour is written here. A paint is a token of the
+// page's skin (`bundles/skin/schema.js`), or a mix of two: [token, other token, how much of the other], or the hue of a
+// token at a depth of its own: { hue: token, full: how strong, light: how light }.
 
-/** Every part of the generic robot. Sizes in heads; 0: the part is not there. */
+/** The parts a skin adds to the robot of the icon, or changes of it. 0: the part is not there. */
 export const PARTS = {
-  headW: 0.8, headH: 0.62, headR: 0.34, jaw: 0,
-  ears: 1, antenna: 0.42, twins: 0, crest: 0, hat: 0, lamp: 0, goggles: 0, brow: 0, badge: 0, pads: 0.75,
-  eyeW: 1, eyeH: 1, eyeR: 1,
+  // longer horns, a crest over the dome, a star on the forehead plate, a lamp there, a brim under it, rings around the eyes,
+  // a heavy brow, a guard before the chin, a pen behind the ear
+  horn: 1, crest: 0, badge: 0, lamp: 0, brim: 0, rings: 0, brow: 0, guard: 0, pen: 0,
 };
 
+/** The blue of the app's icon: the theme's own blue, as strong and as light as the icon has it. */
+const blue = (full, light) => ({ hue: "color.status.info", full, light });
+
 const PAINT = {
-  shell: ["color.face.e", "color.text.primary", 0], trim: ["color.accent.deep", "color.face.ink", 0.35], mark: ["color.accent.base"],
-  glass: ["color.face.ink", "color.page.bg", 0.2], back: ["color.accent.deep", "color.face.ink", 0.62],
+  // the helmet and the jaw; the forehead plate, the horns and the ear pads; what a skin adds; the visor; the back
+  shell: blue(0.62, 0.516), trim: blue(0.64, 0.46), mark: ["color.face.e"], visor: blue(0.59, 0.73), back: blue(1, 0.645),
 };
 
 export const SKINS = {
   generic: { name: "Robot", parts: {}, paint: {} },
-  // the one who leads: a crest and a star of gold, broad shoulders
+  // the one who leads: a crest and a star of gold
   lead: {
-    name: "Commander",
-    parts: { crest: 1, pads: 1.25, badge: 1, antenna: 0 },
-    paint: { shell: ["color.face.b"], trim: ["color.status.gold", "color.face.e", 0.15], mark: ["color.status.gold"] },
+    name: "Commander", parts: { crest: 1, badge: 1 },
+    paint: { shell: ["color.accent.deep", "color.face.b", 0.25], trim: ["color.accent.deep", "color.face.ink", 0.3], mark: ["color.status.gold"], visor: ["color.accent.deep", "color.face.e", 0.62], back: ["color.face.b", "color.accent.deep", 0.2] },
   },
-  // the one who builds: a hard hat with its lamp
+  // the one who builds: a helmet of a builder's yellow, with a brim and a lamp
   worker: {
-    name: "Worker",
-    parts: { hat: 1, lamp: 1, antenna: 0, headH: 0.58, pads: 0.95, ears: 1.1 },
-    paint: { shell: ["color.face.c"], trim: ["color.status.warn", "color.face.e", 0.1], mark: ["color.status.warn"] },
+    name: "Worker", parts: { brim: 1, lamp: 1, horn: 0.7 },
+    paint: { shell: ["color.status.warn", "color.face.e", 0.08], trim: ["color.status.warn", "color.face.ink", 0.3], mark: ["color.status.warn", "color.face.e", 0.3], visor: ["color.face.ink", "color.face.e", 0.5], back: ["color.face.c", "color.face.ink", 0.35] },
   },
-  // the one who looks things up: goggles and two long feelers
+  // the one who looks things up: rings around its eyes and long feelers
   scout: {
-    name: "Scout",
-    parts: { twins: 1, goggles: 1, antenna: 0, headW: 0.72, headH: 0.6, headR: 0.44, pads: 0.55, ears: 0.8, eyeR: 1.6, eyeH: 0.86, eyeW: 1.25 },
-    paint: { shell: ["color.face.a"], trim: ["color.status.monitor", "color.face.ink", 0.25], mark: ["color.status.monitor"] },
+    name: "Scout", parts: { rings: 1, horn: 2.6 },
+    paint: { shell: ["color.status.monitor", "color.face.ink", 0.3], trim: ["color.status.monitor", "color.face.ink", 0.5], mark: ["color.status.monitor", "color.face.e", 0.45], visor: ["color.status.monitor", "color.face.ink", 0.62], back: ["color.status.monitor", "color.face.c", 0.55] },
   },
-  // the one who checks: a heavy jaw and a low brow
+  // the one who checks: a heavy brow and a guard before its chin
   guard: {
-    name: "Guard",
-    parts: { jaw: 1, brow: 1, antenna: 0.2, headW: 0.84, headH: 0.56, headR: 0.2, pads: 1.4, ears: 1.15, eyeH: 0.7, eyeW: 1.35, eyeR: 0.5 },
-    paint: { shell: ["color.face.c", "color.face.ink", 0.42], trim: ["color.status.error", "color.face.ink", 0.25], mark: ["color.status.error"] },
+    name: "Guard", parts: { brow: 1, guard: 1, horn: 0.8 },
+    paint: { shell: ["color.status.error", "color.face.ink", 0.32], trim: ["color.status.error", "color.face.ink", 0.55], mark: ["color.face.c", "color.face.ink", 0.3], visor: ["color.face.ink", "color.status.error", 0.42], back: ["color.face.d", "color.status.error", 0.3] },
   },
-  // the one who writes: a round head, soft and small
+  // the one who writes: a pen behind its ear
   scribe: {
-    name: "Scribe",
-    parts: { headW: 0.74, headH: 0.68, headR: 0.58, antenna: 0.44, ears: 0.7, pads: 0.5, eyeR: 1.5, eyeH: 1.12 },
-    paint: { shell: ["color.face.d"], trim: ["color.accent.deep-end"], mark: ["color.face.d"] },
+    name: "Scribe", parts: { pen: 1 },
+    paint: { shell: ["color.face.d", "color.accent.deep-end", 0.35], trim: ["color.accent.deep-end", "color.face.ink", 0.25], mark: ["color.status.gold"], visor: ["color.accent.deep-end", "color.face.e", 0.6], back: ["color.face.a", "color.accent.deep-end", 0.12] },
   },
 };
 
@@ -71,7 +70,15 @@ export function lit(c) {
   return top >= 0.95 ? c : mix(c.map((v) => v / top), [1, 1, 1], 0.18);
 }
 
+/** The hue of colour `c`, `full` strong and `light` light (both from 0 to 1); a grey one stays grey. */
+function toned(c, full, light) {
+  const low = Math.min(...c), span = Math.max(...c) - low, reach = full * (1 - Math.abs(2 * light - 1));
+  return c.map((v) => light + (span > 0 ? (v - low) / span - 0.5 : 0) * reach);
+}
+
 /** A mixed colour, [r, g, b] from 0 to 1; `colour(token)` reads one of the theme's. */
-export function mixed([a, b, t = 0], colour) {
+export function mixed(recipe, colour) {
+  if (recipe.hue !== undefined) return toned(colour(recipe.hue), recipe.full, recipe.light);
+  const [a, b, t = 0] = recipe;
   return b === undefined ? colour(a) : mix(colour(a), colour(b), t);
 }
