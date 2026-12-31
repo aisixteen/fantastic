@@ -14,6 +14,8 @@ fantastic-bundle = { path = "../fantastic-bundle" }
 tokio = { workspace = true }
 # Grants are checked as Cedar policies (#754).
 cedar-policy = { workspace = true }
+# the stack Cedar evaluates on (`authz/solver.rs`); Cedar itself measures its stack with it
+stacker = "0.1.25"
 async-trait = { workspace = true }
 serde = { workspace = true }
 schemars = { workspace = true }

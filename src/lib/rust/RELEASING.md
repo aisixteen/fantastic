@@ -37,8 +37,9 @@ All steps run from the repo root, on `main`, with a clean tree.
    gh workflow run ci.yml --ref vX.Y.Z -f e2e=true   # skip if a full run is already green on this commit
    gh workflow run release.yml --ref vX.Y.Z          # once it is
    ```
-   The push starts nothing. A full CI run (`-f e2e=true`, titled `ci · full`) builds the archives below (`scripts/build/cli.sh`)
-   for every target, runs the model-free e2e on them and keeps them for 30 days.
+   The push starts nothing. A full CI run (`-f e2e=true`, titled `ci · full`) builds the archives below (`scripts/build/release.sh`)
+   for every target, tries each one (`scripts/build/smoke.sh`: both programs answer,
+   the kernel boots a small tree, a program agent starts), runs the model-free e2e on them and keeps them for 30 days.
    `.github/workflows/release.yml` refuses a ref that is not a tag on `main`, has
    no `## [X.Y.Z]` CHANGELOG section, or has no green CI run on its commit; it
    publishes that run's archives as the GitHub Release, with `SHA256SUMS`
@@ -53,19 +54,22 @@ All steps run from the repo root, on `main`, with a clean tree.
    installing it needs no Go. It then runs `cargo package` (a full build) and
    `cargo publish`. Without `--publish` it stops after packaging. Users install
    with `cargo install fantastic --locked`.
-5. **GitHub Release** — published by the workflow (step 3): five archives plus
+5. **GitHub Release** — published by the workflow (step 3): four archives plus
    `SHA256SUMS`:
 
    | archive | for |
    |---|---|
    | `fantastic-aarch64-apple-darwin.tar.gz` | macOS, Apple silicon (macOS 14+) |
-   | `fantastic-x86_64-apple-darwin.tar.gz` | macOS, Intel (macOS 14+) |
    | `fantastic-aarch64-unknown-linux-musl.tar.gz` | Linux arm64, static |
    | `fantastic-x86_64-unknown-linux-musl.tar.gz` | Linux x86_64, static |
    | `fantastic-x86_64-pc-windows-msvc.zip` | Windows x86_64 |
 
-   One archive by hand: `sh scripts/build/cli.sh --target <triple>` writes
-   `dist/fantastic-<triple>.tar.gz` (`.zip` for Windows).
+   The targets are in one file, `scripts/build/targets.json`: the build scripts, the
+   container images and the workflows read it. Each archive holds `fantastic`,
+   `fantastic_kernel`, `fantastic_agent.py`, a README (the version and the commit) and
+   the LICENSE. One archive by hand: `sh scripts/build/release.sh --target <triple>`
+   writes `dist/fantastic-<triple>.tar.gz` (`.zip` for Windows), and
+   `sh scripts/build/smoke.sh <archive>` tries it. Both need `jq`.
 
    The Linux builds are musl-static, so they run without a matching glibc. The AI
    backends built in are vLLM, Ollama, the OpenAI Responses API and Anthropic.
@@ -238,7 +242,7 @@ All steps run from the repo root, on `main`, with a clean tree.
   (`<binary>` or `<binary>.exe`, no archives) in the current directory;
   `scripts/build/verify.sh <binary> <SHA256SUMS> [cargo args]` rebuilds and
   compares. `scripts/build/tests/repro.sh` checks them on a scratch crate. The
-  release archives are built by `cli.sh`, not by `fixed-env.sh`, and the
+  release archives are built by `release.sh`, not by `fixed-env.sh`, and the
   release workflow writes its own `SHA256SUMS` over the archives, so that file
-  names archives that `verify.sh` does not rebuild (open: `cli.sh` on the fixed
+  names archives that `verify.sh` does not rebuild (open: `release.sh` on the fixed
   environment). Nothing in CI runs `repro.sh`; it is run by hand.

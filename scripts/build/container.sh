@@ -11,19 +11,19 @@
 # buildx and needs `--push`: a multi-platform image is not loadable. A push needs a
 # registry login first (the publish workflow logs in with GITHUB_TOKEN).
 #
-# Each arch's `fantastic` is the one its release archive holds (`cli.sh` leaves
+# Each arch's `fantastic` is the one its release archive holds (`release.sh` leaves
 # dist/fantastic-<triple>.tar.gz; CI keeps it as the release-<triple> artifact).
 # It is staged at dist/container/<arch>/fantastic, where the Containerfile copies
 # it from: the bytes the fantastic-app .deb carries, so the server and the app
-# run one build. Build the archives first (`cli.sh --target <triple>`).
+# run one build. Build the archives first (`release.sh --target <triple>`).
+# The arches are those of `targets.json`.
 #
 # Engine: $ENGINE (docker or podman) when set, else podman, else docker. Podman
 # builds in docker's image format, so the image keeps its HEALTHCHECK (OCI drops it).
 # Version: FANTASTIC_VERSION, else the last git tag (deb.sh's rule), baked into the
 # image's version label.
-set -eu
+. "$(dirname "$0")/common.sh"
 
-REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 ARCH=""
 TAGS=""
 PUSH=0
@@ -43,11 +43,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-case "$ARCH" in
-  amd64|arm64|all) ;;
-  "") echo "container.sh: --arch is required (amd64, arm64 or all)" >&2; usage; exit 2 ;;
-  *) echo "container.sh: --arch must be amd64, arm64 or all, got '$ARCH'" >&2; exit 2 ;;
-esac
+ARCHES="$(from_targets '.targets[].arch // empty')"
+[ -n "$ARCH" ] || { echo "container.sh: --arch is required (one of $(echo $ARCHES), or all)" >&2; usage; exit 2; }
+[ "$ARCH" = all ] || echo "$ARCHES" | grep -qx -- "$ARCH" \
+  || { echo "container.sh: --arch must be one of $(echo $ARCHES), or all, got '$ARCH'" >&2; exit 2; }
 if [ "$ARCH" = all ] && [ "$PUSH" != 1 ]; then
   echo "container.sh: --arch all builds a multi-arch manifest, which only --push can hold" >&2
   exit 2
@@ -73,13 +72,10 @@ if [ "$ARCH" = all ] && [ "$ENGINE" != docker ]; then
 fi
 
 # ── stage one arch's binary from its release archive ─────────────────────────
-stage() {  # amd64|arm64
-  case "$1" in
-    amd64) triple=x86_64-unknown-linux-musl ;;
-    arm64) triple=aarch64-unknown-linux-musl ;;
-  esac
+stage() {  # <arch>
+  triple="$(from_targets ".targets[] | select(.arch == \"$1\") | .target")"
   archive="$REPO/dist/fantastic-$triple.tar.gz"
-  [ -f "$archive" ] || { echo "container.sh: $archive is missing: run sh scripts/build/cli.sh --target $triple" >&2; exit 1; }
+  [ -f "$archive" ] || { echo "container.sh: $archive is missing: run sh scripts/build/release.sh --target $triple" >&2; exit 1; }
   mkdir -p "$REPO/dist/container/$1"
   tar -xzf "$archive" -C "$REPO/dist/container/$1" fantastic
   chmod 0755 "$REPO/dist/container/$1/fantastic"
@@ -97,7 +93,16 @@ tag_args() {
 
 cd "$REPO"
 case "$ARCH" in
-  amd64|arm64)
+  all)
+    PLATFORMS=""
+    for a in $ARCHES; do stage "$a"; PLATFORMS="${PLATFORMS:+$PLATFORMS,}linux/$a"; done
+    echo "container.sh: docker buildx $PLATFORMS -> $TAGS (version $VERSION)"
+    # shellcheck disable=SC2046
+    docker buildx build --platform "$PLATFORMS" --build-arg "FANTASTIC_VERSION=$VERSION" \
+      -f container/server/Containerfile $(tag_args) --push .
+    echo "container.sh: done -> $TAGS"
+    ;;
+  *)
     stage "$ARCH"
     FIRST=$(printf '%s' "$TAGS" | awk '{ print $1 }')
     echo "container.sh: $ENGINE build linux/$ARCH -> $TAGS (version $VERSION)"
@@ -108,14 +113,5 @@ case "$ARCH" in
       for t in $TAGS; do "$ENGINE" push "$t"; done
     fi
     echo "container.sh: done -> $FIRST"
-    ;;
-  all)
-    stage amd64
-    stage arm64
-    echo "container.sh: docker buildx linux/amd64,linux/arm64 -> $TAGS (version $VERSION)"
-    # shellcheck disable=SC2046
-    docker buildx build --platform linux/amd64,linux/arm64 --build-arg "FANTASTIC_VERSION=$VERSION" \
-      -f container/server/Containerfile $(tag_args) --push .
-    echo "container.sh: done -> $TAGS"
     ;;
 esac

@@ -16,7 +16,7 @@ Production runtime.
 | `./scripts/quality.sh`                       | 8 / 8 PASS (compile, fmt, clippy, test, deny, audit, machete, tree) |
 | Feature gates                                | `full` (default; `--no-default-features` leaves the subprocess bundles out) |
 | Cold start                                   | 30 / 30 / 88 ms (virgin / hydrate / boot-to-listening) |
-| Prebuilt binaries                            | 4 targets (macOS arm64+x86_64, Linux x86_64+aarch64) via [RELEASING.md](RELEASING.md) |
+| Prebuilt binaries                            | 4 targets (macOS arm64, Linux x86_64+aarch64, Windows x86_64) via [RELEASING.md](RELEASING.md) |
 
 ## Why Rust
 

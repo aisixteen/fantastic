@@ -407,6 +407,17 @@ fn parse_set(text: &str) -> PolicySet {
     })
 }
 
+/// `f`, an evaluation by Cedar, on a stack it can measure. Cedar refuses to evaluate with
+/// less than 100 KiB left ("recursion limit reached"), and on musl the main thread reports
+/// only the part of its stack in use so far as its whole stack: in a static Linux build every
+/// check made there failed. With less than [`STACK_LEFT`] reported, `f` runs on a new stack.
+fn evaluate<T>(f: impl FnOnce() -> T) -> T {
+    stacker::maybe_grow(STACK_LEFT, STACK_NEW, f)
+}
+
+const STACK_LEFT: usize = 256 * 1024;
+const STACK_NEW: usize = 2 * 1024 * 1024;
+
 /// The string `v` as a Cedar value.
 fn s(v: &str) -> RestrictedExpression {
     RestrictedExpression::new_string(v.to_string())
@@ -443,22 +454,27 @@ impl Cedar {
     /// The entity of `a` with `chain` (its ancestors, root-ward) as its parents:
     /// the closure the tree gives, written out.
     pub(crate) fn entity(&self, a: &Agent, chain: &[AgentId]) -> Option<Entity> {
-        let mut attrs: HashMap<String, RestrictedExpression> = HashMap::with_capacity(3);
-        attrs.insert("id".to_string(), s(a.id.as_str()));
-        attrs.insert(
-            "bundle".to_string(),
-            s(a.handler_module.as_deref().unwrap_or("")),
-        );
-        if let Some(p) = &a.parent_id {
+        evaluate(|| {
+            let mut attrs: HashMap<String, RestrictedExpression> = HashMap::with_capacity(3);
+            attrs.insert("id".to_string(), s(a.id.as_str()));
             attrs.insert(
-                "parent".to_string(),
-                RestrictedExpression::new_entity_uid(self.uid(p.as_str())),
+                "bundle".to_string(),
+                s(a.handler_module.as_deref().unwrap_or("")),
             );
-        }
-        let parents: HashSet<EntityUid> = chain.iter().map(|id| self.uid(id.as_str())).collect();
-        Entity::new(self.uid(a.id.as_str()), attrs, parents)
-            .map_err(|e| crate::elog!("  [kernel] agent {} is no grant entity: {e}", a.id.as_str()))
-            .ok()
+            if let Some(p) = &a.parent_id {
+                attrs.insert(
+                    "parent".to_string(),
+                    RestrictedExpression::new_entity_uid(self.uid(p.as_str())),
+                );
+            }
+            let parents: HashSet<EntityUid> =
+                chain.iter().map(|id| self.uid(id.as_str())).collect();
+            Entity::new(self.uid(a.id.as_str()), attrs, parents)
+                .map_err(|e| {
+                    crate::elog!("  [kernel] agent {} is no grant entity: {e}", a.id.as_str())
+                })
+                .ok()
+        })
     }
 
     /// `principal`'s sets, built from `can`; `None` when it holds no line (its
@@ -513,29 +529,31 @@ impl Cedar {
         act: &Act,
         resource: &AgentId,
     ) -> bool {
-        let (i, ctx) = match act {
-            Act::Call(v) => (0, Context::from_pairs([("verb".to_string(), s(v))])),
-            Act::Update(f) => (1, Context::from_pairs([("field".to_string(), s(f))])),
-            Act::Create { bundle, new_id } => (
-                2,
-                Context::from_pairs([
-                    ("bundle".to_string(), s(bundle)),
-                    ("new_id".to_string(), s(new_id)),
-                ]),
-            ),
-            Act::Delete => (3, Ok(Context::empty())),
-        };
-        let Ok(ctx) = ctx else { return false };
-        let Ok(req) = Request::new(
-            self.uid(principal.as_str()),
-            self.actions[i].clone(),
-            self.uid(resource.as_str()),
-            ctx,
-            None,
-        ) else {
-            return false;
-        };
-        self.authorizer.is_authorized(&req, ps, es).decision() == Decision::Allow
+        evaluate(|| {
+            let (i, ctx) = match act {
+                Act::Call(v) => (0, Context::from_pairs([("verb".to_string(), s(v))])),
+                Act::Update(f) => (1, Context::from_pairs([("field".to_string(), s(f))])),
+                Act::Create { bundle, new_id } => (
+                    2,
+                    Context::from_pairs([
+                        ("bundle".to_string(), s(bundle)),
+                        ("new_id".to_string(), s(new_id)),
+                    ]),
+                ),
+                Act::Delete => (3, Ok(Context::empty())),
+            };
+            let Ok(ctx) = ctx else { return false };
+            let Ok(req) = Request::new(
+                self.uid(principal.as_str()),
+                self.actions[i].clone(),
+                self.uid(resource.as_str()),
+                ctx,
+                None,
+            ) else {
+                return false;
+            };
+            self.authorizer.is_authorized(&req, ps, es).decision() == Decision::Allow
+        })
     }
 
     /// The indices of the `create` lines in `sets` whose target's tree holds
@@ -551,48 +569,52 @@ impl Cedar {
         resource: &AgentId,
         new_id: &str,
     ) -> Vec<usize> {
-        let Some(ps) = &sets.who else {
-            return Vec::new();
-        };
-        let Ok(ctx) = Context::from_pairs([("new_id".to_string(), s(new_id))]) else {
-            return Vec::new();
-        };
-        let Ok(req) = Request::new(
-            self.uid(principal.as_str()),
-            self.actions[2].clone(),
-            self.uid(resource.as_str()),
-            ctx,
-            None,
-        ) else {
-            return Vec::new();
-        };
-        let r = self.authorizer.is_authorized(&req, ps, es);
-        let mut out: Vec<usize> = r
-            .diagnostics()
-            .reason()
-            .filter_map(|id| AsRef::<str>::as_ref(id).parse().ok())
-            .collect();
-        out.sort_unstable();
-        out
+        evaluate(|| {
+            let Some(ps) = &sets.who else {
+                return Vec::new();
+            };
+            let Ok(ctx) = Context::from_pairs([("new_id".to_string(), s(new_id))]) else {
+                return Vec::new();
+            };
+            let Ok(req) = Request::new(
+                self.uid(principal.as_str()),
+                self.actions[2].clone(),
+                self.uid(resource.as_str()),
+                ctx,
+                None,
+            ) else {
+                return Vec::new();
+            };
+            let r = self.authorizer.is_authorized(&req, ps, es);
+            let mut out: Vec<usize> = r
+                .diagnostics()
+                .reason()
+                .filter_map(|id| AsRef::<str>::as_ref(id).parse().ok())
+                .collect();
+            out.sort_unstable();
+            out
+        })
     }
 
     /// Is `resource` in `anc`'s tree (`anc` itself included)? `es` holds the
     /// resource's entity; `anc` needs none (a remote or missing ancestor is
     /// still named in the resource's parents).
     pub(crate) fn within(&self, es: &Entities, resource: &AgentId, anc: &AgentId) -> bool {
-        let Ok(req) = Request::new(
-            self.uid(anc.as_str()),
-            self.actions[3].clone(),
-            self.uid(resource.as_str()),
-            Context::empty(),
-            None,
-        ) else {
-            return false;
-        };
-        self.authorizer
-            .is_authorized(&req, &self.tree, es)
-            .decision()
-            == Decision::Allow
+        evaluate(|| {
+            let Ok(req) = Request::new(
+                self.uid(anc.as_str()),
+                self.actions[3].clone(),
+                self.uid(resource.as_str()),
+                Context::empty(),
+                None,
+            ) else {
+                return false;
+            };
+            self.authorizer
+                .is_authorized(&req, &self.tree, es)
+                .decision()
+                == Decision::Allow
+        })
     }
 
     /// Does `ps` allow `principal` every value of `slot` on `resource`? For the verb
@@ -607,25 +629,27 @@ impl Cedar {
         slot: Slot,
         resource: &AgentId,
     ) -> bool {
-        if slot == Slot::Field {
-            return self.decide(ps, es, principal, &Act::Update("*".to_string()), resource);
-        }
-        let verb = RestrictedExpression::new_unknown("verb");
-        let Ok(ctx) = Context::from_pairs([("verb".to_string(), verb)]) else {
-            return false;
-        };
-        let Ok(req) = Request::new(
-            self.uid(principal.as_str()),
-            self.actions[0].clone(),
-            self.uid(resource.as_str()),
-            ctx,
-            None,
-        ) else {
-            return false;
-        };
-        self.authorizer
-            .is_authorized_partial(&req, ps, es)
-            .decision()
-            == Some(Decision::Allow)
+        evaluate(|| {
+            if slot == Slot::Field {
+                return self.decide(ps, es, principal, &Act::Update("*".to_string()), resource);
+            }
+            let verb = RestrictedExpression::new_unknown("verb");
+            let Ok(ctx) = Context::from_pairs([("verb".to_string(), verb)]) else {
+                return false;
+            };
+            let Ok(req) = Request::new(
+                self.uid(principal.as_str()),
+                self.actions[0].clone(),
+                self.uid(resource.as_str()),
+                ctx,
+                None,
+            ) else {
+                return false;
+            };
+            self.authorizer
+                .is_authorized_partial(&req, ps, es)
+                .decision()
+                == Some(Decision::Allow)
+        })
     }
 }

@@ -1440,6 +1440,7 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
+ "stacker",
  "thiserror 2.0.18",
  "tokio",
  "unsafe-libyaml",

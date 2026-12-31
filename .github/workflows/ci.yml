@@ -129,9 +129,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, arch: amd64, target: x86_64-unknown-linux-musl }
-          - { os: ubuntu-24.04-arm, arch: arm64, target: aarch64-unknown-linux-musl }
+        include: ${{ fromJSON(needs.binaries.outputs.containers) }} # scripts/build/targets.json
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:

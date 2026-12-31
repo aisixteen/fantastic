@@ -401,7 +401,7 @@ async fn state_of<G: Guest>(vm: &G, sys: &Sys, agent: &str) -> Res<Value> {
     Ok(r)
 }
 
-/// Watch `src` over the system canvas's /user/ws, run `act` (a guest action), and return
+/// Watch `src` over the system canvas's /canvas_ws/ws, run `act` (a guest action), and return
 /// the first `event` payload from `src` that `matches` accepts.
 ///
 /// # Errors
@@ -417,9 +417,15 @@ where
     A: Future<Output = Res<()>>,
     M: Fn(&Value) -> bool,
 {
-    let mut ws = ws_connect(sys_port, "/user/ws", SYSTEM_FORWARD, None, None)
-        .await
-        .map_err(|e| fail!("watch {src}: {e}"))?;
+    let mut ws = ws_connect(
+        sys_port,
+        super::kclient::PAGE_WS,
+        SYSTEM_FORWARD,
+        None,
+        None,
+    )
+    .await
+    .map_err(|e| fail!("watch {src}: {e}"))?;
     ws.send(Message::Text(
         json!({"type": "watch", "src": src}).to_string(),
     ))
