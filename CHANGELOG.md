@@ -5,6 +5,20 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- A picture in the first message of a chat reaches a model that sees pictures. On a busy
+  machine the message could go out before the chat had noted what its model can do.
+- AI chats set themselves up in their own conversation (#1474), on the page and in the terminal UI. The new record field `setup_aibackend_id` names the backend that does it: a script, the new bundle `setup_backend.tools`, shared by every chat that names it. A new installation has a chat `lead` that begins this way.
+  - It begins by itself while the chat has no `provider_id`, and when the new verb `setup` is called on the chat. The chat's provider, model and history stay; when the setup is over, the model goes on.
+  - It asks for the provider, the address, the key, the model and the settings, one question at a time, and offers what the installation and the server have: every provider bundle its rights name, by its own record's fields, and the models the server lists. Nothing is made before `Apply`; then it sends the model one very short request, or says what failed and offers the step to change.
+  - The button `setup` under the chat, or `/setup` typed in it, brings the setup back: it says that the chat is already set up and offers to go back or to change one part. It starts from what there is, whoever made it. After a failure the old values can be put back. A restart goes on at the same question.
+  - Providers that are there already are offered first: the chat is put on one, and nothing is made. One that other chats run on is never removed, and the summary names them.
+  - A chat given its provider from outside is not asked anything; a setup that was asking ends at the next message.
+  - A key is never typed into the chat: it shows a command that reads the key hidden and saves it in the key store.
+  - Or a coding agent of yours does it: the chat shows a text with an address on this computer. The address is the new agent `web/rest` (`web_rest.tools`, now part of the program); it may only make providers under the setup backend, and nothing with keys.
+  - An existing installation keeps its tree: nothing is added to it.
+- AI chats (#1475): one line under the conversation, on the page and in the terminal UI, names the AI backend and the model and shows the context in use of its limit, the tokens used since the chat began, and the share of the input its backend's cache served. What a backend does not report is left out. A chat's `reflect` and `context_status` carry `backend`, `context_status` also `model`.
+- AI backends (#1476): `models` of the OpenAI-form, Responses, Ollama and vLLM backends asks the server for its list. A provider's `reflect` shows every request setting its record holds.
+- Terminal views: a block of one or two rows is drawn without a frame.
 - Canvas page (#1460 to #1468): each kind of agent has a view of its own, in place of its bare name. All read again when the agent changes or the page's socket is back.
   - A file agent: its folder, the paths it allows, whether it only reads, its entries. A folder opens in place, a file on the page.
   - A model provider, one view for the six backends: its address or command, its models, its settings, the store and the name of its key (never the key), and what is missing when it is not configured.

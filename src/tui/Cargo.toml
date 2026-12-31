@@ -83,6 +83,7 @@ getrandom = "0.2"
 fantastic-canvas-page = { path = "bundles/fantastic-canvas-page" }
 # THE BROWSER VIEW: the kernel's HTTP host, and the socket leg built HERE.
 fantastic-web = { path = "../lib/rust/crates/bundles/fantastic-web" }
+fantastic-web-rest = { path = "../lib/rust/crates/bundles/fantastic-web-rest" }
 # THE HOST'S CALL SURFACE (#932): `Host` and its continuations (`cps`), the kernel's wire types.
 fantastic-host = { path = "crates/fantastic-host" }
 # The terminal pane's screen: a real vt100 emulator, so a full-screen CLI
@@ -103,6 +104,7 @@ fantastic-ai = { path = "../lib/rust/crates/fantastic-ai" }
 fantastic-ratatui = { path = "../lib/rust/crates/fantastic-ratatui" }
 fantastic-vllm-backend = { path = "../lib/rust/crates/bundles/fantastic-vllm-backend", optional = true }
 fantastic-ollama-backend = { path = "../lib/rust/crates/bundles/fantastic-ollama-backend", optional = true }
+fantastic-setup-backend = { path = "../lib/rust/crates/bundles/fantastic-setup-backend", optional = true }
 fantastic-stdio-backend = { path = "../lib/rust/crates/bundles/fantastic-stdio-backend", optional = true }
 fantastic-openai-backend = { path = "../lib/rust/crates/bundles/fantastic-openai-backend", optional = true }
 fantastic-anthropic-backend = { path = "../lib/rust/crates/bundles/fantastic-anthropic-backend", optional = true }
@@ -130,7 +132,7 @@ windows-sys = { version = "0.61", features = [
 [features]
 # The base binary reaches any model: the four AI backends are linked by default.
 # Each stays a feature, so an embedder can build lean with --no-default-features.
-default = ["vllm", "anthropic", "ollama", "openai", "responses", "stdio"]
+default = ["vllm", "anthropic", "ollama", "openai", "responses", "stdio", "setup"]
 # Links the OpenAI Responses backend (`responses_backend.tools`): `endpoint` (the
 # full …/v1/responses URL) and `model` are its record's — no default; its key is a
 # credential-store ref (required).
@@ -144,6 +146,9 @@ ollama = ["dep:fantastic-ollama-backend"]
 # stdout; its record names the program, so only the person's legs hold a create line on it
 # (the blueprint).
 stdio = ["dep:fantastic-stdio-backend"]
+# Links the setup script (`setup_backend.tools`): a provider that is no model, for the chat
+# that sets up another chat (the blueprint's `setup`).
+setup = ["dep:fantastic-setup-backend"]
 # Links the OpenAI-compatible backend (`openai_backend.tools`): llama.cpp and other /chat/completions servers, raw text.
 openai = ["dep:fantastic-openai-backend"]
 # Links the Anthropic Messages backend (`anthropic_backend.tools`).

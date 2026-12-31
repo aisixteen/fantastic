@@ -41,7 +41,7 @@ pub fn reflect_base(
     sentence: &str,
     model_window: i64,
 ) -> Map<String, Value> {
-    let meta = agent_meta(agent_id, kernel);
+    let meta = crate::helpers::record_meta(agent_id, kernel);
     let mut out = Map::new();
     out.insert("id".to_string(), json!(agent_id.as_str()));
     out.insert("sentence".to_string(), json!(sentence));
@@ -952,6 +952,18 @@ pub(crate) async fn context_status(
     .await;
 }
 
+/// The kind of the provider the record `meta` names, for a view's line: its bundle's name
+/// (`openai_backend`); `null` with no provider, or one this kernel does not hold.
+pub(crate) fn backend_of(meta: &Map<String, Value>, kernel: &Kernel) -> Value {
+    meta.get(crate::remote_provider::PROVIDER_FIELD)
+        .and_then(Value::as_str)
+        .and_then(|id| kernel.resolve_target(id))
+        .and_then(|a| a.record().handler_module.clone())
+        .map_or(Value::Null, |m| {
+            json!(m.strip_suffix(".tools").unwrap_or(&m))
+        })
+}
+
 /// The `context_status` reply, the reaction read.
 fn status_of_context(
     agent_id: &AgentId,
@@ -959,7 +971,8 @@ fn status_of_context(
     model_window: i64,
     reaction: Option<Value>,
 ) -> Value {
-    let meta = agent_meta(agent_id, kernel);
+    // the chat's own AI, also while its setup answers
+    let meta = crate::helpers::record_meta(agent_id, kernel);
     let state = state_for(kernel, agent_id);
     let last_projection = state
         .projection
@@ -977,6 +990,8 @@ fn status_of_context(
     let calib = state.calib.lock().expect("calib poisoned").unwrap_or(1.0);
     let reported = *state.reported.lock().expect("reported poisoned");
     json!({
+        "backend": backend_of(&meta, kernel),
+        "model": meta.get("model").cloned().unwrap_or(Value::Null),
         "context_window": resolve_context_window(&meta, model_window),
         "output_reserve": output_reserve(&meta),
         "budget": agent_budget(&meta, model_window),
@@ -1105,11 +1120,17 @@ pub async fn send(
         answers: None,
     };
     let images = args.images.clone();
-    match re {
-        None => a.accept(images).await,
-        Some(re) => {
-            crate::asked::known(agent_id, kernel, move || a.answer(re, images)).await;
+    let (k, me) = (Arc::clone(kernel), agent_id.clone());
+    let take = move |a: Accepting| async move {
+        match re {
+            None => a.accept(images).await,
+            Some(re) => crate::asked::known(&me, &k, move || a.answer(re, images)).await,
         }
+    };
+    if asked_by_itself(agent_id) {
+        take(a).await;
+    } else {
+        crate::setup::before_message(agent_id, kernel, re.is_some(), a, take).await;
     }
     Ok(Value::Null)
 }
@@ -1396,30 +1417,43 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
                 }
                 // the questions it asked the person and holds open (#1260)
                 let (k4, me4) = (Arc::clone(&k3), me3.clone());
-                crate::asked::restore(&me3, &k3, settle, move |settle, asked| async move {
-                    if let Err(e) = asked {
+                crate::setup::restore(&me3, &k3, settle, move |settle, read| async move {
+                    if let Err(e) = read {
                         return boot_refused(&k4, &me4, settle, e).await;
                     }
-                    // WORK THE RESTART CUT (#726) goes on: what the previous process left
-                    // in flight is a dead letter now, and this agent is told, once.
-                    let told = crate::route::cut_notice(&k4, &me4, &k4.take_cut(&me4), left);
-                    let (k5, me5) = (Arc::clone(&k4), me4.clone());
-                    let go_on = move || async move {
-                        crate::life::set_paused(&k5, &me5, paused);
-                        crate::life::set_booting(&k5, &me5, false);
-                        crate::life::wake(&k5, &me5);
-                        crate::asked::now_known(&me5, &k5).await;
-                        settle.reply(Value::Null);
-                    };
-                    // THE NOTICE IS STORED BEFORE THE AGENT WAKES: one pass reads it with the
-                    // unread messages it speaks of. No arrival carries it: the agent's own id
-                    // is its client.
-                    match told {
-                        Some(text) => {
-                            crate::life::notice_then(&k4, &me4, &text, me4.as_str(), go_on).await;
+                    let (k3, me3) = (Arc::clone(&k4), me4.clone());
+                    crate::asked::restore(&me3, &k3, settle, move |settle, asked| async move {
+                        if let Err(e) = asked {
+                            return boot_refused(&k4, &me4, settle, e).await;
                         }
-                        None => go_on().await,
-                    }
+                        // WORK THE RESTART CUT (#726) goes on: what the previous process left
+                        // in flight is a dead letter now, and this agent is told, once.
+                        let told = crate::route::cut_notice(&k4, &me4, &k4.take_cut(&me4), left);
+                        let (k5, me5) = (Arc::clone(&k4), me4.clone());
+                        let go_on = move || async move {
+                            crate::life::set_paused(&k5, &me5, paused);
+                            crate::life::set_booting(&k5, &me5, false);
+                            crate::life::wake(&k5, &me5);
+                            // a chat with no provider speaks first: its setup begins (#1474)
+                            let (k6, me6) = (Arc::clone(&k5), me5.clone());
+                            crate::setup::if_bare(&me5, &k5, settle, move |settle| async move {
+                                crate::asked::now_known(&me6, &k6).await;
+                                settle.reply(Value::Null);
+                            })
+                            .await;
+                        };
+                        // THE NOTICE IS STORED BEFORE THE AGENT WAKES: one pass reads it with the
+                        // unread messages it speaks of. No arrival carries it: the agent's own id
+                        // is its client.
+                        match told {
+                            Some(text) => {
+                                crate::life::notice_then(&k4, &me4, &text, me4.as_str(), go_on)
+                                    .await;
+                            }
+                            None => go_on().await,
+                        }
+                    })
+                    .await;
                 })
                 .await;
             })
@@ -1786,6 +1820,11 @@ where
         }
         Call::Resume(a) => {
             crate::pause::resume(agent_id, a.note, kernel, crate::steps::deferred(kernel)).await;
+            Value::Null
+        }
+        // its setup backend answers from here on, in this conversation (#1474)
+        Call::Setup(_) => {
+            crate::setup::setup(agent_id, kernel, crate::steps::deferred(kernel)).await;
             Value::Null
         }
     };

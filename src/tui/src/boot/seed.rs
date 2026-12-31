@@ -742,6 +742,7 @@ mod tests {
                 "memory",
                 "page_credentials",
                 "programs",
+                "setup",
                 "sidebar",
                 "skin",
                 "store",

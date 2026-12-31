@@ -58,6 +58,10 @@ pub const TREE_CELL: (&str, (i64, i64, i64, i64)) = ("tree", (0, 0, 360, 860));
 pub const FOLDER: &str = "agents/canvas_root";
 /// The blueprint's garage: a nested canvas on the main canvas.
 pub const GARAGE: &str = "canvas_garage";
+/// The cells the blueprint places on the main canvas: the garage and the AI chat.
+pub const SHIPPED: [&str; 2] = [GARAGE, LEAD];
+/// The AI chat of a new installation.
+pub const LEAD: &str = "lead";
 /// The canvas's seeded AI ([`Rig::init_with_chat`]).
 pub const AI: &str = "canvas_ai";
 /// A panel's bundle program helper, in the repo: copied into every seeded panel bundle.
@@ -844,14 +848,18 @@ impl Rig {
         tree: bool,
     ) -> crate::Result<()> {
         self.start().await?;
-        self.hide_garage().await?;
+        self.hide_shipped().await?;
         let trees = self.tree_cells();
         let mut cells = cells.to_vec();
         if tree && trees.is_empty() {
             let (x, y, w, h) = TREE_CELL.1;
             cells.insert(0, json!({"id": TREE_CELL.0, "handler_module": TREE_MODULE, "x": x, "y": y, "w": w, "h": h}));
         }
-        let closing = if tree { Vec::new() } else { trees };
+        let mut closing = if tree { Vec::new() } else { trees };
+        // the canvas with lists is an installation from before the free canvas: it has no `lead`
+        if self.lists {
+            closing.push(LEAD.to_string());
+        }
         if self.lists || !cells.is_empty() || !host_agents.is_empty() || !closing.is_empty() {
             self.stop().await;
             if self.lists {
@@ -942,11 +950,11 @@ impl Rig {
     /// # Errors
     /// Chrome failed, or the frames never showed (the page's DOM and errors are kept).
     pub async fn touch(&mut self) -> crate::Result<()> {
-        // a hidden garage draws no frame ([`Rig::hide_garage`])
+        // a hidden cell draws no frame ([`Rig::hide_shipped`])
         let children = self
             .children(CANVAS)
             .iter()
-            .filter(|c| c["id"] != GARAGE)
+            .filter(|c| !SHIPPED.iter().any(|id| c["id"] == *id))
             .count();
         // the page's own default with lists (fit, no view remembered) draws the first agent alone
         let want = if self.view.is_none() && self.lists {
@@ -1380,21 +1388,24 @@ impl Rig {
         Ok(())
     }
 
-    /// Hide the blueprint's garage (a nested canvas, a cell of the main canvas): the
-    /// canvas's own `hide`, as the frame's control makes it, so a test's cells are the
-    /// only frames it counts. Its state is the canvas's, kept across boots.
+    /// Hide the blueprint's own cells of the main canvas ([`SHIPPED`]): the canvas's own
+    /// `hide`, as the frame's control makes it, so a test's cells are the only frames it
+    /// counts. Their state is the canvas's, kept across boots.
     ///
     /// # Errors
     /// The hide was refused.
-    pub async fn hide_garage(&self) -> crate::Result<()> {
-        if !self.children(CANVAS).iter().any(|c| c["id"] == GARAGE) {
-            return Ok(());
-        }
-        let r = self
-            .page_call(CANVAS, CANVAS, json!({"type": "hide", "id": GARAGE}))
-            .await?;
-        if r.get("error").is_some() {
-            return Err(format!("{CANVAS} hide {GARAGE}: {r}").into());
+    pub async fn hide_shipped(&self) -> crate::Result<()> {
+        let there = self.children(CANVAS);
+        for id in SHIPPED {
+            if !there.iter().any(|c| c["id"] == id) {
+                continue;
+            }
+            let r = self
+                .page_call(CANVAS, CANVAS, json!({"type": "hide", "id": id}))
+                .await?;
+            if r.get("error").is_some() {
+                return Err(format!("{CANVAS} hide {id}: {r}").into());
+            }
         }
         Ok(())
     }

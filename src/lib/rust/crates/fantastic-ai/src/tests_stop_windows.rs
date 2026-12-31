@@ -1013,6 +1013,8 @@ async fn booting_with_a_question(
     a: &AgentId,
     holds: &Holds,
 ) -> (i64, Arc<Held>, tokio::task::JoinHandle<Value>) {
+    // the boot of its creation is over: it would tell the state made below that all is read
+    op(kernel, a, json!({"type": "inquiries"})).await;
     let ask = json!({"type": "inquiry", "text": "which?", "reply_client_id": "c1"});
     let q = fantastic_kernel::test_support::as_agent(a.clone(), op(kernel, a, ask)).await;
     let re = q["re"].as_i64().expect("the question's re");

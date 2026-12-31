@@ -69,6 +69,25 @@ pub(crate) async fn read_model_at(
     endpoint: &str,
     key: &dyn KeySource,
 ) -> Result<String, (&'static str, String)> {
+    let (url, body) = tags(endpoint, key).await?;
+    served_model(&body, &url).map_err(|e| (BAD_ARG, e))
+}
+
+/// The names of every model the server at `endpoint` has.
+///
+/// # Errors
+/// The refusal text: unreachable, a non-200 answer, or no model list.
+pub async fn models(endpoint: &str, key: &dyn KeySource) -> Result<Vec<String>, String> {
+    let (url, body) = tags(endpoint, key).await.map_err(|(_, e)| e)?;
+    fantastic_ai::remote_provider::listed_in(&body, "models", "name")
+        .ok_or_else(|| crate::REFUSALS.render("not_a_model_list", &[("url", &url)]))
+}
+
+/// The server's `/api/tags`: its URL and its body, or the refusal's reason and text.
+async fn tags(
+    endpoint: &str,
+    key: &dyn KeySource,
+) -> Result<(String, String), (&'static str, String)> {
     let url = format!("{}/api/tags", endpoint.trim_end_matches('/'));
     let secret = key
         .key(endpoint)
@@ -99,7 +118,7 @@ pub(crate) async fn read_model_at(
         .text()
         .await
         .map_err(|_| (TRANSPORT_ERROR, unreachable()))?;
-    served_model(&body, &url).map_err(|e| (BAD_ARG, e))
+    Ok((url, body))
 }
 
 /// Read an absent `model` from the server with `key` (read for the record's endpoint

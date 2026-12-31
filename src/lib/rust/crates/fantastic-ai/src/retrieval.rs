@@ -635,6 +635,7 @@ async fn new_thread(
         kernel,
         (why, settle),
         move |(why, settle), head| async move {
+            let setup = crate::setup::cleared(&me, &k);
             let (members, paused): (Vec<i64>, _) = match head {
                 Ok(h) => (
                     h.iter()
@@ -679,7 +680,7 @@ async fn new_thread(
                 ),
             });
             let (me2, k2) = (me.clone(), Arc::clone(&k));
-            let rows: Vec<Value> = std::iter::once(row).chain(paused).collect();
+            let rows: Vec<Value> = std::iter::once(row).chain(paused).chain(setup.clone()).collect();
             crate::steps::append(&me, &k, &rows, settle, move |settle, r| async move {
                 if let Err(e) = r {
                     crate::life::wake(&k2, &me2);
@@ -715,6 +716,7 @@ async fn new_thread(
                         *st.folds_since.lock().expect("folds_since poisoned") = 0;
                         *st.recall_due.lock().expect("recall_due poisoned") = false;
                         *st.view_source.lock().expect("view_source poisoned") = None;
+                        crate::setup::again(&me3, &k3, setup).await;
                         settle.with(Ok::<_, crate::memory::MemoryStoreError>(
                             json!({"cleared": rid, "rows": members.len()}),
                         ));

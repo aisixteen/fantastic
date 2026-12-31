@@ -1,0 +1,11 @@
+@@ record.SetupRecord
+The fields a setup_backend record carries.
+
+@@ record.SetupRecord.credential_store_id
+The credential store that holds the keys of the providers it makes.
+
+@@ record.SetupRecord.web_rest_id
+The address leg another AI agent does the setup through (a web_rest agent). Left out, that way is not offered.
+
+@@ record.SetupRecord.memory_store_id
+The memory store agent that keeps this agent's settings.

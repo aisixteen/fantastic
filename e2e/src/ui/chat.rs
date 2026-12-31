@@ -214,6 +214,16 @@ impl<'p> Chat<'p> {
         Ok(if v.is_null() { json!({}) } else { v })
     }
 
+    /// The line under the conversation: `{backend, model, context, tokens, cache}`, each part's text
+    /// (absent when it is not shown).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn about(&self) -> crate::Result<Value> {
+        let v = self.read("about", "Object.fromEntries(['backend', 'model', 'context', 'tokens', 'cache'].flatMap(p => P(p).map(n => [p, T(n)])))").await?;
+        Ok(if v.is_null() { json!({}) } else { v })
+    }
+
     /// The header state's phase and reason (`""` when it has none).
     ///
     /// # Errors
@@ -490,6 +500,15 @@ impl<'p> Chat<'p> {
             );
         }
         self.ui.page().click_at(x, y).await
+    }
+
+    /// Answer the open question in words of one's own: type `text` into its field, press its button.
+    ///
+    /// # Errors
+    /// No question is open, or its field or button is covered.
+    pub async fn answer_own(&self, text: &str) -> crate::Result<()> {
+        self.part("inquiry-text")?.type_text(text).await?;
+        self.part("inquiry-answer")?.click().await
     }
 
     /// The line of a correction the kernel wrote (its `report`): `{open, line, text, own}`, its text as far as it

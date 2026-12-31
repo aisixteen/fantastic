@@ -195,6 +195,35 @@ test("the head total follows the newest row that carries it and shows nothing wh
   assert.equal(api.runningCost(m), "$0.050");
 });
 
+// THE LINE UNDER THE CONVERSATION: what the chat runs on, how full its context is, what it used
+const counted = (id, window, total) => ({ id, role: "assistant", head: "x", attributes: { window, used: { running: { total } } } });
+const line = (m) => api.aboutParts(m).map((p) => [p.part, p.text]);
+
+test("the line names the backend, the model, the context, the tokens and the cache hit", () => {
+  const m = api.cmNew("c");
+  assert.deepEqual(line(m), [], "nothing known, nothing shown");
+  m.about = { backend: "openai_backend", model: "big-1", window: 131072 };
+  assert.deepEqual(line(m), [["backend", "openai"], ["model", "big-1"]]);
+  api.cmSeen(m, [counted(5, { prompt: 1000, cache_read: 9000, cache_write: 200 }, { prompt: 5000, completion: 2000, cache_read: 45000, cache_write: 0 })], () => null);
+  assert.deepEqual(line(m), [["backend", "openai"], ["model", "big-1"], ["context", "context 10k of 131k"], ["tokens", "52k tokens"], ["cache", "cache 90%"]]);
+  api.cmSeen(m, [counted(4, { prompt: 1 }, { prompt: 1, completion: 1 })], () => null);
+  assert.equal(line(m)[3][1], "52k tokens", "an older row read later does not move it back");
+});
+
+test("a backend that does not say what its cache served shows no hit; a fork's copied rows are its parent's", () => {
+  const m = api.cmNew("c");
+  api.cmSeen(m, [counted(5, { prompt: 900 }, { prompt: 900, completion: 99 })], () => null);
+  assert.deepEqual(line(m), [["context", "context 900"], ["tokens", "999 tokens"]]);
+  const f = api.cmNew("c"), r = counted(5, { prompt: 900 }, { prompt: 900, completion: 99 });
+  r.attributes.source = "lead";
+  api.cmSeen(f, [r], () => null, "fork");
+  assert.deepEqual(line(f), []);
+});
+
+test("counts are read in thousands and millions", () => {
+  assert.deepEqual([0, 999, 1000, 1234, 41233, 999499, 999500, 1250000, 32000000].map(api.countText), ["0", "999", "1k", "1.2k", "41k", "999k", "1M", "1.3M", "32M"]);
+});
+
 test("a fork's head total is its own: the rows it was copied carry its parent's (#1321)", () => {
   const by = (source, r) => { r.attributes.source = source; return r; };
   const m = api.cmNew("web_a");

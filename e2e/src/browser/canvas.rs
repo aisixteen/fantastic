@@ -353,6 +353,11 @@ pub fn tree_cells(cwd: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Whether `agent` is one of the blueprint's own cells ([`super::rig::SHIPPED`]), no cell of the scenario.
+fn shipped(agent: &Value) -> bool {
+    super::rig::SHIPPED.iter().any(|id| agent["id"] == *id)
+}
+
 /// The scenario's cells: the main canvas's children but the tree cell and a nested canvas.
 #[must_use]
 pub fn members(cwd: &Path) -> Vec<Value> {
@@ -361,6 +366,7 @@ pub fn members(cwd: &Path) -> Vec<Value> {
         .filter(|m| {
             ![TREE_MODULE, CANVAS_MODULE].contains(&m["handler_module"].as_str().unwrap_or(""))
         })
+        .filter(|m| !shipped(m))
         .collect()
 }
 
@@ -1232,6 +1238,7 @@ async fn checks(
             .filter(|c| {
                 ![TREE_MODULE, CANVAS_MODULE].contains(&c["handler_module"].as_str().unwrap_or(""))
             })
+            .filter(|c| !shipped(c))
             .filter_map(|c| c["id"].as_str().map(str::to_string))
             .collect();
         let mut seen = std::collections::HashSet::new();
@@ -1311,24 +1318,20 @@ pub async fn run_all(sc: &Value, tmp: &Path) -> crate::Result<bool> {
             .await?;
         // the scenario places, drags and closes cells on the free canvas
         Ui::new(&page).canvas().free().await?;
-        // the blueprint's garage is a cell of the main canvas: hidden, as the frame's own
-        // control hides it, so the runs' clicks land on the bare canvas (`Rig::hide_garage`)
-        let hid = page_call(
-            host.port,
-            CANVAS,
-            CANVAS,
-            json!({"type": "hide", "id": super::rig::GARAGE}),
-            30.0,
-        )
-        .await?;
-        if hid.get("error").is_some() {
-            return Err(format!("{CANVAS} hide {}: {hid}", super::rig::GARAGE).into());
+        // the blueprint's own cells of the main canvas are hidden, as the frame's own control
+        // hides them, so the runs' clicks land on the bare canvas (`Rig::hide_shipped`)
+        for id in super::rig::SHIPPED {
+            let hide = json!({"type": "hide", "id": id});
+            let hid = page_call(host.port, CANVAS, CANVAS, hide, 30.0).await?;
+            if hid.get("error").is_some() {
+                return Err(format!("{CANVAS} hide {id}: {hid}").into());
+            }
+            Ui::new(&page)
+                .expect(&format!("{id} hidden"), 10.0, || async {
+                    Ok(!Ui::new(&page).cell(id).present().await?)
+                })
+                .await?;
         }
-        Ui::new(&page)
-            .expect("the garage hidden", 10.0, || async {
-                Ok(!Ui::new(&page).cell(super::rig::GARAGE).present().await?)
-            })
-            .await?;
         let mut state = State::default();
         for run in sc["runs"].as_array().into_iter().flatten() {
             let bad = step(run, &page, &mut host, &cwd, &url, &mut state).await?;

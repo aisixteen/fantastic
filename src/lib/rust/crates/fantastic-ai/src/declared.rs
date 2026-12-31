@@ -90,6 +90,11 @@ pub struct Resume {
     pub note: Option<String>,
 }
 
+/// Set this chat up in its own conversation: the setup backend its record names (`setup_aibackend_id`) answers from here on, reads what the chat runs on and asks what to change; the chat's own model answers again once it is done. A reply being written is stopped. Returns {setup, backend}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Setup {}
+
 /// A view of this agent's conversation exactly as it HOLDS it in memory: its head, read from the store when it holds none yet. OLDEST FIRST: a page starts at the oldest row, and `next` is the cursor for `after` (newer rows). For the newest rows ask `history`. Returns {rows, next, total}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -379,6 +384,7 @@ pub mod chat {
         "stop" => Stop,
         "pause" => Pause,
         "resume" => Resume,
+        "setup" => Setup,
         "rows" => Rows,
         "inquiry" => Inquiry,
         "history" => History,

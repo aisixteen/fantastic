@@ -1229,6 +1229,22 @@ test("the head shows the running total of the newest priced row, and an assistan
   m.unmount();
 });
 
+test("the line under the conversation says what the chat runs on, and follows its record and its answers", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  const says = { id: "lead", display_name: "Lead", provider_id: "p", parent_id: "home", backend: "openai_backend", model: "big-1", context_window: 32768 };
+  const m = pg.mount(st.answer, () => ({ ...says }));
+  await drain();
+  const parts = () => pg.root.getElementById("on").children.map((n) => [n.dataset.part, n.textContent]);
+  assert.deepEqual(parts(), [["backend", "openai"], ["model", "big-1"]]);
+  st.rows.push({ id: 2, role: "assistant", head: "hi there", kind: "msg", attributes: { window: { prompt: 100, cache_read: 900 }, used: { running: { total: { prompt: 100, completion: 24, cache_read: 900 } } } } });
+  pg.emit({ type: "done", source: "lead" });
+  while (pg.t.fire() > 0) await drain();
+  assert.deepEqual(parts().slice(2), [["context", "context 1k of 33k"], ["tokens", "1k tokens"], ["cache", "cache 90%"]]);
+  m.unmount();
+});
+
 test("the line of a run of tool calls shows its cost, and moves when a later call joins the run", async () => {
   const pg = page();
   const st = store();
@@ -2471,6 +2487,30 @@ test("my message stays on the screen while a drawing that began before its row w
   assert.equal(pg.root.getElementById("queue").textContent, "");
   assert.equal(shown(), "do it");
   v.unmount();
+});
+
+test("the setup button and /setup call the chat's setup; a chat that names no setup backend has no button", async () => {
+  for (const names of ["setup", null]) {
+    const pg = page();
+    const st = store();
+    const sent = [];
+    const v = pg.mount(
+      (p) => (sent.push(p), p["type"] === "setup" ? (names ? { setup: true, backend: names } : { error: "no setup backend" }) : st.answer(p)),
+      () => ({ id: "lead", display_name: "Lead", provider_id: "p", setup_aibackend_id: names }),
+    );
+    await drain();
+    const button = pg.root.getElementById("setup");
+    assert.equal(button.hidden, names === null);
+    const calls = () => sent.filter((p) => p["type"] === "setup").length;
+    if (names) button.onclick();
+    pg.root.getElementById("text").value = "/setup";
+    pg.root.getElementById("send").onclick();
+    await drain();
+    assert.equal(calls(), names ? 2 : 1);
+    assert.equal(sent.filter((p) => p["type"] === "send").length, 0, "it is no message");
+    assert.equal(pg.root.getElementById("dialog").textContent.includes("no setup backend"), names === null);
+    v.unmount();
+  }
 });
 
 test("a message whose row is gone by the drawing (the chat was cleared meanwhile) does not stay in the queue", async () => {

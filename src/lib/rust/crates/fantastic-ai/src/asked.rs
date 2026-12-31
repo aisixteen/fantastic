@@ -187,7 +187,10 @@ pub fn open_in<R: crate::row::AsRow>(rows: &[R], own: &str) -> BTreeMap<i64, Val
         for q in asks_in(r, own) {
             open.insert(re_of(&q), q);
         }
-        if let Some(re) = answer_in(r, own) {
+        for re in answer_in(r, own)
+            .into_iter()
+            .chain(crate::setup::closed_in(r))
+        {
             open.remove(&re);
         }
     }
@@ -318,6 +321,13 @@ pub(crate) async fn answered(agent_id: &AgentId, re: i64, kernel: &Arc<Kernel>) 
         asked.len()
     };
     publish(kernel, agent_id, CLOSED, re, open).await;
+}
+
+/// THE QUESTION IS WITHDRAWN with the setup that asked it: closed, and no answer is taken for it.
+pub(crate) async fn withdrawn(agent_id: &AgentId, re: i64, kernel: &Arc<Kernel>) {
+    let state = state_for(kernel, agent_id);
+    state.taken.lock().expect("taken poisoned").insert(re);
+    answered(agent_id, re, kernel).await;
 }
 
 /// THE CHAT WENT BACK (a `context_fold` is stored): the questions whose rows it set aside are
@@ -465,9 +475,8 @@ fn page<R: Send + 'static>(
             };
             for r in &rows {
                 let aside = read.aside.step(r);
-                if let Some(re) = answer_in(r, me.as_str()) {
-                    read.answered.insert(re);
-                }
+                read.answered.extend(answer_in(r, me.as_str()));
+                read.answered.extend(crate::setup::closed_in(r));
                 for q in asks_in(r, me.as_str()) {
                     let re = re_of(&q);
                     if aside {

@@ -128,6 +128,7 @@ pub mod route;
 pub mod row;
 mod row_attrs;
 mod same_answers;
+pub mod setup;
 pub mod state;
 pub mod steps;
 pub mod strategies;

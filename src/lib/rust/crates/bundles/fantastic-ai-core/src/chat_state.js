@@ -36,6 +36,9 @@ export function cmNew(me) {
     stale: false,
     // the chat's running cost in USD (#970), from the newest row that carries it (`costRow`); null while no pass was priced
     cost: null, costRow: 0,
+    // what the chat runs on, as its reflect says it ({backend, model, window}), and its newest answer's counts:
+    // the request it was built from (`sent`) and the chat's sum (`used`); null while none is known
+    about: { backend: "", model: "", window: 0, setup: false }, sent: null, used: null, usedRow: 0,
     following: true, scroll: 0, client: 0,
     draft: ""
   };
@@ -89,6 +92,10 @@ export function cmSeen(m, rows, textOf, own) {
     // a fork's copied rows carry its parent's
     var run = r.attributes && (!r.attributes.source || r.attributes.source === own) && r.attributes.cost && r.attributes.cost.running;
     if (run && typeof run.usd === "number" && r.id >= m.costRow) { m.costRow = r.id; m.cost = run.usd; }
+    // the token counts, the same way: the newest answer the chat wrote that carries them
+    var a = r.role === "assistant" && r.attributes && (!r.attributes.source || r.attributes.source === own) ? r.attributes : null;
+    var sum = a && a.used && a.used.running && a.used.running.total;
+    if (sum && r.id >= m.usedRow) { m.usedRow = r.id; m.used = sum; m.sent = a.window || null; }
   });
   return settled;
 }
@@ -116,6 +123,29 @@ export function passCost(...rows) {
 }
 // the chat's total in the head; "" while no pass was priced
 export function runningCost(m) { return m.cost === null ? "" : usdText(m.cost); }
+
+// WHAT THE CHAT RUNS ON AND USED: the parts of its line, each {part, text, title}; what is not known is left out
+var n0 = function (v) { return typeof v === "number" && isFinite(v) && v > 0 ? v : 0; };
+export function countText(n) {
+  if (n < 1000) return String(n);
+  var k = n < 999500, v = n / (k ? 1e3 : 1e6);
+  return v.toFixed(v < 9.95 ? 1 : 0).replace(/\.0$/, "") + (k ? "k" : "M");
+}
+function promptOf(c) { return n0(c.prompt) + n0(c.cache_read) + n0(c.cache_write); }
+export function aboutParts(m) {
+  var out = [], a = m.about, u = m.used;
+  if (a.backend) out.push({ part: "backend", text: a.backend.replace(/_backend$/, ""), title: "the AI backend: " + a.backend });
+  if (a.model) out.push({ part: "model", text: a.model, title: "the model: " + a.model });
+  var sent = m.sent ? promptOf(m.sent) : 0;
+  if (sent > 0) out.push({ part: "context", text: "context " + countText(sent) + (a.window ? " of " + countText(a.window) : ""), title: "tokens of the last request" + (a.window ? ", of the " + a.window + " the chat may fill: " : ": ") + sent });
+  if (u) {
+    var asked = promptOf(u), made = n0(u.completion);
+    if (asked + made > 0) out.push({ part: "tokens", text: countText(asked + made) + " tokens", title: "tokens used since the chat began: " + asked + " in, " + made + " out" });
+    // a backend that does not say what its cache served shows no hit, never 0 %
+    if (typeof u.cache_read === "number" && asked > 0) out.push({ part: "cache", text: "cache " + Math.round((100 * u.cache_read) / asked) + "%", title: "input tokens served from the backend's cache: " + u.cache_read + " of " + asked });
+  }
+  return out;
+}
 
 // THE AGENT'S STATE
 export function cmPhase(m, phase, reason) {

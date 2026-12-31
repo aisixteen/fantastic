@@ -1367,7 +1367,12 @@ impl Handler for VllmBundle {
                     agent_id,
                     kernel,
                     Some(KEYS),
-                    fantastic_ai::remote_provider::NO_LIVE,
+                    Some({
+                        let rec = helpers::agent_meta(agent_id, kernel);
+                        move |key: Arc<dyn KeySource>| async move {
+                            server::models(&rec, key.as_ref()).await
+                        }
+                    }),
                     fantastic_ai::steps::deferred(kernel),
                 )
                 .await;

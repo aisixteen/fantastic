@@ -43,6 +43,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .state[hidden]{display:none}
 .cost{font-size:11px;line-height:18px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
 .cost[hidden]{display:none}
+.on{display:contents;font-size:11px}
+.on>span{font-size:11px;line-height:18px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* a host with a head of its own over the view says who the agent is and how it does there (#1366) */
 :host([data-host-head]) .head{display:none}
 .runs{height:18px;padding:0 8px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);font-size:11px;font-weight:600;line-height:18px;box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
@@ -175,7 +177,7 @@ details.report .n{color:var(--fc-color-status-warn)}
 .asks{flex:none;align-self:center;height:30px;margin:4px 0;padding:0 14px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line);color:var(--fc-color-status-warn-text);font-size:13px;font-weight:600}
 .asks[hidden]{display:none}
 .foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px;padding:2px var(--pad);font-size:12px;color:var(--fc-color-text-muted)}
-.foot .about{display:flex;align-items:center;gap:8px;min-width:0}
+.foot .about{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-width:0}
 .foot .clear{border:0;background:transparent;color:var(--fc-color-text-muted);padding:2px 8px;border-radius:var(--fc-radius-control)}
 .foot .clear:hover{background:var(--fc-color-surface-button)}
 .input{flex:none;padding:0 var(--pad) 16px}
@@ -270,7 +272,7 @@ details.tools>summary,details.think>summary{min-height:40px}
 // A stored message carries `rewind`, its "back to here" (#1355); pressed, `rewind-ask` asks with `rewind-yes` and
 // `rewind-no`. The rows a rewind set aside are one `aside`: its line `aside-line`, the rows it shows `aside-rows`.
 // An embedded agent's card is `card` (`data-agent`); `card-remove` is its ✕, which takes the card out (#339).
-var PARTS = ["card", "card-remove", "dialog", "msg:", "sender", "sender-face", "tools", "tools-name", "tools-verbs", "report", "report-line", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "inquiry-count", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
+var PARTS = ["card", "card-remove", "dialog", "msg:", "sender", "sender-face", "tools", "tools-name", "tools-verbs", "report", "report-line", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-text", "inquiry-answer", "inquiry-status", "inquiry-count", "code", "state", "backend", "model", "context", "tokens", "cache", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "setup", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
 // a sender the page's agents list has no row for (#1312): a plain head and shoulders, in the line's own colour
 var NOBODY = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.6" r="2.7"/><path d="M2.9 13.6a5.1 5.1 0 0 1 10.2 0"/></svg>';
 // What the ✕ of an embedded agent's card says it does (#339).
@@ -287,7 +289,7 @@ var MARKUP = `
 <div class="queue" id="queue"></div>
 <button class="asks" id="asks" data-part="inquiry-count" type="button" title="go to the next open question (Alt+N)" hidden></button>
 <div class="runs-list" id="runslist" data-part="jobs-list" hidden></div>
-<div class="foot"><span class="about"><button class="runs" id="runs" data-part="jobs" type="button" aria-expanded="false" title="the jobs and monitors this chat's own calls run" hidden></button><span class="cost" id="cost" data-part="cost" hidden></span></span><button class="clear" id="clear" data-part="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
+<div class="foot"><span class="about"><button class="runs" id="runs" data-part="jobs" type="button" aria-expanded="false" title="the jobs and monitors this chat's own calls run" hidden></button><span class="on" id="on"></span><span class="cost" id="cost" data-part="cost" hidden></span></span><button class="clear" id="setup" data-part="setup" type="button" title="this chat's AI backend, key, model and settings" hidden>setup</button><button class="clear" id="clear" data-part="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
 <div class="input"><div class="field"><div class="grow" id="grow"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea></div><button class="sendnow" id="sendnow" data-part="send-now" type="button" hidden>Send now</button><button class="stop" id="stop" data-part="stop" type="button" title="stop" hidden>Stop</button><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
 `;
 
@@ -837,6 +839,7 @@ export function headOf(m, nowMs, st) {
     label: label,
     phase: m.phase,
     reason: m.phase === "idle" ? m.reason : "",
+    about: st.aboutParts(m), setup: m.about.setup,
     cost: st.runningCost(m),
     status: st.cmStatus(m),
     stop: m.inflight !== null || m.queued.length > 0 || m.running,
@@ -1458,7 +1461,7 @@ export class ChatVM extends ViewModel {
     // scrolled up, the rows the person reads stay: none leaves the top for a new one
     if (!m.following) this.#keepRows += fresh.length;
     // the running cost the head shows until the rows are drawn (a redraw below reads it again)
-    const cost = { cost: m.cost, costRow: m.costRow };
+    const cost = { cost: m.cost, costRow: m.costRow, used: m.used, usedRow: m.usedRow, sent: m.sent };
     // the rows read settle the queued sends they hold; the person's messages are drawn from the history
     const came = this.st.cmSeen(m, fresh, (r) => this.#rowPerson(r), this.id);
     this.#landing.push(...came);
@@ -1534,6 +1537,7 @@ export class ChatVM extends ViewModel {
     this.st.cmLost(this.model);
     this.#bump();
     this.#readRuns();
+    this.#again();
     this.#stillWhile(this.#followStatus().then((runs) => {
       if (this.disposed) return;
       // the call that drew live here ended meanwhile (another may run by now): its answer is a stored row
@@ -1545,6 +1549,18 @@ export class ChatVM extends ViewModel {
       }
       return Promise.all([this.#inquiries(), this.#newRows()]);
     }));
+  }
+
+  // what the chat runs on, from its reflect
+  #runsOn(rf) {
+    const w = rf && rf.context_window;
+    this.model.about = { backend: str(rf, "backend"), model: str(rf, "model"), window: typeof w === "number" ? w : 0, setup: str(rf, "setup_aibackend_id") !== "" };
+    this.#bump();
+  }
+  // the chat's record changed: its line may
+  async #again() {
+    const rf = await this.agent.reflect().catch(() => null);
+    if (!this.disposed && rf && str(rf, "id")) this.#runsOn(rf);
   }
 
   // THE COMPOSER
@@ -1567,6 +1583,7 @@ export class ChatVM extends ViewModel {
     const typed = m.draft.trim();
     if (!typed) return;
     m.draft = "";
+    if (typed === "/setup") return this.setup();
     this.#told = [];
     st.cmFollow(m);
     this.scrollTo.value = { end: true };
@@ -1623,6 +1640,15 @@ export class ChatVM extends ViewModel {
     if (!this.model.inflight) return false;
     this.stop();
     return true;
+  }
+  /** The chat's setup, in the chat: its questions come as any other (#1474). */
+  setup() {
+    this.st.cmFollow(this.model);
+    this.scrollTo.value = { end: true };
+    this.#bump();
+    this.#call({ type: "setup" }).then((r) => {
+      if (!this.disposed && r && typeof r.error === "string") this.#notice("✕ " + r.error, "error");
+    });
   }
   /** A new thread: nothing is deleted, the earlier one stays recallable. */
   clear() {
@@ -1913,12 +1939,18 @@ export class ChatVM extends ViewModel {
     const rf = await this.agent.reflect();
     if (this.disposed) return;
     this.name.value = str(rf, "display_name") || str(rf, "id") || this.id;
+    this.#runsOn(rf);
+    // its record changes are its parent's events, where the page may watch the parent
+    if (str(rf, "parent_id") && typeof this.page.watch === "function")
+      this.own(this.page.watch(str(rf, "parent_id"), (ev) => {
+        if (ev && ev.type === "agent_updated" && ev.id === this.id) this.#again();
+      }));
     const ln = obj(rf, "line_summary");
     if (typeof ln.text === "string" && typeof ln.ts === "number") {
       m.line = { text: ln.text, ts: ln.ts };
       this.#bump();
     }
-    if (!str(rf, "provider_id")) this.#notice("No model set", "warn");
+    if (!str(rf, "provider_id") && !str(rf, "setup_aibackend_id")) this.#notice("No model set", "warn");
     if (!(await this.#drawHistory(300))) return;
     // what the chat's own calls run, as the model kept it: read where it runs (unless the rows drawn
     // changed it, which read it already)
@@ -2462,6 +2494,7 @@ export function render(root, vm) {
     }
     if (q.kind !== "confirm" && q.kind !== "multi") {
       const inp = el("input");
+      inp.dataset.part = "inquiry-text";
       inp.type = "text";
       inp.placeholder = q.kind === "single" ? "Or answer in your own words" : "Your answer";
       inp.setAttribute("aria-label", "Your answer");
@@ -2589,6 +2622,15 @@ export function render(root, vm) {
       pill.dataset.reason = h.reason;
       pill.textContent = h.label;
       shown(pill, h.label !== "");
+      $("setup").hidden = !h.setup;
+      $("on").replaceChildren(
+        ...h.about.map((a) => {
+          const n = el("span", "", a.text);
+          n.dataset.part = a.part;
+          n.title = a.title;
+          return n;
+        }),
+      );
       cost.textContent = h.cost;
       cost.hidden = h.cost === "";
       shown($("stop"), h.stop);
@@ -2700,6 +2742,7 @@ export function render(root, vm) {
   };
   $("stop").onclick = () => vm.stop();
   $("runs").onclick = () => vm.toggleRuns();
+  $("setup").onclick = () => vm.setup();
   $("clear").onclick = () => vm.clear();
   $("earlier").onclick = () => vm.more();
   text.addEventListener("keydown", (ev) => {
@@ -2819,7 +2862,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmStay, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines, REWIND_TEXT, REWIND_ASK, REWIND_NONE, foldsOf, rewound, rewindFrom, rewindInside, rowSaid, asideText },
+    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmStay, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, aboutParts, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines, REWIND_TEXT, REWIND_ASK, REWIND_NONE, foldsOf, rewound, rewindFrom, rewindInside, rowSaid, asideText },
     clock: CLOCK,
   });
 }

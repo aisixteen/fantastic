@@ -1,0 +1,321 @@
+@@ who
+This chat has no AI yet. It sets itself up here: the provider, the key, the model and the settings. Who does it?
+
+@@ who.help
+Press a button, type its number, or write its text in the field of the question. Nothing is made before you press `Apply`.
+
+@@ who.agent
+My AI agent does it
+
+@@ who.me
+I do it here
+
+@@ agent
+Give your AI agent this text. Press Check when it is done.
+
+@@ agent.help
+Text for your AI agent:
+
+```
+{text}
+```
+
+@@ agent.check
+Check
+
+@@ agent.not_yet
+There is no agent "{provider}" yet.
+
+@@ agent.text
+Make the provider of the AI chat `{chat}` in my running Fantastic. You reach it on this computer at {url}
+To look: GET {url}/_reflect/<agent id>. The answer is JSON and says what the agent is.
+To change: POST {url}/kernel with a JSON body. The answer only says that the call was taken: look afterwards whether it did what you asked. A call that is wrong changes nothing.
+
+1. Ask me which provider, which model, and the address of its server. Never ask me for a key: the chat `{chat}` does that.
+
+2. The providers you can make, each with the fields of its record: GET {url}/_reflect/{setup}?tree=none&bundles=all
+
+3. Make it:
+{"type": "create_agent", "parent_id": "{setup}", "id": "{provider}", "handler_module": "<provider bundle>", "endpoint": "<address>", "model": "<model>"}
+A provider whose record must have `credentials` takes these beside the rest:
+{"credentials": {"store": "{store}", "ref": "{chat}_key"}}
+If `{provider}` is there already, change it with `update_agent` instead.
+
+4. Look at it: GET {url}/_reflect/{provider}. Then tell me to press `Check` in the chat `{chat}`. It sends the model one short request, asks me for what is still missing, and goes on with that model.
+
+@@ kind
+Which provider?
+
+@@ kind.help
+The provider runs the model: a company's service, or a server of your own.
+
+@@ kind.help.there
+The provider runs the model: a company's service, or a server of your own. The ones that begin with `Use` are here already: chats can share one.
+
+@@ kind.use
+Use {id} ({on})
+
+@@ field.endpoint
+What is the address of the server?
+
+@@ field.endpoint.help
+{hint}
+
+@@ field.endpoint.bad
+An address starts with http:// or https://.
+
+@@ field.other
+{name}?
+
+@@ field.other.help
+{hint}
+
+@@ keyed
+Does the server need a key?
+
+@@ keyed.help
+A server on your own computer usually needs none.
+
+@@ keyed.no
+No key
+
+@@ keyed.yes
+It needs a key
+
+@@ key
+Save the key from your terminal, then press the button.
+
+@@ key.help
+Do not write the key here: it would stay in this chat. Run this in your terminal; it reads the key without showing it:
+
+```
+{command}
+```
+
+@@ key.saved
+Key is saved
+
+@@ key.typed
+That was no button. If it was the key, it now stands in this chat: make a new one at your provider.
+
+@@ key.command
+read -rs FANTASTIC_KEY && export FANTASTIC_KEY && {program} send --statedir '{state}' '{item}'; unset FANTASTIC_KEY
+
+@@ model
+Which model?
+
+@@ model.help
+Write its name in the field of the question. `{list}` makes the provider now, before `Apply`, because only the provider can ask its server.
+
+@@ model.list
+Show its models
+
+@@ model.pick
+Which model?
+
+@@ model.pick.help
+The server has {n}.
+
+@@ model.pick.more
+The server has {n}; the first {shown} are here. Write the name of any other.
+
+@@ model.none
+The server gave no list: {why}
+
+@@ settings
+Settings?
+
+@@ settings.help
+Now: {now}
+
+@@ settings.none
+the provider's own values
+
+@@ settings.keep
+Keep as they are
+
+@@ settings.effort
+Thinking effort
+
+@@ settings.temperature
+Temperature
+
+@@ settings.max_tokens
+Longest answer
+
+@@ settings.context_window
+Context length
+
+@@ set.effort
+How much may the model think?
+
+@@ set.temperature
+Temperature? A number from 0 to 2.
+
+@@ set.max_tokens
+How many tokens may one answer have?
+
+@@ set.context_window
+How many tokens does the model's context hold?
+
+@@ set.help
+`{unset}` takes the setting away.
+
+@@ set.unset
+Not set
+
+@@ set.bad
+"{answer}" does not fit here.
+
+@@ sum
+{chat}: {lines}
+
+@@ sum.help
+`Apply` writes this, then sends the model one very short request. A paid provider charges for it.
+
+@@ sum.provider
+provider {v}
+
+@@ sum.model
+model {v}
+
+@@ sum.key
+key saved in {store}
+
+@@ sum.no_key
+no key
+
+@@ sum.serves
+also used by {chats}: a new key, address or setting changes it for them too
+
+@@ sum.apply
+Apply
+
+@@ sum.change
+Change something
+
+@@ change
+What do you want to change?
+
+@@ change.help
+The other answers stay.
+
+@@ back
+{chat} is already set up: it uses {provider}, model {model}. Go back, or change something?
+
+@@ back.repair
+{chat} uses {provider}, model {model}. What do you want to change?
+
+@@ back.help
+{now}
+
+@@ back.failed
+Its last request failed: {why}
+
+@@ part.model
+Model
+
+@@ part.key
+Key
+
+@@ part.endpoint
+Address
+
+@@ part.settings
+Settings
+
+@@ part.kind
+Other provider
+
+@@ part.test
+Test
+
+@@ part.leave
+Go back
+
+@@ part.undo
+Put the old values back
+
+@@ fail
+It does not work yet. What do you want to do?
+
+@@ fail.help
+{what} failed: {why}
+
+@@ done
+Done: `{chat}` runs on {provider}, model {model}. The model answered. Write to it here.
+
+@@ tested
+It works: the model of `{chat}` answered. Write to it here.
+
+@@ undone
+The old values are back: `{chat}` uses {provider}, model {model}.
+
+@@ left
+Nothing changed. The model of `{chat}` answers again.
+
+@@ below
+The question below takes the answer: press a button, type its number, or write in its field.
+
+@@ over
+That question is over. The newest one below counts.
+
+@@ invalid
+"{answer}" is none of the answers.
+
+@@ title.ids
+What there is
+
+@@ title.chat
+What {chat} is now
+
+@@ title.provider
+What {provider} is now
+
+@@ title.last
+Its last messages
+
+@@ title.web
+The address of this program
+
+@@ title.kinds
+The providers I can make
+
+@@ title.fields
+What {name} needs
+
+@@ title.keys
+The entries of the key store
+
+@@ title.entry
+An entry for the key
+
+@@ title.make_provider
+Make the provider
+
+@@ title.change_provider
+Change the provider
+
+@@ title.change_chat
+Change {chat}
+
+@@ title.models
+The models of its server
+
+@@ title.test
+One short request
+
+@@ title.remove
+Remove the old provider
+
+@@ title.remove_new
+Remove the new provider
+
+@@ title.own
+What was made here
+
+@@ title.forget
+Forget the old key
+
+@@ test.ask
+Answer with one word: ready

@@ -57,12 +57,16 @@ pub(super) fn on_pass(m: &Inner, text: &str, p: u64, c: u64, plan: Plan) -> Wire
         }
         sse(Some(kind), &Value::Object(o))
     };
+    let mut usage = json!({"input_tokens": p, "output_tokens": 1});
+    if plan.cached > 0 {
+        usage["cache_read_input_tokens"] = json!(plan.cached);
+    }
     let mut out = vec![
         ev(
             "message_start",
             json!({"message": {"id": format!("msg_{}", hex(24)), "type": "message", "role": "assistant",
                                "content": [], "model": m.model, "stop_reason": null, "stop_sequence": null,
-                               "usage": {"input_tokens": p, "output_tokens": 1}}}),
+                               "usage": usage}}),
         ),
         ev("ping", json!({})),
     ];

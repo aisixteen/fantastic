@@ -52,10 +52,15 @@ async fn call(k: &Arc<Kernel>, to: &str, payload: Value) -> Value {
 
 /// The phases the agent list holds once it holds one for `CHAT` (the tap publishes off the call
 /// that emitted), or what it holds after 2 s.
+///
+/// Without the phase of the shipped `lead`: its setup speaks first in a fresh tree.
 async fn phase_of(k: &Arc<Kernel>) -> Value {
     let mut last = Value::Null;
     for _ in 0..100 {
         last = call(k, "agents", json!({"type": "reflect"})).await["phases"].clone();
+        if let Some(m) = last.as_object_mut() {
+            m.remove("lead");
+        }
         if last.get(CHAT).is_some() {
             return last;
         }

@@ -415,7 +415,7 @@ fn card(
             ))
         }
     };
-    let mut meta = agent_meta(agent_id, kernel);
+    let mut meta = crate::helpers::record_meta(agent_id, kernel);
     for k in PARENTS_ALONE {
         meta.remove(k);
     }
@@ -606,7 +606,7 @@ fn points(
 ) -> Value {
     let want_label = args.filter.as_ref().and_then(|f| f.label.as_deref());
     let want_version = args.filter.as_ref().and_then(|f| f.version.as_deref());
-    let model = agent_meta(agent_id, kernel)
+    let model = crate::helpers::record_meta(agent_id, kernel)
         .get("model")
         .cloned()
         .unwrap_or(Value::Null);

@@ -1,5 +1,5 @@
 {
-  "layout": {"direction": "Vertical", "constraints": [{"Fill": 1}, {"Length": 6}, {"Length": 3}]},
+  "layout": {"direction": "Vertical", "constraints": [{"Fill": 1}, {"Length": 5}, {"Length": 1}, {"Length": 3}]},
   "blocks": [
     {"id": "rows", "widget": "list", "title": "Conversation",
      "read": {"verb": "rows"}, "items": "rows",
@@ -11,9 +11,15 @@
      "lines": [[{"text": "generating "}, {"path": "generating", "style_of": {"true": {"fg": "Yellow"}}},
                 {"text": "  phase "}, {"path": "current.phase"}]],
      "append": {"event": "part_delta", "path": "text"}},
+    {"id": "model", "widget": "paragraph",
+     "read": {"verb": "context_status"},
+     "lines": [[{"path": "backend"}, {"text": "  "}, {"path": "model", "style": {"fg": "Cyan"}},
+                {"text": "  context "}, {"path": "cache.last_pass.prompt_tokens"}, {"text": "/"}, {"path": "context_window"},
+                {"text": "  in "}, {"path": "cache.totals.prompt"}, {"text": "+"}, {"path": "cache.totals.cache_read"},
+                {"text": " cached  out "}, {"path": "cache.totals.completion"}, {"text": "  hit "}, {"path": "cache.hit_ratio"}]]},
     {"id": "say", "widget": "paragraph", "title": "Say", "input": {"verb": "send", "arg": "text", "args": {"client_id": "$client"}}}
   ],
-  "on": {"row": ["rows"], "done": ["rows", "live"], "status": ["live"],
+  "on": {"row": ["rows"], "done": ["rows", "live", "model"], "status": ["live"],
          "part_start": ["live"], "part_end": ["rows", "live"], "part_abort": ["rows", "live"]},
   "subscribe": {"verb": "watch", "args": {"watcher": "$watcher"}}
 }

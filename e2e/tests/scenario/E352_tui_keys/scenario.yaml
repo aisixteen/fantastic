@@ -14,7 +14,7 @@ id: tui_keys
 title: fantastic — the terminal UI's keys, an agent's own view, an answer drawn as it is written
 runtimes: [tui]
 costs: free
-features: [vllm]
+features: [setup, vllm]
 mock: mock-scripted
 
 screen: {rows: 40, cols: 120}
@@ -356,7 +356,7 @@ runs:
       until 20000 ▸  1 of 2 · Which colour?
       shot at_first
       type 2
-      until 20000 2 more here, 2 in all
+      until 20000 2 more here, 3 in all
       until 20000 phase streaming
       until 20000 ● asker  ? 2
       shot picked
@@ -367,7 +367,7 @@ runs:
       type Ada, not Nina
       until 20000 › Ada, not Nina▏
       key enter
-      until 20000 1 more here, 1 in all
+      until 20000 1 more here, 2 in all
       until 20000 phase streaming
       until 20000 ● asker  ? 1
       shot signed
@@ -387,6 +387,95 @@ runs:
       - ["[from tui", "half a line"]
       - ["[from tui", "· re ", "blue"]
       - ["[from tui", "· re ", "Ada, not Nina"]
+    after_exit:
+      exit_code: 0
+      lock_released: true
+
+  # ── the chat `lead` of a fresh tree (#1474) sets itself up: it speaks first, and every step is
+  #    a question of the chat: Ctrl-N goes to it, a digit picks an option, Enter opens its own
+  #    field. After `Apply` the same chat runs on the model, which the line under the
+  #    conversation names (#1475); `/setup` on the chat asks what to change ──
+  - name: setup
+    replies:
+      - ready
+      - The model speaks.
+    script: |
+      until 30000 ● lead
+      click 80 36
+      type @lea
+      until 9000 │ lead
+      key enter
+      until 9000 This chat has no AI yet
+      until 9000 1 of 1 questions here
+      shot first
+      key ctrl-n
+      until 9000 ▸
+      type 2
+      until 9000 Which provider?
+      until 9000 1 more here, 2 in all
+      shot kinds
+      type n
+      until 9000 ▸  Which provider?
+      type 1
+      until 9000 1 more here, 2 in all
+      type n
+      until 9000 ▸  What is the address
+      key enter
+      type {mock_endpoint}
+      key enter
+      until 9000 1 more here, 2 in all
+      type n
+      until 9000 ▸  kv_overflow?
+      type 1
+      until 9000 1 more here, 2 in all
+      type n
+      until 9000 ▸  Does the server need a key?
+      type 1
+      until 9000 1 more here, 2 in all
+      type n
+      until 9000 ▸  Which model?
+      key enter
+      type {mock_model}
+      key enter
+      until 9000 1 more here, 2 in all
+      type n
+      until 9000 ▸  Settings?
+      type 1
+      until 9000 1 more here, 2 in all
+      type n
+      until 9000 ▸  lead: provider vLLM
+      shot summary
+      type 1
+      until 9000 Done: `lead` runs on vLLM
+      shot done
+      key esc
+      gone 9000 Esc back to the input
+      type who are you
+      until 9000 › who are you
+      key enter
+      until 9000 The model speaks.
+      type /setup
+      until 9000 │ setup
+      key enter
+      wait 300
+      key enter
+      until 9000 lead is already set up
+      until 9000 1 of 1 questions here
+      shot again
+      key ctrl-n
+      until 9000 ▸  lead is already set up
+      type 1
+      until 9000 Nothing changed.
+      key ctrl-c
+      wait 150
+      key ctrl-c
+      exit 8000
+    frames:
+      first: {contains: ["I do it here", "My AI agent does it"]}
+      kinds: {contains: ["vLLM"]}
+      summary: {contains: ["1 Apply", "2 Change something"]}
+      done: {contains: ["Done:"]}
+      again: {contains: ["1 Go back"]}
     after_exit:
       exit_code: 0
       lock_released: true

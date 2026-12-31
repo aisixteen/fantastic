@@ -198,7 +198,7 @@ fn chat_ratatui_view_reads_on_the_events_that_move_the_conversation() {
     let view = fantastic_ratatui::parse(&source).expect("the view parses");
     let ids = |ev: &str| view.on.get(ev).cloned().unwrap_or_default();
     assert_eq!(ids("row"), ["rows"]);
-    assert_eq!(ids("done"), ["rows", "live"]);
+    assert_eq!(ids("done"), ["rows", "live", "model"]);
     assert_eq!(ids("part_end"), ["rows", "live"]);
     assert_eq!(ids("status"), ["live"]);
     assert_eq!(ids("part_start"), ["live"]);
@@ -206,6 +206,25 @@ fn chat_ratatui_view_reads_on_the_events_that_move_the_conversation() {
         !view.on.contains_key("part_delta") && !view.on.contains_key("*"),
         "a token never reads"
     );
+}
+
+/// One line under the pass says what the chat runs on, how full its context is and what it used.
+#[test]
+fn chat_ratatui_view_says_the_backend_the_model_and_the_use() {
+    let source = AiChatBundle
+        .ratatui(&Map::new())
+        .expect("the chat ships a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let mut replies = fantastic_ratatui::Replies::new();
+    replies.insert(
+        "model".into(),
+        serde_json::json!({"backend": "openai_backend", "model": "big-1", "context_window": 32768, "cache": {
+            "last_pass": {"prompt_tokens": 1000}, "hit_ratio": 0.9,
+            "totals": {"prompt": 100, "completion": 24, "cache_read": 900, "cache_write": 0}}}),
+    );
+    let text = fantastic_ratatui::render_lines(&view, &replies, 80, 18).join("\n");
+    let want = "openai_backend  big-1  context 1000/32768  in 100+900 cached  out 24  hit 0.9";
+    assert!(text.contains(want), "{want} missing in:\n{text}");
 }
 
 /// #1026: the pass block appends each `part_delta`'s text after the status line, so a pass's

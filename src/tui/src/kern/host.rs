@@ -122,6 +122,11 @@ pub(crate) fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) ->
         fantastic_web_ws::HANDLER_MODULE,
         fantastic_web_ws::WebWsBundle,
     );
+    // THE ADDRESS for plain requests on this computer: the blueprint's `web/rest`.
+    reg.register(
+        fantastic_web_rest::HANDLER_MODULE,
+        fantastic_web_rest::WebRestBundle,
+    );
     // THE SIDEBAR (#871): the left column, a container of its children — the kernel list
     // (`kern/kernels`) above the agent list (`kern/agents`), each with its own views.
     reg.register(
@@ -216,6 +221,12 @@ pub(crate) fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) ->
     reg.register(
         fantastic_stdio_backend::HANDLER_MODULE,
         fantastic_stdio_backend::StdioBackendBundle,
+    );
+    // The setup script: linked by default (feature `setup`).
+    #[cfg(feature = "setup")]
+    reg.register(
+        fantastic_setup_backend::HANDLER_MODULE,
+        fantastic_setup_backend::SetupBackendBundle,
     );
     // The OpenAI Responses backend: linked by default (feature `responses`).
     #[cfg(feature = "responses")]
@@ -847,6 +858,7 @@ mod tests {
             "web.tools",
             "canvas_page.tools",
             "web_ws.tools",
+            "web_rest.tools",
             "ws_bridge.tools",
             "relay_connector.tools",
         ] {
@@ -854,12 +866,7 @@ mod tests {
         }
         // Nothing that was never asked for. A bundle registered here is a bundle a
         // stray record could become.
-        for m in [
-            "web_rest.tools",
-            "web_ui.tools",
-            "static_loader.tools",
-            "ui.tools",
-        ] {
+        for m in ["web_ui.tools", "static_loader.tools", "ui.tools"] {
             assert!(reg.get(m).is_none(), "{m} was never asked for");
         }
     }
@@ -1025,6 +1032,7 @@ mod tests {
             "user_store.tools",
             "web.tools",
             "web_mcp.tools",
+            "web_rest.tools",
             "web_ws.tools",
             "ws_bridge.tools",
         ];
@@ -1040,6 +1048,8 @@ mod tests {
         want.push(fantastic_responses_backend::HANDLER_MODULE);
         #[cfg(feature = "stdio")]
         want.push(fantastic_stdio_backend::HANDLER_MODULE);
+        #[cfg(feature = "setup")]
+        want.push(fantastic_setup_backend::HANDLER_MODULE);
         want.sort_unstable();
         assert_eq!(got, want, "the stock handler-module list");
     }

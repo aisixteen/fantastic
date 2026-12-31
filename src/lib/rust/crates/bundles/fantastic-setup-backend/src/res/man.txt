@@ -1,0 +1,1 @@
+A script, not a model. A chat names it in `setup_aibackend_id`: it sets that chat up in the chat's own conversation, by questions with buttons, and comes back to change one part of it. It reads what exists before every change.

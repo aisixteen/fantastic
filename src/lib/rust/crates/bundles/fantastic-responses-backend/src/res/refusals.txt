@@ -33,3 +33,15 @@ responses stream error: {error}
 
 @@ sampling_owned
 responses_backend: `sampling` may not set {keys} — those are the pass's (`model`, the chat's `max_tokens` and `effort`) or the provider's own
+
+@@ list_unreachable
+the model list could not be read: {url} does not answer
+
+@@ list_status
+the model list could not be read: {url} answered HTTP {code}
+
+@@ no_list
+the model list could not be read: {url} answered with no list of models
+
+@@ no_list_url
+the model list could not be read: the endpoint {endpoint} does not end in /responses
