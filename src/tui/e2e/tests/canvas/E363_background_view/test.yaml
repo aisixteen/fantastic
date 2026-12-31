@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. Scripted: no model, no key, no GPU.
+id: background_view
+group: canvas
+title: "the background agent has a view of its own (#1463): the backgrounds it lists by name, the one in use marked; a press picks one and the page draws it at once; a change of the record by another caller shows without a reload, in a small and in a large cell"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 300
+env: {}

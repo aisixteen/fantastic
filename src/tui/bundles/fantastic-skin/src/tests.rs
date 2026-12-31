@@ -154,3 +154,10 @@ fn the_texts_match_their_calls() {
     let problems = fantastic_kernel::refusal::check::check_sources(&TEXTS, &root);
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+#[test]
+fn renderer_is_declared() {
+    let src = Handler::renderer(&SkinBundle, &Map::new()).expect("the agent has a view of its own");
+    assert!(src.contains("export const mount = (ctx) =>"), "{src}");
+    assert!(src.contains("class SkinViewVM"), "{src}");
+}

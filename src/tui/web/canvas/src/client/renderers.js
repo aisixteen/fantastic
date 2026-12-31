@@ -16,6 +16,8 @@
 //                               w/h → Promise<{width, height, overflowed}>
 //   ctx.agent.call(payload)     ctx.id's own verb payload.type → Promise<data> (a refusal resolves as data)
 //   ctx.agent.reflect(flags?)   the agent's reflect again (a fresh read)
+//   ctx.agent.update(fields)    the agent's own record: the kernel's `update_agent` with these fields, judged by the
+//                               page's leg's line on the agent (`update`) → Promise<data> (a refusal resolves as data)
 //   ctx.agent.on(fn) -> off     fn(payload) for every event emitted on ctx.id
 //   ctx.bus.post / ctx.bus.on   the page bus
 //   ctx.page.terminal(ctx)      the page's xterm in ctx.root (shared WebGL atlas)
@@ -335,6 +337,7 @@ export class Renderers {
     const agent = {
       call: (payload) => calls.call(m.agent, payload),
       reflect: (args) => calls.reflect(m.agent, args),
+      update: (fields) => calls.call(KERNEL, { ...fields, type: "update_agent", id: m.agent }),
       gone: () => m.gone,
       on: (fn) => {
         const off = calls.watch(m.agent, fn);

@@ -398,6 +398,18 @@ impl<'p> Ui<'p> {
             .await
     }
 
+    /// The css background of the page's background canvas (the light, or an image); empty when a scene of the page's GL is drawn.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn bg_css(&self) -> crate::Result<String> {
+        let v = self
+            .pg
+            .js("document.getElementById('bg')?.style.background ?? ''")
+            .await?;
+        Ok(v.as_str().unwrap_or("").to_string())
+    }
+
     /// The colours the plate of agent `id`'s frame is painted with (its `::before`'s gradient); null when it is absent.
     ///
     /// # Errors

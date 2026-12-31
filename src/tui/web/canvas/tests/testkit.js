@@ -5,7 +5,7 @@
 //   fakeKernel({ replies })   the page's calls (`call`, `reflect`, `watch`, `status`,
 //                             `schedules`), recorded; replies come from `replies[type]` (a value,
 //                             or fn(target, payload)), or are held until `resolve`/`reject`
-//   fakeAgent(kernel, id)     ctx.agent for agent `id` over that kernel (call, reflect, on)
+//   fakeAgent(kernel, id)     ctx.agent for agent `id` over that kernel (call, reflect, update, on)
 //   fakePage()                ctx.page's onReconnect, held; reconnect() is the socket coming back
 //   fakeClock(start)          now(), setTimeout/clearTimeout, setInterval/clearInterval; tick(ms)
 //   memoryStorage()           getItem / setItem / removeItem / clear, like localStorage
@@ -88,6 +88,7 @@ export function fakeAgent(kernel, id) {
   return {
     call: (payload) => kernel.call(id, payload),
     reflect: (args) => kernel.reflect(id, args),
+    update: (fields) => kernel.call("kernel", { ...fields, type: "update_agent", id }),
     on: (fn) => kernel.watch(id, fn),
   };
 }
