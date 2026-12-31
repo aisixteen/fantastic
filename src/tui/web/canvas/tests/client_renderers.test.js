@@ -243,6 +243,9 @@ test("page_jobs_and_schedules_are_the_legs_own_reads_of_the_holder", async () =>
   assert.deepEqual(sent[sent.length - 1], ["box", { type: "status", job_id: 7 }]);
   assert.deepEqual(await page.monitors("box"), { monitors: [] });
   assert.deepEqual(sent[sent.length - 1], ["box", { type: "monitors" }]);
+  // #1467: the canvases, asked of the canvas the page opened
+  await page.canvases();
+  assert.deepEqual(sent[sent.length - 1], ["canvas_root", { type: "canvases" }]);
 });
 
 // #1002: a watch of another agent ends with the frame that made it, as its own events' ear does

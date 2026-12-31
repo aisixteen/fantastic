@@ -18,7 +18,7 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Kernel};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 pub mod record;
 pub mod verbs;
@@ -97,6 +97,10 @@ fn files() -> &'static BTreeMap<String, Vec<u8>> {
 /// name the import map gives it (`@fantastic/file_head.mjs`), never by a path out of the page.
 pub const FILE_HEAD: &str = "shared/file_head.mjs";
 
+/// The agent's renderer (an ES module, `export const mount`): its address, the canvases it opens,
+/// the files it serves (#1467).
+const RENDERER: &str = include_str!("page_renderer.js");
+
 /// The bundle. Stateless: the page is in the binary.
 #[derive(Default)]
 pub struct CanvasPageBundle;
@@ -152,6 +156,11 @@ impl Handler for CanvasPageBundle {
         &record::RECORD
     }
 
+    /// What the agent serves, drawn (`page_renderer.js`).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
+    }
+
     async fn handle(
         &self,
         agent_id: &AgentId,
@@ -199,6 +208,13 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let problems = fantastic_kernel::refusal::check::check_sources(&TEXTS, &root);
         assert!(problems.is_empty(), "{problems:#?}");
+    }
+
+    #[test]
+    fn renderer_is_declared() {
+        let src = Handler::renderer(&CanvasPageBundle, &Map::new()).expect("a renderer");
+        assert!(src.contains("export const mount = (ctx"), "{src}");
+        assert!(src.contains("class PageVM"), "{src}");
     }
 
     fn rs(path: &str, offset: Option<u64>, length: Option<u64>) -> verbs::ReadStream {
