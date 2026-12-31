@@ -1,10 +1,14 @@
 # THE KIOSK'S TREE, written once on a fresh folder by `fantastic_tui::seed_dir_with`
-# after the base's own blueprint, ids as written. `user` is the base's agent: an
-# entry that names it holds only `agents:`. The six agents are `user`'s children, so
-# `user` calls them by position: no lines here. Views are not here either: each is
-# its bundle's renderer.
+# after the base's own blueprint, ids as written.
+#
+# The six agents are the sidebar's children, after the base's lists. The page's leg
+# (`canvas_ws`) and its host (`web`) hold the line `sidebar: {call: ["*"]}`, which covers
+# them: the page mounts each one's view and calls its verbs, and a row of the agents list
+# opens a view in the page's pane. A canvas holds no line on the sidebar: nothing on a
+# canvas, an AI agent above all, reaches them until a person writes a line. Views are not
+# here: each is its bundle's renderer.
 agents:
-  - id: user
+  - bundle: sidebar.tools
     agents:
       - id: power
         handler_module: power.tools
@@ -18,3 +22,7 @@ agents:
         handler_module: notifications.tools
       - id: lock
         handler_module: lock.tools
+
+  # every canvas page draws the sidebar beside it, so the lock's view is mounted on each
+  - bundle: canvas.tools
+    sidebar_id: sidebar

@@ -15,7 +15,12 @@ PAMName=fantastic-kiosk
 WorkingDirectory=~
 Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_SEAT=seat0 XDG_VTNR=1
 Environment=GDK_BACKEND=wayland WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_LIBINPUT_NO_DEVICES=1
-ExecStart=/usr/bin/cage -d -s -- /usr/bin/fantastic-app --fullscreen
+# The app shows the system canvas, served by the user unit fantastic-system.service. It gets
+# the canvas URL, not the folder: given a folder, the app boots a kernel of its own there, and
+# that folder already has one. The app opens the URL once, so the canvas must serve first:
+# `systemctl start` returns when the user unit is ready (Type=notify), and when it fails this
+# unit starts again. A system unit cannot name a user unit in After=.
+ExecStart=/bin/sh -c 'systemctl --user start fantastic-system.service && exec "$$@"' sh /usr/bin/cage -d -s -- /usr/bin/fantastic-app --fullscreen http://127.0.0.1:8088/canvas_page/file/index.html?canvas=canvas_root
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes

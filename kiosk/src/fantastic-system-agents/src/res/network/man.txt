@@ -1,0 +1,1 @@
+The machine's network: NetworkManager's devices, Wi-Fi networks and saved connections. Read `state`; `scan`, `connect`, `activate`, `deactivate`, `forget` and `set_wireless` act on them.

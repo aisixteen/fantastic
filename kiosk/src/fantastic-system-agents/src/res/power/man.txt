@@ -1,0 +1,1 @@
+The machine's battery, lid and power controls: UPower and logind. Read `state`; `power_off`, `reboot`, `suspend` and `hibernate` act, each only when logind says `yes`.

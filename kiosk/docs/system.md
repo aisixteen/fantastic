@@ -2,12 +2,16 @@
 
 # The system agents
 
-`fantastic-kiosk` (the base plus these agents; `kiosk/README.md`) makes the
-machine's agents under `user` if they are missing, and resets their views on every
-start. An AI calls them like any other agent: `reflect`, `state`, then their verbs.
-Each has an html view, a canvas cell (`network` opens 640x480, the others 380x420).
-All of them except `lock` are open to an AI like any other agent; `lock` answers
-`user` alone.
+`fantastic-kiosk` (the base plus these agents; `kiosk/README.md`) writes the
+machine's agents into a fresh folder, as children of the `sidebar` agent. Each has a
+view, which the canvas page mounts in its left column; `Full` in the agents list and a
+click on a row opens one in the main pane. Calls are the same for every caller:
+`reflect`, `state`, then the agent's verbs.
+
+Who reaches them: the page, whose socket agent `canvas_ws` holds a line on `sidebar`,
+and a line covers the target's subtree. A canvas holds no such line, so an AI agent on
+a canvas gets `unknown_agent` until a person writes it a line on the agent it should
+call.
 
 Off Linux the bundles still register, and every agent answers `available: false`.
 
@@ -236,13 +240,11 @@ OS needs: logind (the user's display session) on the system bus, and
 `~/.fantastic`; mode 0600, the PIN as an Argon2id hash).
 
 **A kiosk UI lock, not a security boundary**: code already running as the user
-(an exec agent) is not stopped by it. The screen is the Home page's: while
-`state.locked` it draws a full-screen overlay that nothing but a lock state
-saying `locked: false` removes (not Esc, not a click). The Home page reaches the
-agent over the system canvas's `/user/ws` (the running Home row named `system`);
-the system canvas lets the Home's origin in (it reads `<home>/app/home.yaml`
-and adds the origin to its `web` record's `allowed_origins`). `lock` answers
-`user` alone: no AI may unlock the screen or change the PIN.
+(an exec agent) is not stopped by it. The lock agent's own view draws the lock
+screen: a cover over the whole page while `state.locked`, which only a state saying
+`locked: false` removes (not Esc, not a click). The view is mounted on every canvas
+page and calls its agent over the page's socket like any other view. An AI agent may
+call `lock` only on a line a person wrote.
 
 ```json
 {"available": true, "locked": false, "has_pin": true, "auto_lock_min": 10,
@@ -255,6 +257,10 @@ and adds the origin to its `web` record's `allowed_origins`). `lock` answers
   session start): the session's `Lock` (`loginctl lock-session`) locks, `Unlock`
   unlocks. `locked` is mirrored into the session's `LockedHint`. It holds a
   `delay` sleep inhibitor; on `PrepareForSleep` it locks and lets sleep proceed.
+- A restart opens the screen: the lock is not kept over a restart of the kernel or of the machine,
+  whether a PIN is set or not.
+- A page loaded while the screen is locked shows the canvas for a moment (under half a second)
+  before the cover is drawn. The cover takes the reload keys and the browser's menu.
 - Nothing locks without a PIN (nothing could unlock it): `lock` is refused,
   logind's `Lock`, the idle clock and sleep are ignored.
 
@@ -268,13 +274,14 @@ Verbs: `reflect`, `state`, then
   removes it (and opens a locked screen). Refused as `unlock` is.
 - `set_auto_lock {minutes}`: 0 (off) to 1440; the screen locks after that many
   minutes without `activity`. Refused: `bad_arg`.
-- `activity`: the Home page's input signal, taken at most once per 10 s.
+- `activity`: the lock view's signal that a person is at the screen, taken at most once
+  per 10 s.
 
 ## The system canvas on fantastic OS
 
 On the kiosk the agents live in one ordinary fantastic folder,
 `/home/fantastic/system`, whose kernel is a systemd user unit,
-`fantastic-system.service`, running `fantastic canvas`, the kiosk's binary (see `kiosk/README.md`, open steps):
+`fantastic-system.service`, running `fantastic canvas --port 8088`, the kiosk's binary:
 
 - It starts at boot, before anyone touches the screen, and systemd restarts it
   (`Restart=always`, 2 s). It is in no logind session.
@@ -283,7 +290,8 @@ On the kiosk the agents live in one ordinary fantastic folder,
   `fantastic: NOTIFY_SOCKET: <error>` on stderr; unset, nothing).
 - Its environment is in the unit: `DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus`,
   `WAYLAND_DISPLAY=wayland-0`, `XDG_RUNTIME_DIR` from the user manager.
-- `ExecStartPost` lists it in the Home (`register_home_folder`).
+- The kiosk's screen (`fantastic-kiosk.service`) waits for this unit, then opens its
+  canvas, `http://127.0.0.1:8088/canvas_page/file/index.html?canvas=canvas_root`.
 - `/usr/share/polkit-1/rules.d/50-fantastic-session.rules` lets the user
   `fantastic` power off, reboot, suspend and hibernate, and use NetworkManager,
   with no password prompt, whatever the state of the kiosk session.
@@ -292,11 +300,4 @@ On the kiosk the agents live in one ordinary fantastic folder,
 - `fantastic-session`'s `postinst` creates the folder (tmpfiles) and enables
   the unit for every user manager; the unit runs only for the user `fantastic`.
 
-The Home lists it as `system`, with the canvas's URL; its page holds the cells.
-The Home's actions on this row:
-
-- `stop` is a restart: SIGTERM ends it and systemd starts it again 2 s later.
-- `remove` lasts until the unit next starts. To drop it for good:
-  `systemctl --user disable --now fantastic-system`, then `remove`.
-- `start` is not for it: in those 2 s it would make a second host in the
-  kiosk's session, holding the folder while systemd retries.
+`systemctl --user restart fantastic-system`, as the user `fantastic`, restarts it.

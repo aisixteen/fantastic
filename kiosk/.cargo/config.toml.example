@@ -1,33 +1,46 @@
 # Copy this file to .cargo/config.toml to build the kiosk against a local checkout
-# of the fantastic base (this repository's `src/`) instead of its git branch. Do not
-# commit the copy. Every fantastic crate of the base's dependency tree is patched, so
-# Cargo sees ONE copy of each.
+# of the fantastic base (this repository's `src/`) instead of the git revision that
+# Cargo.toml pins. Do not commit the copy, nor the Cargo.lock such a build writes.
+# Every fantastic crate of the base's dependency tree is patched, so Cargo sees ONE
+# copy of each.
 [patch."https://github.com/aisixteen/fantastic"]
+fantastic-agents = { path = "../src/tui/bundles/fantastic-agents" }
 fantastic-ai = { path = "../src/lib/rust/crates/fantastic-ai" }
 fantastic-ai-core = { path = "../src/lib/rust/crates/bundles/fantastic-ai-core" }
 fantastic-anthropic-backend = { path = "../src/lib/rust/crates/bundles/fantastic-anthropic-backend" }
+fantastic-background = { path = "../src/tui/bundles/fantastic-background" }
 fantastic-bridge = { path = "../src/lib/rust/crates/bundles/fantastic-bridge" }
 fantastic-bundle = { path = "../src/lib/rust/crates/fantastic-bundle" }
+fantastic-canvas = { path = "../src/tui/bundles/fantastic-canvas" }
 fantastic-canvas-page = { path = "../src/tui/bundles/fantastic-canvas-page" }
 fantastic-core = { path = "../src/lib/rust/crates/bundles/fantastic-core" }
 fantastic-credential-store = { path = "../src/lib/rust/crates/bundles/fantastic-credential-store" }
 fantastic-exec = { path = "../src/lib/rust/crates/fantastic-exec" }
 fantastic-exec-bridge = { path = "../src/lib/rust/crates/bundles/fantastic-exec-bridge" }
 fantastic-file = { path = "../src/lib/rust/crates/bundles/fantastic-file" }
-fantastic-home = { path = "../src/tui/crates/fantastic-home" }
+fantastic-fs = { path = "../src/lib/rust/crates/fantastic-fs" }
+fantastic-host = { path = "../src/tui/crates/fantastic-host" }
 fantastic-io-bridge = { path = "../src/lib/rust/crates/fantastic-io-bridge" }
 fantastic-kernel = { path = "../src/lib/rust/crates/fantastic-kernel" }
+fantastic-kernels = { path = "../src/tui/bundles/fantastic-kernels" }
+fantastic-mail = { path = "../src/lib/rust/crates/bundles/fantastic-mail" }
 fantastic-mcp-client = { path = "../src/lib/rust/crates/bundles/fantastic-mcp-client" }
 fantastic-memory-rows = { path = "../src/lib/rust/crates/fantastic-memory-rows" }
 fantastic-ollama-backend = { path = "../src/lib/rust/crates/bundles/fantastic-ollama-backend" }
+fantastic-openai-backend = { path = "../src/lib/rust/crates/bundles/fantastic-openai-backend" }
 fantastic-py-agent = { path = "../src/lib/rust/crates/bundles/fantastic-py-agent" }
 fantastic-ram-store = { path = "../src/lib/rust/crates/bundles/fantastic-ram-store" }
+fantastic-ratatui = { path = "../src/lib/rust/crates/fantastic-ratatui" }
 fantastic-responses-backend = { path = "../src/lib/rust/crates/bundles/fantastic-responses-backend" }
-fantastic-scenario-probes = { path = "../src/lib/rust/crates/bundles/fantastic-scenario-probes" }
+fantastic-scheduler = { path = "../src/lib/rust/crates/bundles/fantastic-scheduler" }
+fantastic-sidebar = { path = "../src/tui/bundles/fantastic-sidebar" }
+fantastic-skin = { path = "../src/tui/bundles/fantastic-skin" }
 fantastic-sqlite-store = { path = "../src/lib/rust/crates/bundles/fantastic-sqlite-store" }
+fantastic-stdio-backend = { path = "../src/lib/rust/crates/bundles/fantastic-stdio-backend" }
 fantastic-tui = { path = "../src/tui" }
-fantastic-user = { path = "../src/tui/bundles/fantastic-user" }
-fantastic-user-home-store = { path = "../src/tui/bundles/fantastic-user-home-store" }
+fantastic-tui-channel = { path = "../src/tui/bundles/fantastic-tui-channel" }
+fantastic-user-home-store = { path = "../src/lib/rust/crates/bundles/fantastic-user-home-store" }
+fantastic-view-group = { path = "../src/tui/bundles/fantastic-view-group" }
 fantastic-vllm-backend = { path = "../src/lib/rust/crates/bundles/fantastic-vllm-backend" }
 fantastic-web = { path = "../src/lib/rust/crates/bundles/fantastic-web" }
 fantastic-web-mcp = { path = "../src/tui/bundles/fantastic-web-mcp" }

@@ -4,9 +4,10 @@
 //! - [`register`] is the base's `Extra`: it adds the six system agents' bundles
 //!   (`power.tools`, `network.tools`, `audio.tools`, `displays.tools`,
 //!   `notifications.tools`, `lock.tools`) to the registry, after the stock set.
-//! - [`BLUEPRINT`] seeds the six agents under `user` on a fresh folder. `user` calls them by
-//!   position (they are its children), so their records carry no lines. An agent's view
-//!   is its bundle's renderer ([`fantastic_system_agents::renderer`], by `handler_module`):
+//! - [`BLUEPRINT`] seeds the six agents under the sidebar on a fresh folder and names the
+//!   sidebar on every canvas, so each canvas page draws it. The page's leg calls the six by
+//!   the base's own line on the sidebar; nothing on a canvas holds one. An agent's view is
+//!   its bundle's renderer ([`fantastic_system_agents::renderer`], by `handler_module`):
 //!   nothing in the record.
 //!
 //! The OS connections are the bundles': made once per process on first use, and an
@@ -15,7 +16,7 @@
 
 pub use fantastic_system_agents::HANDLER_MODULES;
 
-/// The kiosk's blueprint: the six agents under `user`, for `fantastic_tui::seed_dir_with`.
+/// The kiosk's blueprint: the six agents under the sidebar, for `fantastic_tui::seed_dir_with`.
 pub const BLUEPRINT: &str = include_str!("blueprint.yaml");
 
 /// The base's `Extra` for the kiosk binary: the system agents' bundles, on the
@@ -28,9 +29,9 @@ pub fn register(reg: &mut fantastic_kernel::BundleRegistry) {
 mod tests {
     use super::*;
 
-    /// The first run seeds one agent of each bundle under `user`; a second writes nothing.
+    /// The first run seeds one agent of each bundle under the sidebar; a second writes nothing.
     #[test]
-    fn the_first_run_seeds_one_agent_of_each_bundle_under_user() {
+    fn the_first_run_seeds_one_agent_of_each_bundle_under_the_sidebar() {
         let dir = std::env::temp_dir().join(format!("kiosk-seed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
@@ -40,7 +41,7 @@ mod tests {
         let found: Vec<String> = walk(&dir);
         let records: Vec<String> = found
             .iter()
-            .filter(|p| p.contains("/user/agents/") && p.ends_with("/agent.yaml"))
+            .filter(|p| p.contains("/sidebar/agents/") && p.ends_with("/agent.yaml"))
             .filter_map(|p| std::fs::read_to_string(p).ok())
             .collect();
         for module in HANDLER_MODULES {
@@ -51,7 +52,7 @@ mod tests {
                     .filter(|t| t.lines().any(|l| l.trim() == line))
                     .count(),
                 1,
-                "one {module} under user: {found:?}"
+                "one {module} under the sidebar: {found:?}"
             );
         }
         assert!(

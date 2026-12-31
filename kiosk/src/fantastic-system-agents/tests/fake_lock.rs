@@ -1,7 +1,7 @@
 //! The lock agent against a real in-memory kernel, on a fake OS port: verb ->
 //! port call -> reply, port change -> `state` event to a watcher, no logind ->
-//! `available: false`, `on_delete` stops the loop, and `user` is the only
-//! caller the kernel lets through.
+//! `available: false`, `on_delete` stops the loop, and a caller with no
+//! line on it is refused (who holds one in the kiosk's tree: `kiosk/tests/placement.rs`).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -315,9 +315,9 @@ mod relay {
     #[derive(Debug, Deserialize, JsonSchema)]
     pub struct Record {}
 
-    fantastic_kernel::record!(Record);
+    fantastic_kernel::record!(texts: fantastic_kernel::test_support::NO_TEXTS; Record);
 
-    fantastic_kernel::verbs! { "call" => Forward }
+    fantastic_kernel::verbs! { texts: fantastic_kernel::test_support::NO_TEXTS; "call" => Forward }
 }
 
 #[async_trait]
@@ -374,9 +374,8 @@ async fn lock_is_reachable_by_user_only() {
             .kernel,
     );
     let root = k.root().unwrap().id.0.clone();
-    // the kiosk's tree: the lock is `user`'s child, so `user` calls it by position; an AI
-    // beside `user` holds no line on it
-    for id in ["user", "ai"] {
+    // a parent calls the lock by position; an AI beside the parent holds no line on it
+    for id in ["parent", "ai"] {
         let r = op(
             &k,
             &root,
@@ -389,17 +388,17 @@ async fn lock_is_reachable_by_user_only() {
     let r = op(
         &k,
         &root,
-        json!({"type": "create_agent", "parent_id": "user", "id": "lock",
+        json!({"type": "create_agent", "parent_id": "parent", "id": "lock",
                                  "handler_module": HANDLER_MODULE}),
     )
     .await;
     assert!(r.get("error").is_none(), "{r}");
     settled(&k, true).await;
     let call = |verb: &str| json!({"type": "call", "target": "lock", "payload": {"type": verb}});
-    // user: through
-    let r = op(&k, "user", call("lock")).await;
+    // the parent: through
+    let r = op(&k, "parent", call("lock")).await;
     assert_eq!(r["locked"], true, "{r}");
-    let r = op(&k, "user", call("state")).await;
+    let r = op(&k, "parent", call("state")).await;
     assert_eq!(r["available"], true, "{r}");
     // an AI with no line on it: refused by the kernel as an agent it cannot see (the one
     // answer for an agent that does not exist or is not the caller's to see), nothing
@@ -412,7 +411,7 @@ async fn lock_is_reachable_by_user_only() {
     }
     assert_eq!(fake.calls.lock().unwrap().len(), before);
     assert_eq!(
-        op(&k, "user", call("state")).await["locked"],
+        op(&k, "parent", call("state")).await["locked"],
         true,
         "still locked"
     );

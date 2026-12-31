@@ -8,13 +8,13 @@ resolver = "2"
 
 [workspace.dependencies]
 # The base, as any outside project takes it: a git dependency on its crates,
-# ONE repository and branch so Cargo resolves them to one commit (Cargo.lock
-# pins it). Never `path = "../src/..."`. To build against a local checkout of
+# ONE repository and ONE revision (the same `rev` on every line); Cargo.lock is
+# committed. Never `path = "../src/..."`. To build against a local checkout of
 # the base, copy `.cargo/config.toml.example` to `.cargo/config.toml`.
-fantastic-tui = { git = "https://github.com/aisixteen/fantastic", branch = "main" }
-fantastic-kernel = { git = "https://github.com/aisixteen/fantastic", branch = "main" }
-fantastic-core = { git = "https://github.com/aisixteen/fantastic", branch = "main" }
-fantastic-user-home-store = { git = "https://github.com/aisixteen/fantastic", branch = "main" }
+fantastic-tui = { git = "https://github.com/aisixteen/fantastic", rev = "8da7d1d77622736f89574a9b6cde9048c4aa88d6" }
+fantastic-kernel = { git = "https://github.com/aisixteen/fantastic", rev = "8da7d1d77622736f89574a9b6cde9048c4aa88d6" }
+fantastic-core = { git = "https://github.com/aisixteen/fantastic", rev = "8da7d1d77622736f89574a9b6cde9048c4aa88d6" }
+fantastic-user-home-store = { git = "https://github.com/aisixteen/fantastic", rev = "8da7d1d77622736f89574a9b6cde9048c4aa88d6" }
 
 [package]
 name = "fantastic-kiosk"
@@ -38,3 +38,9 @@ path = "src/main.rs"
 fantastic-tui = { workspace = true }
 fantastic-kernel = { workspace = true }
 fantastic-system-agents = { path = "src/fantastic-system-agents" }
+
+[dev-dependencies]
+# the calls of a booted kernel made as one of its agents (`tests/placement.rs`)
+fantastic-kernel = { workspace = true, features = ["test-support"] }
+serde_json = "1"
+tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time"] }

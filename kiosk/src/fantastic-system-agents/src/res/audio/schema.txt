@@ -1,0 +1,32 @@
+@@ verb.state
+No args. {available, why?, sinks: [{id, name, description, volume (0.0..1.5, what wpctl shows, two places), muted, default}], sources: [the same]}, each list by id.
+
+@@ verb.boot
+Kernel lifecycle — starts the agent's loop (reads pw-dump, follows pw-dump --monitor). Returns {running}.
+
+@@ verb.set_volume
+args: volume (number, clamped to 0.0..1.5), id? (a sink or source; the default sink when left out). Refused: bad_arg (no number), not_found (no such id, or no default sink), unavailable, failed. Returns the state.
+
+@@ verb.set_volume.volume
+The volume, clamped to 0.0..1.5.
+
+@@ verb.set_volume.id
+A sink or source; the default sink when left out.
+
+@@ verb.set_mute
+args: muted (bool), id? (a sink or source; the default sink when left out). Refused: bad_arg, not_found, unavailable, failed. Returns the state.
+
+@@ verb.set_mute.muted
+Mute (true) or unmute (false).
+
+@@ verb.set_mute.id
+A sink or source; the default sink when left out.
+
+@@ verb.set_default
+args: id (a sink or source). Makes it the default of its kind. Refused: bad_arg (no id), not_found, unavailable, failed. Returns the state.
+
+@@ verb.set_default.id
+A sink or source: it becomes the default of its kind.
+
+@@ record.Record
+The fields a audio agent's record carries beside the ones every record has: none.

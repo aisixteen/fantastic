@@ -31,7 +31,12 @@ pub const VERBS: [&str; 7] = [
     "set_dnd",
 ];
 
-const SENTENCE: &str = "The session's notification server: this agent owns org.freedesktop.Notifications, so every notification a program sends lands in `state`. `notify` posts one, `dismiss` and `dismiss_all` close them, `invoke` triggers an action, `set_dnd` marks new ones quiet.";
+/// What the bundle is for, its `man` and the sentence of its `reflect`.
+const MAN: &str = include_str!("res/notifications/man.txt");
+
+/// The descriptions of this bundle's verb and record schemas, by key.
+static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/notifications/schema.txt"));
 
 /// The verbs that are intents.
 const ACTS: [&str; 5] = ["notify", "dismiss", "dismiss_all", "invoke", "set_dnd"];
@@ -53,7 +58,7 @@ impl Machine for NotificationsVm {
         Event::Tick { now_ms }
     }
     fn intent(verb: &str, args: &Value) -> Option<Event> {
-        let text = |k: &str| args.get(k).and_then(Value::as_str).map(str::to_string);
+        let arg = |k: &str| args.get(k).and_then(Value::as_str).map(str::to_string);
         // an id that is no u32 names no notification
         let id = args.get("id").filter(|v| !v.is_null()).map(|v| {
             v.as_u64()
@@ -64,10 +69,10 @@ impl Machine for NotificationsVm {
             verb: verb.into(),
             args: Args {
                 id,
-                action: text("action"),
-                summary: text("summary"),
-                body: text("body"),
-                urgency: text("urgency"),
+                action: arg("action"),
+                summary: arg("summary"),
+                body: arg("body"),
+                urgency: arg("urgency"),
                 on: args.get("on").and_then(Value::as_bool),
                 now_ms: driver::now_ms(),
             },
@@ -102,6 +107,9 @@ impl Port<NotificationsVm> for NotificationsPort {
     }
     fn changes(&self) -> mpsc::Receiver<Event> {
         self.0.changes()
+    }
+    async fn stop(&self) {
+        self.0.release().await;
     }
 }
 
@@ -163,18 +171,15 @@ impl NotificationsBundle {
             Source::Real => sys::notifications().await,
             Source::Fixed(p) => Arc::clone(p),
         };
-        let (drv, task) = Driver::start(
+        let running = driver::enter(
+            &self.running,
             kernel,
             id,
             "notifications_loop",
             NotificationsVm::new(Config::default()),
             Arc::new(NotificationsPort(port)),
         );
-        self.running
-            .lock()
-            .expect("running poisoned")
-            .insert(id.clone(), (drv, task));
-        json!({"running": true})
+        json!({"running": running})
     }
 
     async fn state(&self, id: &AgentId) -> Value {
@@ -192,7 +197,7 @@ impl NotificationsBundle {
             Some(d) => d.intent(verb, &driver::args(args)).await,
             None => driver::refusal(
                 "unavailable",
-                &format!("{verb}: the notifications agent has not booted"),
+                &crate::text("not_booted", &[("verb", verb), ("agent", "notifications")]),
             ),
         }
     }
@@ -267,9 +272,10 @@ mod declared {
     #[derive(Debug, Deserialize, JsonSchema)]
     pub struct Record {}
 
-    fantastic_kernel::record!(Record);
+    fantastic_kernel::record!(texts: super::SCHEMA_TEXTS; Record);
 
     fantastic_kernel::verbs! {
+        texts: super::SCHEMA_TEXTS;
         "state" => State,
         "boot" => Boot,
         "notify" => Notify,
@@ -290,7 +296,7 @@ impl Handler for NotificationsBundle {
     }
 
     fn man(&self) -> &'static str {
-        SENTENCE
+        MAN
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -316,8 +322,7 @@ impl Handler for NotificationsBundle {
             Verbs::State(_) => self.state(agent_id).await,
             Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
-                let mut r =
-                    json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
+                let mut r = json!({"id": agent_id.0, "sentence": MAN, "available": s["available"]});
                 if let Some(why) = s.get("why").filter(|w| !w.is_null()) {
                     r["why"] = why.clone();
                 }
@@ -332,15 +337,16 @@ impl Handler for NotificationsBundle {
         Ok(Some(reply))
     }
 
-    /// The loop dies with the agent.
+    /// The loop dies with the agent, and the name on the bus is free again.
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         let gone = self
             .running
             .lock()
             .expect("running poisoned")
             .remove(agent_id);
-        if let Some((_, task)) = gone {
+        if let Some((drv, task)) = gone {
             kernel.cancel_task(&task).await;
+            drv.stop().await;
         }
         Ok(())
     }

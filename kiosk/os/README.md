@@ -1,20 +1,20 @@
 # fantastic OS
 
-A machine that boots straight into the desktop app's Home. Debian 13 "trixie",
-minimal and headless, plus two packages:
+A machine that boots straight into a fantastic canvas, full screen. Debian 13
+"trixie", minimal and headless, plus two packages:
 
 - `aisixteen-fantastic`: the desktop app's `.deb`. It installs
-  `/usr/bin/fantastic-app` and its sidecar `/usr/bin/fantastic`; the app hosts
-  the home kernel in-process.
-- `fantastic-session`: turns any headless Debian into the kiosk. A system unit,
-  `fantastic-kiosk.service`, logs the user `fantastic` in on tty1 (a PAM and
-  logind session on seat0) and runs `cage` with one client,
-  `fantastic-app --fullscreen`. Screen blanking is off.
+  `/usr/bin/fantastic-app` and `/usr/bin/fantastic`, here the kiosk binary
+  (`fantastic-kiosk`: the base plus the machine's agents).
+- `fantastic-session`: turns any headless Debian into the kiosk. A user unit,
+  `fantastic-system.service`, serves the canvas of `/home/fantastic/system`. A system
+  unit, `fantastic-kiosk.service`, logs the user `fantastic` in on tty1 (a PAM and
+  logind session on seat0), waits until that canvas serves, and runs `cage` with one
+  client, `fantastic-app --fullscreen <the canvas's URL>`. Screen blanking is off.
 
-There is no browser, no desktop environment and no display manager. A folder is
-opened by typing its path into the Home card's field (kiosk mode has no folder
-dialog). The canvases the app starts keep running when the kiosk restarts, and
-the new app adopts them.
+There is no browser, no desktop environment and no display manager. The kiosk shows
+that one canvas: a fullscreen app has no menu and no folder dialog. The canvas's kernel
+is not the app's, so it keeps running when the kiosk's screen restarts.
 
 ```
 kiosk/os/
@@ -45,14 +45,13 @@ as the main README says.
 ## Build the packages
 
 The base builds the app's `.deb` (`scripts/build/deb.sh`); `kiosk/os/build/debs.sh`
-takes it, replaces its sidecar `/usr/bin/fantastic` with the `fantastic-kiosk`
-binary, and builds `fantastic-session`:
+takes it, replaces its `/usr/bin/fantastic` with the `fantastic-kiosk` binary, and builds `fantastic-session`:
 
 ```sh
-sh scripts/build/cli.sh --target x86_64-unknown-linux-musl     # the base's sidecar
+sh scripts/build/cli.sh --target x86_64-unknown-linux-musl     # the base's CLI
 sh scripts/build/app.sh --target x86_64-unknown-linux-musl     # the app
 sh scripts/build/deb.sh --target x86_64-unknown-linux-musl     # dist/deb/fantastic-app-*.deb
-(cd kiosk && cargo build --release --target x86_64-unknown-linux-gnu)
+(cd kiosk && cargo build --release --locked --target x86_64-unknown-linux-gnu)
 sh kiosk/os/build/debs.sh --target x86_64-unknown-linux-gnu    # dist/kiosk/deb/*.deb
 ```
 
@@ -88,7 +87,8 @@ needs: `cage`, `libgl1-mesa-dri` (WebKit's EGL) and `fonts-dejavu-core`.
 
 The checked path is the CI one: `fantastic-e2e boot-check` boots the `ci` profile
 image, drives it through QMP and the guest agent, and writes screenshots and
-logs:
+logs. Its steps, and `e2e-system`'s, still expect a home kernel in the app and fail on
+this image until they are moved to the system canvas (`kiosk/README.md`, open steps):
 
 ```sh
 cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- boot-check \
@@ -151,8 +151,11 @@ The kiosk is an ordinary systemd unit: `sudo systemctl edit fantastic-kiosk`.
   ```ini
   [Service]
   ExecStart=
-  ExecStart=/usr/bin/cage -d -- /usr/bin/fantastic-app --fullscreen
+  ExecStart=/bin/sh -c 'systemctl --user start fantastic-system.service && exec "$$@"' sh /usr/bin/cage -d -- /usr/bin/fantastic-app --fullscreen http://127.0.0.1:8088/canvas_page/file/index.html?canvas=canvas_root
   ```
+- **Another port.** The canvas's port, 8088, is in both units: `ExecStart=` of
+  `fantastic-system.service` (`--port`) and of `fantastic-kiosk.service` (the URL).
+  Change both.
 
 The session sets no `WEBKIT_*` variable. WebKit's environment on real GPUs
 belongs to the app.
@@ -163,15 +166,20 @@ belongs to the app.
 |---|---|---|
 | automatic login | `fantastic-kiosk.service` (`User=`, `PAMName=`, `TTYPath=/dev/tty1`), `/etc/pam.d/fantastic-kiosk`, `libpam-systemd` | a logind session on seat0, type `wayland`: device ACLs for DRM and input, `XDG_RUNTIME_DIR`, the user manager |
 | the compositor | `cage` | one full-screen client: the app |
-| the app | `/usr/bin/fantastic-app --fullscreen` | the home kernel in-process, its web host on 127.0.0.1, the run file `~/.fantastic/app/home.yaml`, the Home page in one window |
-| the canvases | `/usr/bin/fantastic`, the app's sidecar | each opened folder's kernel and page, on 127.0.0.1; they outlive a restart of the kiosk (`KillUserProcesses=no`) |
+| the app | `/usr/bin/fantastic-app --fullscreen <url>` | one window on the system canvas's page; it runs no kernel of its own |
 | no blanking | kernel default, `consoleblank=0`, logind `IdleAction=ignore` | the screen stays on |
-| the system canvas | `fantastic-system.service`, a user unit (`ConditionUser=fantastic`, `Type=notify`), `upower`, `wlr-randr` | the machine's agents (`fantastic canvas` on the kiosk binary), see below; `audio` uses the image's PipeWire, WirePlumber (`wpctl`) and `pw-dump`; `displays` needs `wlr-randr` (the system canvas sets `WAYLAND_DISPLAY`) |
+| the system canvas | `fantastic-system.service`, a user unit (`ConditionUser=fantastic`, `Type=notify`), `upower`, `wlr-randr` | the machine's agents (`fantastic canvas --port 8088` on the kiosk binary), see below; `audio` uses the image's PipeWire, WirePlumber (`wpctl`) and `pw-dump`; `displays` needs `wlr-randr` (the system canvas sets `WAYLAND_DISPLAY`) |
 
 `Restart=always` brings the kiosk back 2 s after the app quits or crashes, with
-no start-rate limit. The unit sets `SHELL` through the user's passwd entry
-(`/bin/bash`); the home starts every canvas in the login environment `$SHELL`
-prints, and fails without it.
+no start-rate limit.
+
+**The order.** A system unit cannot name a user unit in `After=`, so
+`fantastic-kiosk.service` starts `fantastic-system.service` itself, inside the login
+session, before `cage`: `systemctl --user start` returns when the canvas serves
+(`Type=notify`). If that unit fails, the kiosk's unit ends and starts again 2 s later.
+The app gets the canvas's URL and not its folder: for a folder the app boots a kernel in
+its own process, with the base's agents only, and it refuses a folder another kernel
+holds.
 
 ### The system canvas
 
@@ -180,20 +188,19 @@ The machine's basics as agents an AI calls like any other (`power`, `network`,
 UPower and logind; NetworkManager's devices and Wi-Fi; PipeWire's sinks and sources
 over `pw-dump` and `wpctl`; the compositor's outputs over `wlr-randr` and the
 backlight over logind; the session's notification server; the PIN lock screen;
-`fantastic readme system`) live in one ordinary fantastic folder,
-`/home/fantastic/system`, whose kernel runs `fantastic canvas` (the kiosk binary, which adds the machine's agents) as a
-systemd **user** unit, `fantastic-system.service`. The Home lists it as `system`;
-its page holds the cells, placed from the host tiles.
+`kiosk/docs/system.md`) live in one ordinary fantastic folder,
+`/home/fantastic/system`, whose kernel runs `fantastic canvas --port 8088` (the kiosk binary) as a
+systemd **user** unit, `fantastic-system.service`. The six are children of the canvas's
+`sidebar` agent, and their views are on its page.
 
-- **Why a unit, not the Home.** It runs from boot with nobody at the screen; systemd
-  supervises it and restarts it; and it is in no logind session, so a kiosk restart
-  leaves no stale session behind it (logind resolves `session/auto` to the caller's
-  own session, else the user's `Display`). Its environment is in the unit
+- **Why a unit, not the app.** The kernel needs the kiosk binary's agents, which the app
+  does not have; systemd supervises it and restarts it; and it is in no logind session,
+  so a kiosk restart leaves no stale session behind it (logind resolves `session/auto` to
+  the caller's own session, else the user's `Display`). Its environment is in the unit
   (`DBUS_SESSION_BUS_ADDRESS`, `WAYLAND_DISPLAY`; `XDG_RUNTIME_DIR` comes from the
   user manager), not from a login shell.
 - **Readiness.** `Type=notify`: the CLI sends `READY=1` to `$NOTIFY_SOCKET` once the
-  canvas serves and its MCP socket listens. Then `ExecStartPost=` lists it in the
-  Home (`register_home_folder`) through `fantastic send`.
+  canvas serves and its MCP socket listens.
 - **Files.** `usr/lib/systemd/user/fantastic-system.service` (enabled for every
   user's manager by the maintainer scripts, `deb-systemd-helper --user`; it runs in
   the kiosk user's only), `usr/lib/tmpfiles.d/fantastic-session.conf` (the folder,
@@ -202,16 +209,10 @@ its page holds the cells, placed from the host tiles.
 - **Polkit.** There is no polkit agent, so every `auth_*` answer is a refusal. The
   rule grants the user `fantastic`, whatever the state of the kiosk session,
   NetworkManager's actions and logind's power off, reboot, suspend and hibernate.
-- **The lock.** The Home page covers itself while `lock` says locked; it dials this
-  canvas's socket, whose `web` record lets the Home's origin in (read from
-  `~/.fantastic/app/home.yaml`). A UI lock, not a security boundary.
+- **The lock.** The `lock` agent's own view covers the whole page while `lock` says
+  locked. A UI lock, not a security boundary.
 - **Purge** removes the unit's link and keeps `/home/fantastic/system`: it is the
   user's data, like the user.
-- **The Home's actions on this row.** `stop` is a restart (SIGTERM; systemd starts it
-  2 s later). `remove` lasts until the unit next starts; to drop it for good:
-  `systemctl --user disable --now fantastic-system`, then `remove`. `start` is not
-  for it: in those 2 s it would make a second host in the kiosk's session, holding
-  the folder while systemd retries.
 
 ### No blanking, all of it
 
@@ -234,7 +235,7 @@ printf '%s\n' '{"execute":"qmp_capabilities"}' \
 
 ## Security
 
-- **Loopback only.** The home kernel and every canvas listen on 127.0.0.1. This
+- **Loopback only.** The system canvas listens on 127.0.0.1. This
   covers the kiosk. The shipped image has no debugging surface: no
   WebKit inspector (the release app is built without devtools), no WebDriver and no
   forwarder. `socat` and the guest agent exist in the `ci` profile only.
@@ -242,8 +243,10 @@ printf '%s\n' '{"execute":"qmp_capabilities"}' \
   login). tty1 is the kiosk; the other VTs ask for a login nobody can give until
   an administrator sets a password. The PAM service `fantastic-kiosk` denies
   `auth`: it only opens the session.
-- **Opening a folder.** A folder is opened by typing its path into the Home card.
-  Anyone at the keyboard can open any folder the user `fantastic` can read.
+- **The canvas is open.** Anyone at the keyboard can use the canvas, its terminals
+  included, as the user `fantastic`, unless a PIN is set and the screen is locked.
+  A restart opens the screen: the lock is not kept over a restart of the kernel or of the machine,
+  whether a PIN is set or not.
 - **Removal.** Removing `fantastic-session` masks the unit and keeps the user and
   its home; purging removes the unit and the PAM file. Debian packages do not
   delete users.
@@ -253,29 +256,20 @@ is out of scope for this image.
 
 ## CI
 
-`.github/workflows/kiosk.yml` builds and tests the kiosk on its own:
+`.github/workflows/kiosk.yml` builds and tests the kiosk on its own, run by hand:
 
-- `units`: the kiosk workspace (`cargo test`, the boundary test), and the lock
-  screen's and tile size's TypeScript tests.
-- `system-agents`: the six agents on a fake D-Bus (`cargo test -- --ignored`).
+- `units`: the kiosk workspace (`cargo test --workspace --locked`).
+- `system-agents`: the six agents on private D-Bus daemons (`cargo test -- --ignored`).
 - `session-package`: `shellcheck -s sh` of the maintainer scripts and the unit
-  tests of the image's checks (`cargo test --manifest-path e2e/Cargo.toml --lib ci::`).
-- `image` (push to main, or by hand): the `fantastic-kiosk` binary, the latest
-  Release's app `.deb` with that binary as its sidecar plus `fantastic-session`
+  tests of the image's checks (`cargo test --manifest-path e2e/Cargo.toml --locked --lib ci::`).
+- `image`: the `fantastic-kiosk` binary, the base's app `.deb` built from the same
+  commit with that binary as its `/usr/bin/fantastic`, plus `fantastic-session`
   (`debs.sh`), an install on a stock `debian:trixie-slim` container without
   Recommends (remove masks the unit, purge leaves no link and no PAM file, the
   user stays), the mkosi image of exactly those packages, `boot-check` and
   `e2e-system` in QEMU (x86-64 on KVM; arm64 on TCG, not a gate yet). It keeps
   `os-check-<arch>` (screenshots, `boot_check.log`, `serial.log`, and on failure the
   journal and the kiosk's status) and `os-e2e-system-<arch>` for 14 days.
-
-`boot-check` checks, in the booted image: the run file names a live
-`fantastic-app` with `SHELL` set; the logind session is `wayland` on seat0/tty1
-and active; the app announced its home; `home` `list` answers over `/user/ws`;
-the screen is not blank and changes when a canvas page opens; a canvas started
-from the kiosk runs on the sidecar; and after SIGTERM to the app the kiosk comes
-back (`NRestarts` + 1, a new pid), the canvas keeps its pid and is adopted, and
-the page checks pass again.
 
 The Wi-Fi fixture of the system canvas's network checks is in the `ci` profile only:
 `fantastic-ci-hwsim.service` loads `mac80211_hwsim` with two radios and runs hostapd

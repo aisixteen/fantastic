@@ -12,6 +12,15 @@ pub mod notifications;
 pub mod power;
 pub mod sys;
 
+/// This crate's refusal and error texts.
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
+/// This crate's text `key` with its parameters filled.
+fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
+
 /// The `handler_module` of each agent: the blueprint seeds one agent of each, and host code
 /// knows an agent by its bundle, never by its id (#920).
 pub const HANDLER_MODULES: [&str; 6] = [
@@ -61,4 +70,37 @@ pub fn register(reg: &mut fantastic_kernel::BundleRegistry) {
         notifications::NotificationsBundle::new(),
     );
     reg.register(lock::HANDLER_MODULE, lock::LockBundle::new());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The resource file loads, and every call names a key it holds with exactly its
+    /// parameters.
+    #[test]
+    fn the_texts_match_their_calls() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let problems = fantastic_kernel::refusal::check::check_sources(&TEXTS, &root);
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+
+    /// A PIN and a Wi-Fi password are recorded as `[secret]` only.
+    #[test]
+    fn the_secret_arguments_are_marked() {
+        use fantastic_kernel::bundle::Handler;
+        let marks = |b: &dyn Fn(&serde_json::Value) -> Vec<String>, p| b(&p);
+        let lock = lock::LockBundle::new();
+        let set = serde_json::json!({"type": "set_pin", "new": "1234", "old": "4321"});
+        let got = marks(&|p| Handler::payload_secret(&lock, p), set);
+        assert!(["pin", "new", "old"]
+            .iter()
+            .all(|k| got.contains(&k.to_string())));
+        let network = network::NetworkBundle::new();
+        let connect = serde_json::json!({"type": "connect", "ssid": "a", "password": "p"});
+        assert_eq!(
+            marks(&|p| Handler::payload_secret(&network, p), connect),
+            ["password"]
+        );
+    }
 }

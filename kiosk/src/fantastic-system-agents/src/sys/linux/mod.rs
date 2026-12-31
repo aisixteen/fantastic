@@ -35,7 +35,7 @@ async fn session() -> Result<zbus::Connection, OsError> {
         .get_or_init(|| async { zbus::Connection::session().await.map_err(|e| e.to_string()) })
         .await
         .clone()
-        .map_err(|e| OsError::Unavailable(format!("the session bus is not reachable: {e}")))
+        .map_err(|e| OsError::Unavailable(crate::text("bus.session", &[("why", &e)])))
 }
 
 async fn system() -> Result<zbus::Connection, OsError> {
@@ -43,7 +43,7 @@ async fn system() -> Result<zbus::Connection, OsError> {
         .get_or_init(|| async { zbus::Connection::system().await.map_err(|e| e.to_string()) })
         .await
         .clone()
-        .map_err(|e| OsError::Unavailable(format!("the system bus is not reachable: {e}")))
+        .map_err(|e| OsError::Unavailable(crate::text("bus.system", &[("why", &e)])))
 }
 
 /// The power port on the system bus; a bus that cannot be reached is a port
@@ -164,6 +164,16 @@ impl LockOs for Absent {
     }
 }
 
+/// `work` on one of the runtime's blocking threads: what touches the disk or starts a
+/// program may keep its thread, and the agents share theirs.
+pub(crate) async fn off<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, OsError> + Send + 'static,
+) -> Result<T, OsError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| OsError::Failed(e.to_string()))?
+}
+
 /// A D-Bus error as the port's error.
 pub(crate) fn os_error(e: zbus::Error, service: &str) -> OsError {
     let fdo = match e {
@@ -172,7 +182,7 @@ pub(crate) fn os_error(e: zbus::Error, service: &str) -> OsError {
     };
     match fdo {
         zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NameHasNoOwner(_) => {
-            OsError::Unavailable(format!("{service} is not on the system bus"))
+            OsError::Unavailable(crate::text("bus.no_service", &[("service", service)]))
         }
         zbus::fdo::Error::AccessDenied(m) | zbus::fdo::Error::AuthFailed(m) => OsError::Denied(m),
         zbus::fdo::Error::Failed(m) => OsError::Failed(m),

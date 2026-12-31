@@ -29,7 +29,12 @@ pub const VERBS: [&str; 6] = [
     "boot",
 ];
 
-const SENTENCE: &str = "The machine's audio: PipeWire sinks and sources through pw-dump and wpctl. Read `state`; `set_volume`, `set_mute` and `set_default` act on a sink or source by `id`, the first two on the default sink when the id is left out.";
+/// What the bundle is for, its `man` and the sentence of its `reflect`.
+const MAN: &str = include_str!("res/audio/man.txt");
+
+/// The descriptions of this bundle's verb and record schemas, by key.
+static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/audio/schema.txt"));
 
 /// The verbs that are intents.
 const ACTS: [&str; 3] = ["set_volume", "set_mute", "set_default"];
@@ -153,18 +158,15 @@ impl AudioBundle {
             Source::Real => sys::audio().await,
             Source::Fixed(p) => Arc::clone(p),
         };
-        let (drv, task) = Driver::start(
+        let running = driver::enter(
+            &self.running,
             kernel,
             id,
             "audio_loop",
             AudioVm::new(Config::default()),
             Arc::new(AudioPort(port)),
         );
-        self.running
-            .lock()
-            .expect("running poisoned")
-            .insert(id.clone(), (drv, task));
-        json!({"running": true})
+        json!({"running": running})
     }
 
     async fn state(&self, id: &AgentId) -> Value {
@@ -182,7 +184,7 @@ impl AudioBundle {
             Some(d) => d.intent(verb, &driver::args(args)).await,
             None => driver::refusal(
                 "unavailable",
-                &format!("{verb}: the audio agent has not booted"),
+                &crate::text("not_booted", &[("verb", verb), ("agent", "audio")]),
             ),
         }
     }
@@ -242,9 +244,10 @@ mod declared {
     #[derive(Debug, Deserialize, JsonSchema)]
     pub struct Record {}
 
-    fantastic_kernel::record!(Record);
+    fantastic_kernel::record!(texts: super::SCHEMA_TEXTS; Record);
 
     fantastic_kernel::verbs! {
+        texts: super::SCHEMA_TEXTS;
         "state" => State,
         "boot" => Boot,
         "set_volume" => SetVolume,
@@ -263,7 +266,7 @@ impl Handler for AudioBundle {
     }
 
     fn man(&self) -> &'static str {
-        SENTENCE
+        MAN
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -289,8 +292,7 @@ impl Handler for AudioBundle {
             Verbs::State(_) => self.state(agent_id).await,
             Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
-                let mut r =
-                    json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
+                let mut r = json!({"id": agent_id.0, "sentence": MAN, "available": s["available"]});
                 if let Some(why) = s.get("why").filter(|w| !w.is_null()) {
                     r["why"] = why.clone();
                 }

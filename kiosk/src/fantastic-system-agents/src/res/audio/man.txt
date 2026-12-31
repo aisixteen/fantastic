@@ -1,0 +1,1 @@
+The machine's audio: PipeWire sinks and sources through pw-dump and wpctl. Read `state`; `set_volume`, `set_mute` and `set_default` act on a sink or source by `id`, the first two on the default sink when the id is left out.
