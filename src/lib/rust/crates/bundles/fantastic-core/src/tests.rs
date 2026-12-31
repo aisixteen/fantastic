@@ -1223,3 +1223,11 @@ async fn records_written_at_once_are_all_in_the_order() {
         );
     }
 }
+
+/// The view (#1464) reads this agent's reflect whole.
+#[test]
+fn renderer_is_declared() {
+    let src = Handler::renderer(&KernelStateBundle::default(), &Map::new()).expect("a renderer");
+    assert!(src.contains("export const mount = (ctx)"), "{src}");
+    assert!(src.contains("args: { detail: \"full\" }"), "{src}");
+}

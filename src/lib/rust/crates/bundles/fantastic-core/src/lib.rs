@@ -43,6 +43,9 @@ pub const HANDLER_MODULE: &str = "kernel_state.tools";
 /// its declared verbs (`docs`, `reflect`).
 const MAN: &str = include_str!("res/man.txt");
 
+/// THE RENDERER (#1464): the ES module the page mounts in this agent's frame.
+const RENDERER: &str = include_str!("kernel_state_renderer.js");
+
 /// This bundle's refusal and error texts (`res/refusals.txt`, #760).
 static TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
@@ -554,6 +557,11 @@ impl Handler for KernelStateBundle {
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
+    }
+
+    /// The kernel's name, its folders and store, and its agents by kind (`kernel_state_renderer.js`).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     /// META BUNDLES before the tree loads, read through the clamp from the

@@ -18,6 +18,6 @@ Large cell: 6. the same values, with nothing cut or scrolled sideways (checked i
 
 7. No error on the page.
 
-The page's leg holds no line on the project's file agent in the shipped tree, so the page cannot tell where a file agent's folder is among its own files, and the files of a view are no buttons there. This case adds that line (`files: {call: [reflect, list]}`) to its own tree.
+The tree is the shipped one: the page finds the file agent's folder among its own files, so a file of the view is a button there (#1469).
 
 Pictures (`file-<small|large>-<dark|day>.png`) are written beside the run's other files.

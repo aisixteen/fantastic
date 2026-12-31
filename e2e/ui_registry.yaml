@@ -57,6 +57,7 @@ tests:
   E360_file_agent_view: {tag: independent, guards: "#1460", reason: "what a file agent's view says of its record and its folder; the case sizes the cell itself"}
   E362_skin_view: {tag: independent, guards: "#1462", reason: "what the skin agent's view says of its record and what a press in it does to the page; the case sizes the cell itself"}
   E363_background_view: {tag: independent, guards: "#1463", reason: "what the background agent's view says of its record and what a press in it does to the page; the case sizes the cell itself"}
+  E364_kernel_view: {tag: independent, guards: "#1464", reason: "what the root's view says of its kernel; the case sizes the cell itself"}
   E365_page_leg_view: {tag: independent, guards: "#1465", reason: "what the page connection's view says of its record; the case sizes the cell itself"}
   E366_cli_leg_view: {tag: independent, guards: "#1466", reason: "what the coding CLI connection's view says of its record; the case sizes the cell itself"}
   E41_deck_order: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model reads a deck through calls"}
