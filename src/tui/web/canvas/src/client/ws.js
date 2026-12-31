@@ -33,6 +33,10 @@ const CUT = { error: "the page's socket closed before the answer came", reason: 
  *  (`draining`), so the socket closes next and the reconnect reads it again. */
 export const readAgain = (r) => r !== null && typeof r === "object" && (r["reason"] === "transport_error" || r["reason"] === "draining");
 
+/** An answer that never came, and comes with the next (re)connect: the socket closed first, or the kernel is shutting
+ *  down. Unlike `readAgain` it is no `transport_error` an agent answered itself (a disk that refused): that one is said. */
+export const wasCut = (r) => r !== null && typeof r === "object" && (r["error"] === CUT.error || r["reason"] === "draining");
+
 /** A reply's data is the ACK of a launched call (its result comes as the settle). */
 const isAck = (d) => {
   const r = d;

@@ -216,8 +216,8 @@ impl Handler for FileBundle {
         &record::RECORD
     }
 
-    /// A VIEW is drawn by its renderer (`file_renderer.js`, for its kind and path); a
-    /// bridge has none (the canvas shows its name).
+    /// A VIEW is drawn by its renderer (`file_renderer.js`, for its kind and path), a bridge by
+    /// its own (`bridge_renderer.js`).
     fn renderer(&self, record: &Map<String, Value>) -> Option<String> {
         views::renderer(record)
     }

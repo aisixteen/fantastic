@@ -30,6 +30,8 @@ const FOLDER_GRANTS: [&str; 3] = ["list", "watch_path", "unwatch_path"];
 /// module for a file and a folder, its pure header logic (`file_head.mjs`) spliced in with
 /// the `export` keywords dropped.
 const RENDERER_JS: &str = include_str!("file_renderer.js");
+/// The renderer of a bridge itself, a record with no `view` (#1460).
+const BRIDGE_JS: &str = include_str!("bridge_renderer.js");
 /// The pure header logic of a file view (an ES module): spliced into [`RENDERER_JS`] here, and
 /// served by the canvas page as a module of its own, so the two drawings of a file share it.
 pub const HEAD_JS: &str = include_str!("file_head.mjs");
@@ -39,13 +41,13 @@ pub(crate) fn js_string(s: &str) -> String {
     json!(s).to_string().replace('<', "\\u003c")
 }
 
-/// THE RENDERER of a view record (`view: file|folder`): the module for this view's kind
-/// and path; `None` for any other record of this bundle (a bridge is shown by its name).
+/// THE RENDERER of a record of this bundle: for a view (`view: file|folder`) the module for its
+/// kind and path, for a bridge (no `view`) its own; `None` for a `view` of another kind.
 pub(crate) fn renderer(meta: &Map<String, Value>) -> Option<String> {
-    let kind = meta
-        .get("view")
-        .and_then(Value::as_str)
-        .filter(|k| *k == FILE || *k == FOLDER)?;
+    let Some(kind) = meta.get("view").filter(|v| !v.is_null()) else {
+        return Some(BRIDGE_JS.to_string());
+    };
+    let kind = kind.as_str().filter(|k| *k == FILE || *k == FOLDER)?;
     let path = meta.get("path").and_then(Value::as_str).unwrap_or("");
     Some(
         RENDERER_JS
