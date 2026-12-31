@@ -35,6 +35,7 @@
 #   ├── memory                     sqlite_store — THE AI store
 #   ├── page_credentials           credential_store — the page's keys, outside the user space
 #   ├── cli_credentials            credential_store — the shell's and the coding CLI's keys
+#   ├── keychain_credentials       credential_store — the same trust area's, in the system's keychain
 #   ├── files                      file_bridge over the work folder
 #   ├── exec                       exec_bridge — operator power
 #   ├── home                       the user's home store (~/.fantastic)
@@ -159,6 +160,11 @@ agents:
     handler_module: credential_store.tools
   - id: cli_credentials
     handler_module: credential_store.tools
+  # the second place of the same trust area: a chat's setup asks where a new key is to be kept,
+  # where the system has a keychain
+  - id: keychain_credentials
+    handler_module: credential_store.tools
+    backend: keychain
 
   # THE WORK FOLDER (the project): the bridge exposes its whole root, so the file
   # views over it (`static_files`, a file tree, a previewer) read, list and watch it.
@@ -215,15 +221,16 @@ agents:
     can:
       memory: {call: [append, read]}
       "@root": {call: [reflect]}
-      # it lists the store's entries and declares one more
+      # it lists the entries of the key stores a person may pick from, and declares one more
       cli_credentials: {update: [refs]}
+      keychain_credentials: {update: [refs]}
       # what a chat runs on, on the main canvas
       canvas_root: {update: [provider_id, model, context_window]}
       setup:
         create:
           who: ["*"]
           what:
-            anthropic_backend.tools: &setup_anthropic {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: &setup_provider_can {memory: {call: [append, read]}, cli_credentials: {call: [get]}}}
+            anthropic_backend.tools: &setup_anthropic {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: &setup_provider_can {memory: {call: [append, read]}, cli_credentials: {call: [get]}, keychain_credentials: {call: [get]}}}
             responses_backend.tools: &setup_responses {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: *setup_provider_can}
             openai_backend.tools: &setup_openai {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: *setup_provider_can}
             ollama_backend.tools: &setup_ollama {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", num_ctx: "*", memory_store_id: memory, can: *setup_provider_can}
@@ -258,6 +265,7 @@ agents:
       page_credentials: {call: [set, list]}
       # and the lines of a provider `rest` makes: its key and its settings
       cli_credentials: {call: [set, list, get]}
+      keychain_credentials: {call: [set, list, get]}
       memory: {call: [append, read]}
       # the cap of rest's line: the providers it makes there
       setup: {create: *setup_makes}
@@ -365,6 +373,7 @@ agents:
           prompt_file: {call: [read]}
           mcp_config: {call: [list, watch_path, unwatch_path]}
           cli_credentials: {call: [list]}
+          keychain_credentials: {call: [list]}
           # a key's `set` on the page's store (a plain verb)
           page_credentials: {call: [set, list]}
           # the sidebar beside the canvas: its lists draw by their own renderers (#904)
@@ -398,8 +407,9 @@ agents:
         file_bridge_id: mcp_config
         mcp_config_file: .mcp.json
         can:
-          # a key's `set` on the coding CLI's store (a plain verb)
+          # a key's `set` on the coding CLI's stores (a plain verb)
           cli_credentials: {call: [set]}
+          keychain_credentials: {call: [set]}
           # what a coding CLI makes on the main canvas: file bridges and MCP servers;
           # never a terminal (#917)
           canvas_root:

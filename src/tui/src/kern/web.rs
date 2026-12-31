@@ -827,7 +827,7 @@ mod blueprint_grant_tests {
         );
     }
 
-    /// #756, #917, #918: WHO READS A KEY. The two key stores answer `get` to these agents of the
+    /// #756, #917, #918: WHO READS A KEY. The key stores answer `get` to these agents of the
     /// seeded tree and to no other. No leg reads one (the page's, the coding CLI's, the address
     /// `rest`): the first two only ever set one, each on its own store. The web host holds the
     /// line as the cap of the provider `rest` makes, and the setup backend, a script with no
@@ -862,6 +862,11 @@ mod blueprint_grant_tests {
             who("list", "cli_credentials"),
             ["canvas_ws", ROOT, "setup", "web"]
         );
+        // the second place of the coding CLI's keys: the providers a setup makes read it, no cell
+        let chain = "keychain_credentials";
+        assert_eq!(who("get", chain), [ROOT, "setup", "web"]);
+        assert_eq!(who("set", chain), [ROOT, "mcp", "setup", "web"]);
+        assert_eq!(who("list", chain), ["canvas_ws", ROOT, "setup", "web"]);
     }
 
     /// #1469: the person opens any agent on the page: the page's leg reads (`reflect`) and follows
@@ -1158,6 +1163,7 @@ mod blueprint_grant_tests {
         for target in [
             "page_credentials",
             "cli_credentials",
+            "keychain_credentials",
             "memory",
             "exec",
             "home",

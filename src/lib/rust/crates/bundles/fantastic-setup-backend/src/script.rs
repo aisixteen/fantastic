@@ -44,6 +44,34 @@ pub(crate) struct There {
     pub open: bool,
 }
 
+/// A key store a new key may go to, and where it keeps one (its record's `backend`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Store {
+    pub id: String,
+    pub backend: String,
+}
+
+/// An entry of a key store: the store, and the entry's name.
+type Entry = (String, String);
+
+impl Cfg {
+    /// The entry a provider's record names, when it is one made here.
+    pub fn entry_of(&self, set: &Map<String, Value>) -> Option<Entry> {
+        let c = set.get("credentials")?;
+        let (store, entry) = (shown(&c["store"]), shown(&c["ref"]));
+        let ours = entry.starts_with(&self.entry);
+        (ours && self.stores.iter().any(|s| s.id == store)).then_some((store, entry))
+    }
+}
+
+/// The entry a key of `chat` takes in a key store. The stores are the person's, not the project's:
+/// it carries the start of the project's own id (`guid`), so a chat of the same name in another
+/// project never takes or removes it.
+pub(crate) fn entry_name(chat: &str, guid: &str) -> String {
+    let project: String = guid.chars().take(8).collect();
+    format!("{chat}_key_{project}")
+}
+
 /// Who the script works for and on: its record, and where it runs.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Cfg {
@@ -55,7 +83,10 @@ pub(crate) struct Cfg {
     pub makes: Vec<String>,
     /// The providers that are there, read for each answer.
     pub there: Vec<There>,
-    pub store: String,
+    /// What a new key's entry begins with ([`entry_name`]).
+    pub entry: String,
+    /// The key stores a new key may go to; the first is the one its record names.
+    pub stores: Vec<Store>,
     pub rest: Option<String>,
     /// This backend may put up an MCP agent, and this program holds its bundle.
     pub exposes: bool,
@@ -598,6 +629,20 @@ impl Run<'_> {
                 },
                 "",
             ),
+            "store" => match self
+                .stores()
+                .into_iter()
+                .find(|(o, _)| Some(o) == picked.as_ref())
+            {
+                Some((_, id)) => self.go_on(
+                    Draft {
+                        store: Some(id),
+                        ..d
+                    },
+                    "",
+                ),
+                None => again(invalid()),
+            },
             "key" if is("key.saved") => self.go_on(Draft { saved: true, ..d }, ""),
             "key" => again(t("key.typed")),
             "model" if is("model.list") => self.models(d),
@@ -683,7 +728,8 @@ impl Run<'_> {
                 ("chat", chat),
                 ("provider", &self.provider_id()),
                 ("setup", &self.cfg.me),
-                ("store", &self.cfg.store),
+                ("store", self.store(&Draft::default())),
+                ("entry", &self.cfg.entry),
             ],
         );
         let options = vec![t("agent.check"), t("who.me")];
@@ -751,9 +797,9 @@ impl Run<'_> {
         format!("{}_provider", self.cfg.chat)
     }
 
-    /// The command that saves the key under `entry`, without showing it.
-    fn command(&self, entry: &str) -> String {
-        let item = json!({"target": self.cfg.store, "payload":
+    /// The command that saves the key under `entry` of `store`, without showing it.
+    fn command(&self, (store, entry): &Entry) -> String {
+        let item = json!({"target": store, "payload":
             {"type": "set", "ref": entry, "fields": {API_KEY: "$env:FANTASTIC_KEY"}}});
         say(
             "key.command",
@@ -887,6 +933,7 @@ impl Run<'_> {
             window: d.window,
             // the provider there is stays as it is until the new one works
             old: d.old,
+            at: d.at,
             ..Draft::default()
         };
         if keyed.is_none() {
@@ -916,6 +963,17 @@ impl Run<'_> {
         if d.key == Some(false) {
             d.set.remove("credentials");
         } else if !d.saved {
+            let stores = self.stores();
+            if stores.len() > 1 && d.store.is_none() {
+                let options = stores.into_iter().map(|(option, _)| option).collect();
+                return Ok(self.ask(
+                    "store",
+                    d,
+                    noted(note, t("store")),
+                    options,
+                    t("store.help"),
+                ));
+            }
             return self.key(d, note);
         }
         if d.text("model").is_empty() {
@@ -971,44 +1029,81 @@ impl Run<'_> {
         self.go_on(with(d, name, value), "")
     }
 
-    /// The key: its entry is declared for the server's address, then the person saves it.
-    fn key(&self, mut d: Draft, note: &str) -> Step<Act> {
-        // a new key takes an entry of its own: the one the chat runs on stays until this one
-        // works
-        let running = d.old.as_ref().and_then(|o| self.entry_of(&o.set));
-        let first = format!("{}_key", self.cfg.chat);
-        let entry = if running.as_ref() == Some(&first) {
-            format!("{first}_2")
+    /// The key stores, each as the option that names it.
+    fn stores(&self) -> Vec<(String, String)> {
+        let option = |s: &Store| {
+            let kept = if s.backend == "keychain" {
+                "store.keychain"
+            } else {
+                "store.file"
+            };
+            (say(kept, &[("id", &s.id)]), s.id.clone())
+        };
+        self.cfg.stores.iter().map(option).collect()
+    }
+
+    /// The key store of a draft: the one picked, else the one the record names.
+    fn store<'a>(&'a self, d: &'a Draft) -> &'a str {
+        let first = || self.cfg.stores.first().map_or("", |s| s.id.as_str());
+        d.store.as_deref().unwrap_or_else(first)
+    }
+
+    /// The entry a new key takes in `store`. It is never the one the chat runs on: that one stays
+    /// until the new one works.
+    fn new_entry(&self, d: &Draft, store: &str) -> Entry {
+        let first = (store.to_string(), self.cfg.entry.clone());
+        let running = d.old.as_ref().and_then(|o| self.cfg.entry_of(&o.set));
+        if running.as_ref() == Some(&first) {
+            (first.0, format!("{}_2", first.1))
         } else {
             first
-        };
-        let list = self.want(&t("title.keys"), &self.cfg.store, json!({"type": "list"}))?;
+        }
+    }
+
+    /// The key: its entry is declared for the server's address, then the person saves it.
+    fn key(&self, mut d: Draft, note: &str) -> Step<Act> {
+        let store = self.store(&d).to_string();
+        // the person changed their mind: the key saved in the other store does not stay there
+        if let Some(at) = d.at.as_ref().filter(|at| **at != store) {
+            let entry = self.new_entry(&d, at);
+            if !self.is_read(&entry, &[d.provider.as_deref()]) {
+                self.forget(&entry)?;
+            }
+        }
+        let entry = self.new_entry(&d, &store);
         let title = t("title.keys");
+        let list = self.want(&title, &store, json!({"type": "list"}))?;
         if let Some(e) = why(list) {
             return Ok(self.failed(d, &title, "", &e));
         }
-        if let Some(refs) = refs_with(list, &entry, d.text("endpoint")) {
+        if let Some(refs) = refs_with(list, &entry.1, d.text("endpoint")) {
             let title = t("title.entry");
-            let patch = json!({"type": "update_agent", "id": self.cfg.store, "refs": refs});
+            let patch = json!({"type": "update_agent", "id": store, "refs": refs});
             let r = self.want(&title, "kernel", patch)?;
             if let Some(e) = why(r) {
                 return Ok(self.failed(d, &title, "", &e));
             }
         }
-        d.set.insert(
-            "credentials".into(),
-            json!({"store": self.cfg.store, "ref": entry}),
-        );
         let help = say("key.help", &[("command", &self.command(&entry))]);
+        let named = json!({"store": entry.0, "ref": entry.1});
+        d.set.insert("credentials".into(), named);
+        d.at = Some(store);
         Ok(self.ask("key", d, noted(note, t("key")), vec![t("key.saved")], help))
     }
 
-    /// The entry of the key store a provider's record names, when it is one made here.
-    fn entry_of(&self, set: &Map<String, Value>) -> Option<String> {
-        let c = set.get("credentials")?;
-        let entry = shown(&c["ref"]);
-        let ours = entry.starts_with(&format!("{}_key", self.cfg.chat));
-        (ours && c["store"] == self.cfg.store.as_str()).then_some(entry)
+    /// Whether a provider other than `but` reads `entry`.
+    fn is_read(&self, (store, entry): &Entry, but: &[Option<&str>]) -> bool {
+        let names = |p: &There| {
+            p.credentials["store"] == store.as_str() && p.credentials["ref"] == entry.as_str()
+        };
+        let others = |p: &&There| !but.contains(&Some(p.id.as_str()));
+        self.cfg.there.iter().filter(others).any(names)
+    }
+
+    fn forget(&self, (store, entry): &Entry) -> Step<()> {
+        let gone = json!({"type": "forget", "ref": entry});
+        self.want(&t("title.forget"), store, gone)?;
+        Ok(())
     }
 
     /// The id of a provider to be made. One made here before that serves nobody is removed
@@ -1165,6 +1260,7 @@ impl Run<'_> {
         } else if is("part.key") {
             d.saved = false;
             d.key = None;
+            d.store = None;
         } else if is("part.endpoint") {
             return Ok(self.field(
                 d,
@@ -1276,18 +1372,13 @@ impl Run<'_> {
             self.want(&t("title.remove"), "kernel", gone)?;
         }
         // and so does the key only that one read
-        let was = d.old.as_ref().and_then(|o| self.entry_of(&o.set));
-        let read = |entry: &str| {
-            let names = |p: &There| {
-                p.credentials["store"] == self.cfg.store.as_str() && p.credentials["ref"] == entry
-            };
-            let others = self.cfg.there.iter().filter(|p| p.id != id);
-            others.filter(|p| Some(p.id.as_str()) != removed).any(names)
+        let was = d.old.as_ref().and_then(|o| self.cfg.entry_of(&o.set));
+        let unread = |w: &Entry| {
+            self.cfg.entry_of(&d.set).as_ref() != Some(w)
+                && !self.is_read(w, &[Some(id.as_str()), removed])
         };
-        let unread = |w: &String| self.entry_of(&d.set).as_ref() != Some(w) && !read(w);
         if let Some(was) = was.filter(unread) {
-            let gone = json!({"type": "forget", "ref": was});
-            self.want(&t("title.forget"), &self.cfg.store, gone)?;
+            self.forget(&was)?;
         }
         let same = d
             .old

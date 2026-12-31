@@ -749,6 +749,7 @@ mod tests {
                 "files",
                 "home",
                 "kernel_memory",
+                "keychain_credentials",
                 "memory",
                 "page_credentials",
                 "programs",
@@ -902,7 +903,11 @@ mod tests {
         let p = sandbox("stores");
         write_all(&p).unwrap();
         let t = tree(&p);
-        for s in ["page_credentials", "cli_credentials"] {
+        for s in [
+            "page_credentials",
+            "cli_credentials",
+            "keychain_credentials",
+        ] {
             assert_eq!(
                 t[s],
                 (None, Value::Null),
@@ -930,7 +935,11 @@ mod tests {
             garage["canvas_garage"]["create"]["what"]["anthropic_backend.tools"]["can"],
             json!({"page_credentials": get})
         );
-        let stores = ["page_credentials", "cli_credentials"];
+        let stores = [
+            "page_credentials",
+            "cli_credentials",
+            "keychain_credentials",
+        ];
         for (id, (_, can)) in &t {
             for target in can
                 .as_object()

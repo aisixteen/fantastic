@@ -46,6 +46,12 @@ pub(crate) struct Draft {
     /// The key's entry is declared for this address and the person saved the key.
     #[serde(skip_serializing_if = "is_false")]
     pub saved: bool,
+    /// The key store the person picked for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store: Option<String>,
+    /// The key store that holds the key's entry since it was last asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// The settings were asked for.
     #[serde(skip_serializing_if = "is_false")]
     pub settled: bool,

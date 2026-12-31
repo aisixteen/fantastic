@@ -1,7 +1,7 @@
 //! Tests of the setup script: its next answer to a conversation written here. The whole way on
 //! the first-run tree is `src/tui/tests/setup_chat.rs`.
 
-use super::script::{next, Cfg, Got, Next, There};
+use super::script::{self, next, Cfg, Got, Next, Store, There};
 use fantastic_ai::grammar::Grammar;
 use fantastic_ai::tool_parse::calls_of;
 use serde_json::{json, Map, Value};
@@ -13,10 +13,18 @@ fn cfg() -> Cfg {
         makes: ["new_backend", "ollama_backend", "responses_backend"]
             .map(String::from)
             .to_vec(),
-        store: "keys".into(),
+        entry: script::entry_name("lead", "0a1b2c3d4e5f"),
+        stores: vec![store("keys", "file")],
         program: "fantastic".into(),
         state: "/work/.fantastic".into(),
         ..Cfg::default()
+    }
+}
+
+fn store(id: &str, backend: &str) -> Store {
+    Store {
+        id: id.into(),
+        backend: backend.into(),
     }
 }
 
@@ -272,7 +280,7 @@ fn made(id: &str, serves: &[&str]) -> There {
         id: id.into(),
         name: "openai_backend".into(),
         model: "m0".into(),
-        credentials: json!({"store": "keys", "ref": format!("{id}_key")}),
+        credentials: json!({"store": "keys", "ref": script::entry_name(id, "0a1b2c3d4e5f")}),
         serves: serves.iter().map(|s| (*s).to_string()).collect(),
         open: true,
     }
@@ -329,7 +337,7 @@ fn a_provider_another_chat_runs_on_stays() {
         t.call("reflect", &ids);
         let p = |id: &str| {
             json!({"id": id, "parent_id": "setup", "handler_module": "openai_backend.tools", "endpoint": "http://h:1/v1", "model": "m0",
-                                  "credentials": {"store": "keys", "ref": format!("{id}_key")}})
+                                  "credentials": {"store": "keys", "ref": script::entry_name(id, "0a1b2c3d4e5f")}})
         };
         t.call("reflect", &p("lead_provider"));
         t.call("history", &json!({"rows": []}));
@@ -428,7 +436,7 @@ fn a_provider_that_must_have_a_key_gets_a_command_and_no_key() {
     assert_eq!(
         entry["refs"],
         json!({"mine": {"host": "h", "fields": ["api_key"]},
-        "lead_key": {"host": "api.openai.com", "fields": ["api_key"]}})
+        "lead_key_0a1b2c3d": {"host": "api.openai.com", "fields": ["api_key"]}})
     );
     let q = t.question();
     assert_eq!(q["options"], json!(["Key is saved"]));
@@ -439,9 +447,86 @@ fn a_provider_that_must_have_a_key_gets_a_command_and_no_key() {
         "{command}"
     );
     assert!(
-        command.contains(r#""ref":"lead_key""#) && command.contains("$env:FANTASTIC_KEY"),
+        command.contains(r#""ref":"lead_key_0a1b2c3d""#) && command.contains("$env:FANTASTIC_KEY"),
         "{command}"
     );
+}
+
+/// WHERE THE KEY IS KEPT is asked where there is more than one place. The entry and the command are
+/// of the place picked; a person who changes their mind leaves no key in the other one.
+#[test]
+fn a_person_picks_the_store_of_a_new_key() {
+    let mut t = Talk::new();
+    t.cfg.stores = vec![store("keys", "file"), store("chain", "keychain")];
+    t.call("reflect", &bare());
+    t.call("reflect", &json!({"bundles": ["responses_backend"]}));
+    t.asks();
+    t.answer("OpenAI");
+    t.call("reflect", &json!({"bundles": [{"name": "responses_backend", "handler_module": "responses_backend.tools", "schema": {"fields": [
+        {"name": "endpoint", "type": "string", "required": true, "hint": "h"}, {"name": "credentials", "type": "object", "required": true, "hint": "h"}]}}]}));
+    t.asks();
+    t.answer("1");
+    let places = [
+        "In a file (keys)",
+        "In the keychain of this computer (chain)",
+    ];
+    let (text, options) = t.asks();
+    assert_eq!(text, "Where is the key to be kept?");
+    assert_eq!(options, places);
+    t.answer("on paper");
+    let (again, options) = t.asks();
+    assert_eq!(
+        again,
+        "\"on paper\" is none of the answers.\nWhere is the key to be kept?"
+    );
+    assert_eq!(options, places);
+
+    // the entry of a store: declared there, named by the command
+    let saved_in = |t: &mut Talk, id: &str| {
+        t.call("list", &json!({"refs": []}));
+        let entry = t.call("update_agent", &json!({"id": id}));
+        assert_eq!(entry["id"], id);
+        assert_eq!(t.question()["options"], json!(["Key is saved"]));
+        let help = t.text();
+        assert!(help.contains(&format!(r#""target":"{id}""#)), "{help}");
+        t.answer("1");
+    };
+    t.answer("2");
+    saved_in(&mut t, "chain");
+    t.asks();
+    t.answer("m1");
+    t.asks();
+    t.answer("1");
+    assert!(t.asks().0.contains("key saved in chain"));
+
+    // another place after all
+    t.answer("Change something");
+    t.asks();
+    t.answer("Key");
+    assert_eq!(t.asks().1, places);
+    t.answer("1");
+    let gone = t.call("forget", &json!({"forgotten": true}));
+    assert_eq!(gone["ref"], "lead_key_0a1b2c3d");
+    saved_in(&mut t, "keys");
+    assert!(t.asks().0.contains("key saved in keys"));
+}
+
+/// Two projects of one person share the key stores: a chat of the same name has another entry in
+/// each, and the entry another project made is not this setup's to forget.
+#[test]
+fn a_key_of_another_project_is_not_this_ones() {
+    assert_ne!(
+        script::entry_name("lead", "0a1b2c3d4e5f"),
+        script::entry_name("lead", "ffffffff4e5f")
+    );
+    let mut t = Talk::new();
+    t.cfg.stores = vec![store("keys", "file"), store("chain", "keychain")];
+    let of = |guid: &str| {
+        let named = json!({"store": "keys", "ref": script::entry_name("lead", guid)});
+        json!({"credentials": named}).as_object().cloned().unwrap()
+    };
+    assert!(t.cfg.entry_of(&of("0a1b2c3d4e5f")).is_some());
+    assert!(t.cfg.entry_of(&of("ffffffff4e5f")).is_none());
 }
 
 /// A chat with no provider whose setup may be done over MCP.

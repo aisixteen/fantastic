@@ -197,6 +197,11 @@ async fn steps(rig: &mut Rig, stub: &Mock, c: &mut Checks) -> Result<()> {
     press(rig, "An MCP server for this setup is on", "Check").await?;
     press(rig, "does not work yet", "Key").await?;
     press(rig, "need a key", "It needs a key").await?;
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        // never the keychain of the computer the test runs on
+        let file = "In a file (cli_credentials)";
+        press(rig, "Where is the key to be kept?", file).await?;
+    }
     question(rig, "Save the key from your terminal").await?;
     c.need(
         exposed(rig)? == (json!(MCP), true),
@@ -243,7 +248,11 @@ fn save(entry: &str) -> Value {
 /// The command the chat shows: `fantastic send` has the everyday agent while the setup's is there,
 /// which may save a key.
 async fn save_the_key(rig: &Rig, state: &[String], c: &mut Checks) -> Result<()> {
-    let item = json!({"target": "cli_credentials", "payload": save("lead_key")});
+    let rows = disk::rows_text(&rig.state())?;
+    // the entry the command names: it carries the start of the project's own id
+    let at = rows.rfind("lead_key_").ok_or("the chat shows no entry")?;
+    let entry: String = rows[at..].chars().take("lead_key_".len() + 8).collect();
+    let item = json!({"target": "cli_credentials", "payload": save(&entry)});
     let out = tokio::process::Command::new(&rig.binary)
         .arg("send")
         .args(state)

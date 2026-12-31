@@ -265,6 +265,16 @@ impl Person {
     async fn record(&self, id: &str) -> Value {
         self.call(id, json!({"type": "reflect"})).await
     }
+
+    /// The entry of the chat's key: it carries the start of the project's own id.
+    async fn entry(&self) -> String {
+        format!("{}_key_{}", self.chat, self.project().await)
+    }
+
+    async fn project(&self) -> String {
+        let root = self.record("kernel").await;
+        root["guid"].as_str().expect("the root has a guid")[..8].to_string()
+    }
 }
 
 /// A plain request to the address leg, as an AI agent of the person's makes it.
@@ -297,6 +307,12 @@ async fn http(url: &str, method: &str, body: &Value) -> Value {
 }
 
 impl Person {
+    /// The new key is to be kept in `store`, in a file.
+    async fn kept_in(&mut self, store: &str) -> Question {
+        let place = format!("In a file ({store})");
+        self.answers("Where is the key to be kept?", &place).await
+    }
+
     /// `setup` is called on the chat: it asks what to change.
     async fn comes_back(&mut self, with: &str) -> Question {
         let r = self.call(self.chat, json!({"type": "setup"})).await;
@@ -450,10 +466,18 @@ async fn a_key(me: &mut Person, server: &Server) {
     let q = me.answers("does not work yet", "1").await;
     assert_eq!(q.options[0], "Key", "{q:?}");
     me.answers("need a key", "It needs a key").await;
+    // the keychain is offered where the system has one, and nothing is asked where it has none
+    if fantastic_credential_store::keychain::HERE {
+        let q = me.kept_in("cli_credentials").await;
+        assert_eq!(
+            q.options[1],
+            "In the keychain of this computer (keychain_credentials)"
+        );
+    }
     let q = me.question().await;
     assert_eq!(q.options, ["Key is saved"]);
     me.told("read -rs FANTASTIC_KEY").await;
-    let set = json!({"type": "set", "ref": "lead_key", "fields": {"api_key": "k-good"}});
+    let set = json!({"type": "set", "ref": me.entry().await, "fields": {"api_key": "k-good"}});
     let saved = me.call("cli_credentials", set).await;
     assert!(saved.get("error").is_none(), "{saved}");
     me.write("Key is saved", Some(q.re)).await;
@@ -466,11 +490,18 @@ async fn a_key(me: &mut Person, server: &Server) {
     );
     assert!(!me.talk().await.contains("k-good"), "a key is in the chat");
 
+    // no test uses the keychain of the computer it runs on
+    let file = json!({"type": "update_agent", "id": "keychain_credentials", "backend": "file"});
+    let r = me.call("kernel", file).await;
+    assert!(r.get("error").is_none(), "{r}");
+
     // another key takes an entry of its own; the old one is forgotten once the new one works
+    let entry = me.entry().await;
     me.comes_back("Key").await;
+    me.kept_in("cli_credentials").await;
     let q = me.question().await;
     server.lock().unwrap().key = Some("k-new".into());
-    let set = json!({"type": "set", "ref": "lead_key_2", "fields": {"api_key": "k-new"}});
+    let set = json!({"type": "set", "ref": format!("{entry}_2"), "fields": {"api_key": "k-new"}});
     let saved = me.call("cli_credentials", set).await;
     assert!(saved.get("error").is_none(), "{saved}");
     me.write("1", Some(q.re)).await;
@@ -486,13 +517,46 @@ async fn a_key(me: &mut Person, server: &Server) {
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| r["ref"] == "lead_key")
+        .find(|r| r["ref"] == entry.as_str())
         .cloned();
     assert_eq!(
         old.unwrap_or_default()["fields"],
         json!([]),
         "the old key is gone"
     );
+}
+
+/// ANOTHER PLACE for the key: a wrong one is saved in the first store, the right one in the
+/// second. The first store is left with no key at all, the one the chat ran on included.
+async fn another_store(me: &mut Person, server: &Server) {
+    server.lock().unwrap().key = Some("k-moved".into());
+    let entry = me.entry().await;
+    let set = |key: &str| json!({"type": "set", "ref": entry, "fields": {"api_key": key}});
+    me.comes_back("Key").await;
+    me.kept_in("cli_credentials").await;
+    let q = me.question().await;
+    let saved = me.call("cli_credentials", set("k-wrong")).await;
+    assert!(saved.get("error").is_none(), "{saved}");
+    me.write("Key is saved", Some(q.re)).await;
+    me.answers("key saved in cli_credentials", "Apply").await;
+    me.answers("does not work yet", "Key").await;
+    me.kept_in("keychain_credentials").await;
+    let q = me.question().await;
+    let saved = me.call("keychain_credentials", set("k-moved")).await;
+    assert!(saved.get("error").is_none(), "{saved}");
+    me.write("Key is saved", Some(q.re)).await;
+    let before = me.count("Done: `lead` runs").await;
+    me.answers("key saved in keychain_credentials", "Apply")
+        .await;
+    me.told_again("Done: `lead` runs", before).await;
+    assert_eq!(
+        server.lock().unwrap().seen.last().unwrap().1,
+        "Bearer k-moved"
+    );
+    let left = me.call("cli_credentials", json!({"type": "list"})).await;
+    let left = left["refs"].as_array().cloned().unwrap_or_default();
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.iter().all(|r| r["fields"] == json!([])), "{left:?}");
 }
 
 /// THE SETTINGS, each once; a value that does not fit is asked for again.
@@ -627,8 +691,9 @@ async fn by_agent(me: &mut Person) {
     let q = me.answers("does not work yet", "Key").await;
     assert_eq!(q.options[0], "Key", "{q:?}");
     me.answers("need a key", "It needs a key").await;
+    me.kept_in("cli_credentials").await;
     let q = me.question().await;
-    let set = json!({"type": "set", "ref": "other_key", "fields": {"api_key": "k-mine"}});
+    let set = json!({"type": "set", "ref": format!("other_key_{}", me.project().await), "fields": {"api_key": "k-mine"}});
     let saved = me.call("cli_credentials", set).await;
     assert!(saved.get("error").is_none(), "{saved}");
     me.write("Key is saved", Some(q.re)).await;
@@ -914,6 +979,7 @@ async fn a_chat_is_set_up_and_changed_in_its_own_conversation() {
     first_time(&mut me, &served, &url).await;
     another_model(&mut me).await;
     a_key(&mut me, &served).await;
+    another_store(&mut me, &served).await;
 
     // A RESTART in the middle: the same question stands, and its answer goes on from there
     let q = me.comes_back("Settings").await;

@@ -30,7 +30,7 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
-use script::{Cfg, Got, Next, There};
+use script::{Cfg, Got, Next, Store, There};
 
 /// `handler_module` key under which this bundle registers.
 pub const HANDLER_MODULE: &str = "setup_backend.tools";
@@ -179,7 +179,8 @@ fn cfg_of(agent_id: &AgentId, chat: &AgentId, kernel: &Kernel) -> Cfg {
         there,
         me: agent_id.as_str().to_string(),
         chat: chat.as_str().to_string(),
-        store: text("credential_store_id"),
+        entry: script::entry_name(chat.as_str(), &project(kernel)),
+        stores: stores(&meta, kernel),
         rest,
         web: web.map(|w| w.as_str().to_string()),
         program: program.unwrap_or_default(),
@@ -203,6 +204,53 @@ fn makes(me: &AgentId, meta: &Map<String, Value>) -> Vec<String> {
     created(me, meta)
         .filter(|m| *m != mcp::BUNDLE)
         .map(|m| script::bundle_name(m).to_string())
+        .collect()
+}
+
+/// The project's own id: its root's `guid`.
+fn project(kernel: &Kernel) -> String {
+    let root = kernel.root().map(|r| r.record().meta).unwrap_or_default();
+    let guid = root.get("guid").and_then(Value::as_str);
+    guid.unwrap_or_default().to_string()
+}
+
+/// THE KEY STORES a new key may go to: the one its record names, then each other one whose entries
+/// (`refs`) its record's own lines let it change. A store that takes no key here (the
+/// environment's, a keychain where there is none) is no choice.
+fn stores(meta: &Map<String, Value>, kernel: &Kernel) -> Vec<Store> {
+    let first = meta.get("credential_store_id").and_then(Value::as_str);
+    let backend = |id: &str| {
+        let record = helpers::record_meta(&AgentId::from(id), kernel);
+        let named = record.get("backend").and_then(Value::as_str);
+        named.unwrap_or("file").to_string()
+    };
+    let is_store = |id: &str| {
+        let agent = kernel.resolve_target(id);
+        agent.is_some_and(|a| {
+            a.handler_module.as_deref() == Some(fantastic_credential_store::HANDLER_MODULE)
+        })
+    };
+    let lines = meta.get("can").and_then(Value::as_object);
+    let declares = |id: &str| {
+        let fields = lines.and_then(|l| l.get(id)?.get("update")?.as_array());
+        fields.is_some_and(|f| f.iter().any(|f| f == "refs" || f == "*"))
+    };
+    let takes =
+        |b: &str| b == "file" || (b == "keychain" && fantastic_credential_store::keychain::HERE);
+    let mut others: Vec<&str> = lines
+        .into_iter()
+        .flat_map(Map::keys)
+        .map(String::as_str)
+        .filter(|id| Some(*id) != first && is_store(id) && declares(id) && takes(&backend(id)))
+        .collect();
+    others.sort_unstable();
+    first
+        .into_iter()
+        .chain(others)
+        .map(|id| Store {
+            id: id.to_string(),
+            backend: backend(id),
+        })
         .collect()
 }
 
