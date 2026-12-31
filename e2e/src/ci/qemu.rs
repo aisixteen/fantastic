@@ -405,16 +405,16 @@ pub trait Guest: Watch {
     /// `<out>/<name>.ppm` (parsed and returned) and `<name>.png` (for the humans).
     async fn screendump(&self, name: &str) -> Res<(usize, usize, Vec<u8>)>;
 
-    /// A call to `home` the way a page makes one: through `user`, over the home's forward.
+    /// A call to `home` the way a page makes one, over the home's forward.
     async fn home_call(
         &self,
         port: u16,
         payload: Value,
     ) -> Result<Value, super::kclient::CallError> {
-        super::kclient::forward_call(port, "home", payload, 10.0, HOME_FORWARD, None, None).await
+        super::kclient::page_call(port, "home", payload, 10.0, HOME_FORWARD, None, None).await
     }
 
-    /// A call to agent `target` of the system canvas, through its `user`, over the system forward.
+    /// A call to agent `target` of the system canvas, over the system forward.
     async fn sys_call(
         &self,
         port: u16,
@@ -422,8 +422,7 @@ pub trait Guest: Watch {
         payload: Value,
         timeout: f64,
     ) -> Result<Value, super::kclient::CallError> {
-        super::kclient::forward_call(port, target, payload, timeout, SYSTEM_FORWARD, None, None)
-            .await
+        super::kclient::page_call(port, target, payload, timeout, SYSTEM_FORWARD, None, None).await
     }
 
     /// `path` through the home's forward: 200 with `marker` in the body.

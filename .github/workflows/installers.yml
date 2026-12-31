@@ -283,7 +283,7 @@ jobs:
       - name: stage the CI run's binaries
         run: |
           mkdir -p src/app/binaries "$RUNNER_TEMP/cli" "src/app/target/$APP_TARGET/release"
-          tar -xzf "dist/fantastic-$CLI_TARGET.tar.gz" -C "$RUNNER_TEMP/cli"
+          tar -xzf "dist/fantastic-$CLI_TARGET.tar.gz" -C "$RUNNER_TEMP/cli" fantastic
           mv "$RUNNER_TEMP/cli/fantastic" "src/app/binaries/fantastic-$APP_TARGET"
           tar -xf "dist/fantastic-app-$APP_TARGET.tar" -C "src/app/target/$APP_TARGET/release"
           ls -l src/app/binaries "src/app/target/$APP_TARGET/release"
@@ -449,7 +449,7 @@ jobs:
       - name: stage the CI run's binaries
         run: |
           mkdir -p src/app/binaries "$RUNNER_TEMP/cli" "src/app/target/$APP_TARGET/release"
-          tar -xzf "dist/fantastic-$CLI_TARGET.tar.gz" -C "$RUNNER_TEMP/cli"
+          tar -xzf "dist/fantastic-$CLI_TARGET.tar.gz" -C "$RUNNER_TEMP/cli" fantastic
           mv "$RUNNER_TEMP/cli/fantastic" "src/app/binaries/fantastic-$APP_TARGET"
           tar -xf "dist/fantastic-app-$APP_TARGET.tar" -C "src/app/target/$APP_TARGET/release"
           ls -l src/app/binaries "src/app/target/$APP_TARGET/release"
@@ -504,7 +504,7 @@ jobs:
         run: |
           T=x86_64-unknown-linux-gnu
           mkdir -p ci
-          tar -xzf dist/ci/fantastic-x86_64-unknown-linux-musl.tar.gz -C ci
+          tar -xzf dist/ci/fantastic-x86_64-unknown-linux-musl.tar.gz -C ci fantastic
           tar -xf "dist/ci/fantastic-app-$T.tar" -C ci
           dpkg-deb -x "dist/installers/fantastic-app-$T.deb" deb
           bad=0

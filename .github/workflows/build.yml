@@ -61,6 +61,10 @@ on:
       debs:
         type: boolean
         default: false
+    outputs:
+      containers:
+        description: "the Linux targets of this call: runner, target and container architecture"
+        value: ${{ jobs.plan.outputs.debs }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -92,38 +96,27 @@ jobs:
       e2e: ${{ steps.plan.outputs.e2e }}
       debs: ${{ steps.plan.outputs.debs }}
     steps:
+      - uses: actions/checkout@v7
       - id: plan
         env:
           OS: ${{ inputs.os }}
         run: |
+          # the release targets, and what is built for each: scripts/build/targets.json
+          T=scripts/build/targets.json
           pick() { jq -c --arg os "$OS" '[.[] | select($os == "" or $os == "all" or .kind == $os)]'; }
           out() { echo "$1=$(printf '%s' "$2" | pick)" >> "$GITHUB_OUTPUT"; }
           out units '[{"os":"ubuntu-latest","kind":"linux"},{"os":"xcode-27","kind":"macos"},{"os":"windows-latest","kind":"windows"}]'
-          out binaries '[
-            {"os":"ubuntu-latest","target":"x86_64-unknown-linux-musl","e2e":"ubuntu-latest","kind":"linux"},
-            {"os":"xcode-27","target":"aarch64-apple-darwin","e2e":"xcode-27","kind":"macos"},
-            {"os":"windows-latest","target":"x86_64-pc-windows-msvc","e2e":"windows-latest","kind":"windows"}]'
-          out cross '[
-            {"os":"xcode-27","target":"x86_64-apple-darwin","kind":"macos"},
-            {"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-musl","kind":"linux"}]'
-          out app '[
-            {"os":"xcode-27","target":"aarch64-apple-darwin","app":"aarch64-apple-darwin","kind":"macos"},
-            {"os":"windows-latest","target":"x86_64-pc-windows-msvc","app":"x86_64-pc-windows-msvc","kind":"windows"},
-            {"os":"ubuntu-24.04","target":"x86_64-unknown-linux-musl","app":"x86_64-unknown-linux-gnu","kind":"linux"},
-            {"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-musl","app":"aarch64-unknown-linux-gnu","kind":"linux"}]'
-          out app_e2e '[
-            {"os":"xcode-27","target":"aarch64-apple-darwin","app":"aarch64-apple-darwin","kind":"macos"},
-            {"os":"windows-latest","target":"x86_64-pc-windows-msvc","app":"x86_64-pc-windows-msvc","kind":"windows"},
-            {"os":"ubuntu-24.04","target":"x86_64-unknown-linux-musl","app":"x86_64-unknown-linux-gnu","kind":"linux"}]'
+          out binaries "$(jq -c '[.targets[] | select(.e2e) | {os, target, e2e, kind}]' $T)"
+          out cross "$(jq -c '[.targets[] | select(.e2e | not) | {os, target, kind}]' $T)"
+          out app "$(jq -c '[.targets[] | {os: .app_os, target, app, kind}]' $T)"
+          out app_e2e "$(jq -c '[.targets[] | select(.app_e2e) | {os: .app_os, target, app, kind}]' $T)"
           # LANES: tests at once. Windows runs one: two software-GL Chromes and
           # their hosts on its 4 vCPUs pushed the canvas waits past their bounds.
           out e2e '[
             {"os":"ubuntu-latest","lanes":2,"shard":1,"kind":"linux"},{"os":"ubuntu-latest","lanes":2,"shard":2,"kind":"linux"},{"os":"ubuntu-latest","lanes":2,"shard":3,"kind":"linux"},
             {"os":"xcode-27","lanes":2,"shard":1,"kind":"macos"},{"os":"xcode-27","lanes":2,"shard":2,"kind":"macos"},{"os":"xcode-27","lanes":2,"shard":3,"kind":"macos"},
             {"os":"windows-latest","lanes":1,"shard":1,"kind":"windows"},{"os":"windows-latest","lanes":1,"shard":2,"kind":"windows"},{"os":"windows-latest","lanes":1,"shard":3,"kind":"windows"}]'
-          out debs '[
-            {"os":"ubuntu-latest","target":"x86_64-unknown-linux-musl","app":"x86_64-unknown-linux-gnu","deb":"amd64","kind":"linux"},
-            {"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-musl","app":"aarch64-unknown-linux-gnu","deb":"arm64","kind":"linux"}]'
+          out debs "$(jq -c '[.targets[] | select(.arch) | {os, target, app, arch, kind}]' $T)"
   # ── units ────────────────────────────────────────────────────────────────
   rust:
     if: inputs.units
@@ -265,6 +258,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # release.sh reads the version from the last tag
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -279,7 +274,7 @@ jobs:
             src
             e2e
           key: ${{ matrix.target }}-${{ inputs.profile }}
-      - name: the CLI + the e2e's kernels and rig
+      - name: the e2e's programs and rig
         if: matrix.e2e != ''
         working-directory: .
         run: |
@@ -287,17 +282,20 @@ jobs:
             --profile ${{ inputs.profile }} --target ${{ matrix.target }}
           # one tar: upload-artifact drops the executable bit
           tar -cf dist/e2e.tar -C dist/e2e .
-      - name: the CLI
-        if: matrix.e2e == ''
-        run: sh scripts/build/cli.sh --profile ${{ inputs.profile }} --target ${{ matrix.target }}
-      # the binary is static musl (the server image runs it): pure Rust, no C library.
+      - name: the release archive
+        run: sh scripts/build/release.sh --profile ${{ inputs.profile }} --target ${{ matrix.target }}
+      # the programs are static musl (the server image runs one): pure Rust, no C library.
       # `file` calls a static PIE (rustc's musl default) "static-pie linked".
-      - name: the binary is statically linked
+      - name: the programs are statically linked
         if: contains(matrix.target, 'musl')
         run: |
-          bin=src/target/${{ matrix.target }}/${{ inputs.profile }}/fantastic
-          file "$bin"
-          file "$bin" | grep -Eq 'statically linked|static-pie linked'
+          mkdir -p "$RUNNER_TEMP/static" && tar -xzf dist/fantastic-${{ matrix.target }}.tar.gz -C "$RUNNER_TEMP/static"
+          for p in $(jq -r '.programs[]' scripts/build/targets.json); do
+            file "$RUNNER_TEMP/static/$p"
+            file "$RUNNER_TEMP/static/$p" | grep -Eq 'statically linked|static-pie linked'
+          done
+      - name: the archive, tried
+        run: sh scripts/build/smoke.sh dist/fantastic-${{ matrix.target }}.${{ matrix.kind == 'windows' && 'zip' || 'tar.gz' }}
       - name: keep the shipping archive
         uses: actions/upload-artifact@v7
         with:
@@ -328,6 +326,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # release.sh reads the version from the last tag
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -341,16 +341,20 @@ jobs:
             src/lib/rust
             src
           key: ${{ matrix.target }}-${{ inputs.profile }}
-      - name: the CLI
-        run: sh scripts/build/cli.sh --profile ${{ inputs.profile }} --target ${{ matrix.target }}
-      # the binary is static musl (the server image runs it): pure Rust, no C library.
+      - name: the release archive
+        run: sh scripts/build/release.sh --profile ${{ inputs.profile }} --target ${{ matrix.target }}
+      # the programs are static musl (the server image runs one): pure Rust, no C library.
       # `file` calls a static PIE (rustc's musl default) "static-pie linked".
-      - name: the binary is statically linked
+      - name: the programs are statically linked
         if: contains(matrix.target, 'musl')
         run: |
-          bin=src/target/${{ matrix.target }}/${{ inputs.profile }}/fantastic
-          file "$bin"
-          file "$bin" | grep -Eq 'statically linked|static-pie linked'
+          mkdir -p "$RUNNER_TEMP/static" && tar -xzf dist/fantastic-${{ matrix.target }}.tar.gz -C "$RUNNER_TEMP/static"
+          for p in $(jq -r '.programs[]' scripts/build/targets.json); do
+            file "$RUNNER_TEMP/static/$p"
+            file "$RUNNER_TEMP/static/$p" | grep -Eq 'statically linked|static-pie linked'
+          done
+      - name: the archive, tried
+        run: sh scripts/build/smoke.sh dist/fantastic-${{ matrix.target }}.${{ matrix.kind == 'windows' && 'zip' || 'tar.gz' }}
       - name: keep the shipping archive
         uses: actions/upload-artifact@v7
         with:
@@ -399,7 +403,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           mkdir -p src/target/${{ matrix.target }}/${{ inputs.profile }}
-          tar -xzf dist/release/fantastic-${{ matrix.target }}.tar.gz -C src/target/${{ matrix.target }}/${{ inputs.profile }}
+          tar -xzf dist/release/fantastic-${{ matrix.target }}.tar.gz -C src/target/${{ matrix.target }}/${{ inputs.profile }} fantastic
       - name: the CLI, where cli.sh leaves it (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -451,7 +455,7 @@ jobs:
         run: |
           mkdir -p dist/app
           tar -xf dist/app-artifact/fantastic-app-${{ matrix.app }}.tar -C dist/app
-          tar -xzf dist/release/fantastic-${{ matrix.target }}.tar.gz -C dist/app
+          tar -xzf dist/release/fantastic-${{ matrix.target }}.tar.gz -C dist/app fantastic
           ls -l dist/app
       - name: the app and the CLI, side by side (Windows)
         if: runner.os == 'Windows'
@@ -635,7 +639,7 @@ jobs:
   debs:
     if: inputs.debs && needs.plan.outputs.debs != '[]'
     needs: plan
-    name: debs · ${{ matrix.deb }}
+    name: debs · ${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
@@ -665,7 +669,7 @@ jobs:
       - name: the binaries, where app.sh leaves them
         run: |
           mkdir -p src/app/binaries "$RUNNER_TEMP/cli" src/app/target/${{ matrix.app }}/release
-          tar -xzf dist/fantastic-${{ matrix.target }}.tar.gz -C "$RUNNER_TEMP/cli"
+          tar -xzf dist/fantastic-${{ matrix.target }}.tar.gz -C "$RUNNER_TEMP/cli" fantastic
           mv "$RUNNER_TEMP/cli/fantastic" src/app/binaries/fantastic-${{ matrix.app }}
           tar -xf dist/fantastic-app-${{ matrix.app }}.tar -C src/app/target/${{ matrix.app }}/release
           ls -l src/app/binaries src/app/target/${{ matrix.app }}/release
@@ -684,7 +688,7 @@ jobs:
             [ "$2" = "$3" ] || { echo "::error::$1 is '$2', wanted '$3'"; bad=1; }
           }
           want "the app .deb's Package" "$(field "$APP_DEB" Package)" aisixteen-fantastic
-          want "the app .deb's Architecture" "$(field "$APP_DEB" Architecture)" ${{ matrix.deb }}
+          want "the app .deb's Architecture" "$(field "$APP_DEB" Architecture)" ${{ matrix.arch }}
           want "the app .deb's Version" "$(field "$APP_DEB" Version)" "$FANTASTIC_VERSION"
           # dpkg-deb lists a member as ./usr/… or usr/… (the tauri bundler writes the latter): compare without ./
           for f in usr/bin/fantastic-app usr/bin/fantastic; do

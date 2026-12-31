@@ -107,8 +107,8 @@ may call. Report issues privately: see [`SECURITY.md`](SECURITY.md).
 
 ## Install
 
-The `fantastic` CLI runs on **macOS, Linux** (arm64 and x86_64) **and Windows**
-(x86_64). Its AI
+The `fantastic` CLI runs on **macOS** (Apple silicon), **Linux** (arm64 and x86_64)
+**and Windows** (x86_64). Its AI
 backends are vLLM, Ollama, the OpenAI Responses API and Anthropic.
 
 ### For an AI agent: pull, verify, read
@@ -116,10 +116,9 @@ backends are vLLM, Ollama, the OpenAI Responses API and Anthropic.
 Every release carries one archive per platform and a `SHA256SUMS`, at
 `https://github.com/aisixteen/fantastic/releases/latest/download/<archive>`:
 
-| this machine (`uname -sm`, or Windows) | archive | binary inside |
+| this machine (`uname -sm`, or Windows) | archive | the CLI inside |
 |---|---|---|
 | `Darwin arm64` (Apple silicon) | `fantastic-aarch64-apple-darwin.tar.gz` | `fantastic` |
-| `Darwin x86_64` (Intel Mac) | `fantastic-x86_64-apple-darwin.tar.gz` | `fantastic` |
 | `Linux x86_64` | `fantastic-x86_64-unknown-linux-musl.tar.gz` (static) | `fantastic` |
 | `Linux aarch64` | `fantastic-aarch64-unknown-linux-musl.tar.gz` (static) | `fantastic` |
 | Windows x86_64 | `fantastic-x86_64-pc-windows-msvc.zip` | `fantastic.exe` |
@@ -131,7 +130,7 @@ A=fantastic-aarch64-apple-darwin.tar.gz          # the row for this machine
 U=https://github.com/aisixteen/fantastic/releases/latest/download
 curl -fsSLO "$U/$A" && curl -fsSLO "$U/SHA256SUMS"
 grep " $A\$" SHA256SUMS | shasum -a 256 -c -     # Linux: sha256sum -c -
-tar xzf "$A"                                      # → ./fantastic
+tar xzf "$A" fantastic                            # → ./fantastic
 ```
 
 Windows (PowerShell):
@@ -141,7 +140,7 @@ $A = "fantastic-x86_64-pc-windows-msvc.zip"
 $U = "https://github.com/aisixteen/fantastic/releases/latest/download"
 Invoke-WebRequest "$U/$A" -OutFile $A; Invoke-WebRequest "$U/SHA256SUMS" -OutFile SHA256SUMS
 (Get-FileHash $A -Algorithm SHA256).Hash.ToLower() -eq ((Select-String " $A$" SHA256SUMS).Line -split " ")[0]
-Expand-Archive $A -DestinationPath .               # → .\fantastic.exe
+tar -xf $A fantastic.exe                           # → .\fantastic.exe
 ```
 
 Then READ before running anything — **doc mode** starts nothing and writes nothing:
@@ -163,13 +162,15 @@ Download the archive for your platform from the
 
 ```sh
 curl -LO https://github.com/aisixteen/fantastic/releases/latest/download/fantastic-aarch64-apple-darwin.tar.gz
-tar xzf fantastic-aarch64-apple-darwin.tar.gz && sudo mv fantastic /usr/local/bin/
+tar xzf fantastic-aarch64-apple-darwin.tar.gz fantastic && sudo mv fantastic /usr/local/bin/
 ```
 
 The archives are `fantastic-<target>.tar.gz` for `aarch64-apple-darwin`,
-`x86_64-apple-darwin`, `aarch64-unknown-linux-musl` and
-`x86_64-unknown-linux-musl` (static Linux binaries), plus
-`fantastic-x86_64-pc-windows-msvc.zip`, with `SHA256SUMS` beside them.
+`aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl` (static Linux
+binaries), plus `fantastic-x86_64-pc-windows-msvc.zip`, with `SHA256SUMS` beside
+them. Each holds two programs, `fantastic` and `fantastic_kernel` (the kernel
+alone, without a screen), `fantastic_agent.py` (what a program agent written in
+Python imports), a README and the LICENSE.
 
 ### Desktop app
 

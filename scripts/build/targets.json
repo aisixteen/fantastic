@@ -1,0 +1,13 @@
+{
+  "programs": ["fantastic", "fantastic_kernel"],
+  "targets": [
+    {"target": "x86_64-unknown-linux-musl", "kind": "linux", "os": "ubuntu-latest", "e2e": "ubuntu-latest",
+     "arch": "amd64", "app": "x86_64-unknown-linux-gnu", "app_os": "ubuntu-24.04", "app_e2e": true},
+    {"target": "aarch64-unknown-linux-musl", "kind": "linux", "os": "ubuntu-24.04-arm",
+     "arch": "arm64", "app": "aarch64-unknown-linux-gnu", "app_os": "ubuntu-24.04-arm"},
+    {"target": "aarch64-apple-darwin", "kind": "macos", "os": "xcode-27", "e2e": "xcode-27",
+     "app": "aarch64-apple-darwin", "app_os": "xcode-27", "app_e2e": true},
+    {"target": "x86_64-pc-windows-msvc", "kind": "windows", "os": "windows-latest", "e2e": "windows-latest",
+     "app": "x86_64-pc-windows-msvc", "app_os": "windows-latest", "app_e2e": true}
+  ]
+}

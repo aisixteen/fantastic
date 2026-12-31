@@ -13,7 +13,7 @@
 //! * [`boot`] — the kiosk's boot check; [`system`] — the system agents' e2e.
 //!
 //! Every check prints timestamped lines (also appended to a log file), ends with `PASS`, or
-//! fails with ONE line naming the step. A call goes through `user`'s `forward` and its
+//! fails with ONE line naming the step. A call goes on the page's socket and its
 //! answer is the `settle` after the ack, as everywhere in the harness (#795).
 
 /// A [`Fail`] from a format string.
@@ -34,6 +34,8 @@ pub mod system;
 
 #[cfg(test)]
 mod closed_issues;
+#[cfg(test)]
+mod targets;
 #[cfg(test)]
 mod workflows;
 

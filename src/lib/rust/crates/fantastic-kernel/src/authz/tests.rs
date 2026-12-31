@@ -1154,3 +1154,32 @@ fn the_lines_of_a_missing_agent_are_refused_with_the_unknown_answer() {
         );
     }
 }
+
+/// Every kind of check on a thread that reports less stack than Cedar evaluates on, as the
+/// main thread of a static Linux build does: it is decided as on any other (#1206).
+#[test]
+fn a_check_on_a_thread_that_reports_little_stack_is_decided_as_on_any() {
+    let k = v9();
+    set_can(
+        &k,
+        "t1_tasks",
+        json!({"team_1": {"create": {"who": ["w_*"], "what": "*"}}}),
+    );
+    let cedar = solver::Cedar::new();
+    let checks = move || {
+        let root = k.agents.get(&aid("kernel_state")).expect("the root");
+        let entity = cedar.entity(&root, &[]).expect("the root's entity");
+        let es = cedar_policy::Entities::from_entities([entity], None).expect("entities");
+        [
+            ok(&k, "team_1", &call("send"), "t1_w1"),
+            k.cedar_all(&aid("team_1"), Slot::Verb, &aid("t1_w1"), Basis::Whole),
+            k.who_lines(&aid("t1_tasks"), &aid("team_1"), "w_1").len() == 1,
+            cedar.within(&es, &aid("kernel_state"), &aid("kernel_state")),
+        ]
+    };
+    let small = std::thread::Builder::new()
+        .stack_size(96 * 1024)
+        .spawn(checks)
+        .expect("a thread");
+    assert_eq!(small.join().expect("the checks end"), [true; 4]);
+}

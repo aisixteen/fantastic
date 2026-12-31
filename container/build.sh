@@ -26,6 +26,7 @@ PUSH="${PUSH:-0}"
 VERSION="${FANTASTIC_VERSION:-dev}"
 
 # ── prereq: generate the descriptive head page from the repo readmes ───────
+mkdir -p "$HERE/head"
 cargo run --manifest-path "$REPO/e2e/Cargo.toml" --locked --quiet -- gen-head > "$HERE/head/index.html"
 echo "build.sh: generated container/head/index.html ($(wc -c < "$HERE/head/index.html" | tr -d ' ')B)"
 
@@ -40,10 +41,10 @@ cd "$REPO"
 # image is built. Native on a matching host, emulated otherwise. Default
 # tag is fantastic:<arch> (override with TAG, e.g. a GHCR per-arch tag).
 if [ -n "$ARCH" ]; then
-  case "$ARCH" in
-    amd64|arm64) ;;
-    *) echo "build.sh: ARCH must be 'amd64' or 'arm64' (got '$ARCH')" >&2; exit 2 ;;
-  esac
+  # the arches are the release targets' (scripts/build/targets.json)
+  ARCHES="$(jq -r '.targets[].arch // empty' scripts/build/targets.json)"
+  echo "$ARCHES" | grep -qx -- "$ARCH" \
+    || { echo "build.sh: ARCH must be one of $(echo $ARCHES) (got '$ARCH')" >&2; exit 2; }
   archtag="$TAG"
   [ "$TAG" = "fantastic:latest" ] && archtag="fantastic:$ARCH"
   echo "build.sh: $ENGINE build linux/$ARCH -> $archtag (push=$PUSH, version=$VERSION)"

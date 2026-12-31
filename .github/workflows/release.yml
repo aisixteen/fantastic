@@ -86,8 +86,7 @@ jobs:
       - name: every release target is there
         working-directory: dist
         run: |
-          for t in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-musl \
-                   aarch64-unknown-linux-musl x86_64-pc-windows-msvc; do
+          for t in $(jq -r '.targets[].target' ../scripts/build/targets.json); do
             ls fantastic-$t.* > /dev/null \
               || { echo "::error::the CI run kept no archive for $t"; exit 1; }
           done
