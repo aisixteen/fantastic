@@ -88,7 +88,19 @@ async fn an_agent_of_the_canvas_makes_a_panel_whose_view_is_drawn() {
                         "meta": {"x": 700, "y": 40, "w": 300, "h": 200}});
     let r = call(&k, Some(AI), "canvas_root", create).await;
     assert_eq!(r["id"], "a", "{r}");
-    let me = call(&k, Some(AI), "a", json!({"type": "reflect"})).await;
+    // it starts by itself, after the call: what it waits for is known once it got there
+    let waits = async {
+        loop {
+            let me = call(&k, Some(AI), "a", json!({"type": "reflect"})).await;
+            if me.get("program_error").is_some() {
+                break me;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    let me = tokio::time::timeout(std::time::Duration::from_secs(20), waits)
+        .await
+        .expect("it says what it waits for (hang guard)");
     let why = me["program_error"].as_str().unwrap_or_default();
     for said in ["a_exec", "a_files", "`create_agent`", "no line on `kernel`"] {
         assert!(why.contains(said), "`{said}` is said: {me}");
