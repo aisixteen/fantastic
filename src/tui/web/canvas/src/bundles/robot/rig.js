@@ -3,7 +3,6 @@
 // the robot goes on from where it is. Pure: the time that passed and the dice come in, numbers go out.
 
 import { ACTS, MOODS, REST } from "./moods.js";
-import { PARTS } from "./skins.js";
 
 /** How stiff a joint is and how much it is held back (1: no swing past its place). */
 const SOFT = { w: 11, z: 0.75 };
@@ -50,7 +49,6 @@ export class Rig {
   constructor(dice = Math.random, mood = "idle") {
     this.dice = dice;
     this.joints = Object.fromEntries(JOINTS.map((k) => [k, spring(REST[k])]));
-    this.parts = Object.fromEntries(Object.keys(PARTS).map((k) => [k, spring(PARTS[k])]));
     this.whip = [spring(0), spring(0)];
     this.paints = [];
     this.feel(mood);
@@ -79,9 +77,8 @@ export class Rig {
     this.act = { steps: ACTS[name], t: 0, side: this.dice() < 0.5 ? -1 : 1 };
   }
 
-  /** The parts and the paints it is to have: numbers by part, [r, g, b] by paint. */
-  wear(parts, paints) {
-    Object.keys(this.parts).forEach((k) => { this.parts[k].to = parts[k]; });
+  /** The paints it is to have, each [r, g, b]. */
+  wear(paints) {
     paints.flat().forEach((v, i) => {
       if (this.paints[i] === undefined) this.paints[i] = spring(v);
       this.paints[i].to = v;
@@ -128,7 +125,7 @@ export class Rig {
     return Math.max(0, Math.min(this.next, then === undefined ? Infinity : then[1]) - this.t);
   }
 
-  /** What the drawing takes: every joint with its swings laid on, the parts, the paints in a row. */
+  /** What the drawing takes: every joint with its swings laid on, the paints in a row. */
   pose() {
     const j = Object.fromEntries(JOINTS.map((k) => [k, this.joints[k].at]));
     const c = this.clock, s = Math.sin;
@@ -150,19 +147,17 @@ export class Rig {
       // sparks come in showers
       spark: j.sparks * Math.max(0, 0.55 + 0.45 * s(c * 2.3)) * (0.45 + 0.55 * Math.abs(s(c * 43) * s(c * 29))),
       whipX: this.whip[0].at, whipZ: this.whip[1].at, clock: c,
-      parts: Object.fromEntries(Object.entries(this.parts).map(([k, p]) => [k, p.at])),
       paints: this.paints.map((p) => p.at),
     };
   }
 
   #springs() {
-    return [...Object.values(this.joints), ...Object.values(this.parts), ...this.whip, ...this.paints];
+    return [...Object.values(this.joints), ...this.whip, ...this.paints];
   }
 
   #move(dt) {
     this.clock += dt;
     JOINTS.forEach((k) => pull(this.joints[k], SPRING[k] ?? SOFT, dt));
-    Object.values(this.parts).forEach((p) => pull(p, SOFT, dt));
     this.paints.forEach((p) => pull(p, PAINT, dt));
     const v = (k) => this.joints[k].v;
     const bend = (n) => Math.max(-0.6, Math.min(0.6, n));

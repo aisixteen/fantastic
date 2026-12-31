@@ -1,18 +1,17 @@
 // THE ROBOT, DRAWN: one fragment shader. It is the robot of the app's icon, in the round: a field of distances (eggs, round
-// boxes and tubes, melted into each other), so each part of it can grow, bend or go away by a number and nothing is loaded.
+// boxes and tubes, melted into each other), so each part of it can bend or go away by a number and nothing is loaded.
 // What the icon draws as a line is an edge here. Such an edge is a shape in the icon's plane, `plane()`: seen from the front
 // it is where the icon has it, however far the head bulges. The numbers are the rig's (`rig.js`, `pose`).
 
-/** The joints the shader reads, and the parts, each a number of its two tables. */
+/** The joints the shader reads, each a number of its table. */
 export const JOINTS = [
   "yaw", "pitch", "roll", "x", "y", "lean", "eyeX", "eyeY", "open", "big", "joy", "cross", "odd", "lid", "low", "tilt",
   "jaw", "horns", "splay", "pads", "shield", "eyes", "visor", "tips", "halo", "scan", "spark", "whipX", "whipZ", "clock",
 ];
-export const PARTS = ["horn", "crest", "badge", "lamp", "brim", "rings", "brow", "guard", "pen"];
 /** The colours: the skin's paints (`skins.js`, `PAINTS`), then the light of the mood. */
-export const COLOURS = 6;
+export const COLOURS = 5;
 
-const names = (list, prefix) => list.map((n, i) => `#define ${prefix}${n} ${prefix === "j_" ? "J" : "P"}[${i}]`).join("\n");
+const names = JOINTS.map((n, i) => `#define j_${n} J[${i}]`).join("\n");
 
 export const VERTEX = `#version 300 es
 void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
@@ -21,17 +20,14 @@ export const FRAGMENT = `#version 300 es
 precision highp float;
 uniform float size;
 uniform float J[${JOINTS.length}];
-uniform float P[${PARTS.length}];
 uniform vec3 C[${COLOURS}];
 out vec4 frag;
-${names(JOINTS, "j_")}
-${names(PARTS, "p_")}
+${names}
 #define SHELL C[0]
 #define TRIM C[1]
-#define MARK C[2]
-#define VISOR C[3]
-#define BACK C[4]
-#define GLOW C[5]
+#define VISOR C[2]
+#define BACK C[3]
+#define GLOW C[4]
 
 mat2 turn(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 float box(vec3 p, vec3 b, float r) { r = min(r, min(b.x, min(b.y, b.z))); vec3 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r; }
@@ -39,14 +35,6 @@ float rod(vec3 p, vec3 a, vec3 b, float r) { vec3 pa = p - a, ba = b - a; return
 float tube(vec2 rz, float r, float h, float e) { vec2 d = vec2(rz.x - r, abs(rz.y) - h) + e; return min(max(d.x, d.y), 0.0) + length(max(d, 0.0)) - e; }
 float egg(vec3 p, vec3 r) { float k = length(p / r); return k * (k - 1.0) / length(p / (r * r)); }
 float melt(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
-
-float star(vec2 p, float r) {
-  const vec2 k = vec2(0.809017, -0.587785), l = vec2(-0.809017, -0.587785);
-  p.x = abs(p.x); p -= 2.0 * max(dot(k, p), 0.0) * k; p -= 2.0 * max(dot(l, p), 0.0) * l;
-  p.x = abs(p.x); p.y -= r;
-  vec2 ba = 0.5 * vec2(-l.y, l.x) - vec2(0.0, 1.0); float h = clamp(dot(p, ba) / dot(ba, ba), 0.0, r);
-  return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
-}
 
 float line(float d, float w) { return smoothstep(w, -w, d); }
 float pill(vec2 p, vec2 b, float r) { r = min(r, min(b.x, b.y)); vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
@@ -77,7 +65,7 @@ float face(vec2 u) { float t = min(abs(u.x) * 2.0, 1.0); return (-0.322 - 0.296 
 float cheek(vec2 u) { return (abs(u.x) - 0.949 + (0.231 - u.y) * 0.6) * 0.857; }
 
 // what is nearest: x its distance, y what it is made of
-// (1 shell, 1.2 the jaw plate, 2 trim, 3 neck, 4 what is under the plate, 5 the light of a horn, 6 mark, 7 lamp, 8 the plate)
+// (1 shell, 1.2 the jaw plate, 2 trim, 3 neck, 4 what is under the plate, 5 the light of a horn, 6 the plate)
 vec2 near(vec2 a, float d, float m) { return d < a.x ? vec2(d, m) : a; }
 float both(float a, float b, float k) { return -melt(-a, -b, k); }
 
@@ -111,7 +99,7 @@ vec2 scene(vec3 w) {
   if (j_shield > 0.0) shell += 0.05 * smoothstep(0.02, -0.02, cap(u)) * min(j_shield * 6.0, 1.0);
   r = near(r, shell * 0.8, 1.0);
   r = near(r, both(skull + 0.012, cap(u) + 0.02, 0.03) * 0.8, 4.0);
-  r = near(r, both(both(skull - 0.03 - 0.045 * clamp(j_shield, 0.0, 1.0), plate(u), 0.035), -0.1 - p.z - 2.0 * (1.0 - clamp(j_shield, 0.0, 1.0)), 0.02) * 0.8, 8.0);
+  r = near(r, both(both(skull - 0.03 - 0.045 * clamp(j_shield, 0.0, 1.0), plate(u), 0.035), -0.1 - p.z - 2.0 * (1.0 - clamp(j_shield, 0.0, 1.0)), 0.02) * 0.8, 6.0);
 
   // the jaw plate, around the face; it goes down when it talks
   vec3 j = p + vec3(0.0, 0.284 + 0.17 * j_jaw, -0.08);
@@ -134,53 +122,10 @@ vec2 scene(vec3 w) {
   vec3 h = q - vec3(0.415, 0.74, 0.05);
   h.xy = turn(-0.487 - 0.75 * j_splay - 0.5 * j_whipX * sign(p.x)) * h.xy;
   h.yz = turn(-0.5 * j_whipZ) * h.yz;
-  float tall = clamp(0.25 + 0.17 * (j_horns - 1.0) + 0.15 * (p_horn - 1.0), 0.1, 0.56), thin = 0.074 - 0.012 * clamp(p_horn - 1.0, 0.0, 2.0);
+  float tall = clamp(0.25 + 0.17 * (j_horns - 1.0), 0.1, 0.56), thin = 0.074;
   float horn = box(h - vec3(0.0, tall * 0.5, 0.0), vec3(thin, tall * 0.5, thin * 1.7), 0.04);
   r = near(r, horn, h.y > tall - 0.085 ? 5.0 : 2.0);
 
-  // a crest around the dome, in feathers
-  if (p_crest > 0.01) {
-    float an = atan(p.x, p.y - 0.367), fan = cap(u) - 0.13 * p_crest - 0.014 * cos(an * 22.0);
-    fan = max(max(fan, abs(p.z + 0.12) - 0.05 - 0.014 * cos(an * 22.0)), 0.52 - p.y);
-    r = near(r, (fan - 0.01) * 0.7, 6.0);
-  }
-  // a star on the plate, smaller when it is down, and a lamp before it
-  vec3 on = p; on.y += 0.4 * j_shield;
-  if (p_badge > 0.01) r = near(r, max(star(plane(on) - vec2(0.0, 0.7), (0.2 - 0.09 * clamp(j_shield, 0.0, 1.0)) * p_badge), abs(skull - 0.05 - 0.045 * clamp(j_shield, 0.0, 1.0)) - 0.035) * 0.7, 6.0);
-  if (p_lamp > 0.01) {
-    vec3 l = p - vec3(0.0, 0.72, 0.8);
-    r = near(r, tube(vec2(length(l.xy), l.z), 0.17 * p_lamp, 0.1, 0.03), 4.0);
-    r = near(r, length((l - vec3(0.0, 0.0, 0.08)) * vec3(1.0, 1.0, 2.0)) - 0.13 * p_lamp, 7.0);
-  }
-  // a brim under the plate
-  if (p_brim > 0.01) {
-    vec3 l = p - vec3(0.0, 0.385, 0.0); l.y += 0.12 * p.z * p.z - 0.05;
-    r = near(r, both(egg(l, vec3(0.99, 0.5, 0.92 + 0.26 * p_brim)), abs(l.y) - 0.035 * p_brim, 0.03) * 0.75, 6.0);
-  }
-  // rings around the eyes
-  if (p_rings > 0.01) {
-    vec2 g = vec2(length(vec2(abs(u.x) - 0.3, u.y - 0.051)) - 0.25, skull + 0.0);
-    r = near(r, (length(g) - 0.055 * p_rings) * 0.8, 6.0);
-  }
-  // a heavy brow, low in the middle
-  if (p_brow > 0.01) {
-    vec2 l = turn(0.2) * (vec2(abs(u.x), u.y) - vec2(0.33, 0.335));
-    r = near(r, both(pill(l, vec2(0.36, 0.062 * p_brow), 0.03), abs(skull - 0.03) - 0.09, 0.03) * 0.75, 4.0);
-  }
-  // a guard before the chin, with slits
-  if (p_guard > 0.01) {
-    vec2 l = u - vec2(0.0, -0.57 - 0.17 * j_jaw);
-    float g = pill(l, vec2(0.36 - 0.25 * max(-l.y, 0.0), 0.185) * p_guard, 0.07);
-    g = max(g, -pill(vec2(abs(abs(l.x) - 0.13) - 0.065, l.y), vec2(0.024, 0.11), 0.02));
-    r = near(r, both(g, abs(p.z - 0.82 + 0.5 * l.x * l.x) - 0.09, 0.03) * 0.8, 6.0);
-  }
-  // a pen behind the ear
-  if (p_pen > 0.01) {
-    vec3 l = p - vec3(0.93, 0.1, 0.12); l.xy = turn(-0.3) * l.xy;
-    r = near(r, tube(vec2(length(l.xz), l.y - 0.1), 0.055 * p_pen, 0.42, 0.015), 6.0);
-    r = near(r, tube(vec2(length(l.xz), l.y - 0.42), 0.06 * p_pen, 0.045, 0.01), 4.0);
-    r = near(r, tube(vec2(length(l.xz), l.y + 0.4), max(0.05 + 0.5 * (l.y + 0.36), 0.004) * p_pen, 0.09, 0.0) * 0.8, 4.0);
-  }
   return r;
 }
 
@@ -257,24 +202,22 @@ void main() {
     vec2 u = plane(h);
     float glass = m < 1.5 && h.z > 0.0 ? line(visor(u), 2.2 / size) : 0.0;
     sh = max(clamp(sh, 0.0, 1.0), 0.75 * glass);
-    float px = 2.2 / size, front = smoothstep(0.1, 0.3, h.z), seam = 1e3, gloss = 0.24, metal = 0.0;
+    float px = 2.2 / size, front = smoothstep(0.1, 0.3, h.z), seam = 1e3, gloss = 0.24;
     vec3 base = SHELL;
     if (m > 1.5) base = TRIM;
     if (m > 2.5) base = TRIM * 0.8;
     if (m > 3.5) base = TRIM * 0.55;
-    if (m > 5.5) { base = MARK; gloss = 0.35; metal = 0.25; }
-    if (m > 7.5) { base = TRIM; gloss = 0.3; }
+    if (m > 5.5) { base = TRIM; gloss = 0.3; }
     // what the jaw uncovers when it goes down
     if (m < 1.1 && u.y < 0.0) base *= 1.0 - 0.8 * line(-face(u), px) * front * clamp(j_jaw * 4.0, 0.0, 1.0);
     // the icon's lines: around the plate, down the cheeks, along the jaw
     if (m < 1.5) seam = min(abs(face(u + vec2(0.0, 0.17 * j_jaw))) + step(0.615, abs(u.x)), abs(cheek(u) + 0.012) + step(0.26, u.y) + step(u.y, -0.32));
-    if (m < 1.5 || m > 7.5) seam = min(seam, abs(plate(u)));
+    if (m < 1.5 || m > 5.5) seam = min(seam, abs(plate(u)));
     float drawn = line(seam - 0.004, px) * front;
     // it gets darker below, as the icon does
     base *= mix(0.62, 1.0, smoothstep(-1.1, -0.05, p.y));
     base = mix(base, VISOR, glass);
     vec3 lit_ = base * (dif * sh * vec3(1.1, 1.06, 1.0) * 0.82 + up * ao * mix(vec3(0.5), BACK + 0.25, 0.35) + 0.24 * ao + 0.06);
-    lit_ = mix(lit_, base * refl * 1.25 * ao, metal);
     lit_ += refl * mix(0.35, 1.0, fres) * gloss * mix(0.35, 1.0, ao) * (0.35 + 0.65 * sh);
     lit_ = mix(lit_, mix(base, vec3(1.0), 0.75), drawn * 0.6 * (1.0 - glass));
     // the light behind it draws its edge
@@ -293,7 +236,7 @@ void main() {
     }
     // the slit of the plate when it is down, the eyes behind it
     float down = clamp(j_shield * 1.6 - 0.6, 0.0, 1.0);
-    if (m > 7.5 && down > 0.0) {
+    if (m > 5.5 && down > 0.0) {
       float slit = pill(u - vec2(0.0, 0.07), vec2(0.5, 0.1), 0.07);
       vec2 look = u - vec2(j_eyeX * 0.16, 0.07);
       float eye = pill(vec2(abs(look.x) - 0.26, look.y), vec2(0.15, 0.055 * clamp(j_open, 0.1, 1.0)), 0.05);
@@ -301,7 +244,6 @@ void main() {
       lit_ = mix(lit_, mix(g, white * 1.1, line(eye, px)), line(slit, px) * down);
     }
     if (m > 4.5 && m < 5.5) lit_ = mix(lit_, mix(GLOW, vec3(1.0), 0.45) * (0.75 + 0.35 * up), clamp(j_tips, 0.0, 1.0));
-    if (m > 6.5 && m < 7.5) lit_ = mix(lit_, vec3(1.0, 0.98, 0.9), 0.25 + 0.75 * clamp(j_eyes, 0.0, 1.0));
     // sparks from below: a hard light that flickers
     vec3 to = vec3(0.45, -1.15, 1.7) - p;
     float fl = max(dot(n, normalize(to)), 0.0) / (0.35 + dot(to, to) * 0.45);

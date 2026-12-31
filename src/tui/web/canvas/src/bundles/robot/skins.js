@@ -1,50 +1,22 @@
-// THE ROBOT'S SKINS, as data: one robot, whose parts grow and shrink and whose paint is mixed from the page's theme. A
-// skin names a part it changes; every other is the generic one's. No colour is written here. A paint is a token of the
-// page's skin (`bundles/skin/schema.js`), or a mix of two: [token, other token, how much of the other], or the hue of a
-// token at a depth of its own: { hue: token, full: how strong, light: how light }.
+// THE ROBOT'S SKINS, as data: one robot, the one of the app's icon, in colours. A skin is a hue of the page's theme: a token
+// of the page's skin (`bundles/skin/schema.js`), as strong and as light as the icon has its blue. No colour value is written
+// here. A light is a token, or a mix of two: [token, other token, how much of the other].
 
-/** The parts a skin adds to the robot of the icon, or changes of it. 0: the part is not there. */
-export const PARTS = {
-  // longer horns, a crest over the dome, a star on the forehead plate, a lamp there, a brim under it, rings around the eyes,
-  // a heavy brow, a guard before the chin, a pen behind the ear
-  horn: 1, crest: 0, badge: 0, lamp: 0, brim: 0, rings: 0, brow: 0, guard: 0, pen: 0,
-};
-
-/** The blue of the app's icon: the theme's own blue, as strong and as light as the icon has it. */
-const blue = (full, light) => ({ hue: "color.status.info", full, light });
-
-const PAINT = {
-  // the helmet and the jaw; the forehead plate, the horns and the ear pads; what a skin adds; the visor; the back
-  shell: blue(0.62, 0.516), trim: blue(0.64, 0.46), mark: ["color.face.e"], visor: blue(0.59, 0.73), back: blue(1, 0.645),
+/** The paints of the robot in the hue of `token`, each { hue: token, full: how strong, light: how light }. */
+const of = (token) => {
+  const at = (full, light) => ({ hue: token, full, light });
+  // the helmet and the jaw; the forehead plate, the horns and the ear pads; the visor; the back
+  return { shell: at(0.62, 0.516), trim: at(0.64, 0.46), visor: at(0.59, 0.73), back: at(1, 0.645) };
 };
 
 export const SKINS = {
-  generic: { name: "Robot", parts: {}, paint: {} },
-  // the one who leads: a crest and a star of gold
-  lead: {
-    name: "Commander", parts: { crest: 1, badge: 1 },
-    paint: { shell: ["color.accent.deep", "color.face.b", 0.25], trim: ["color.accent.deep", "color.face.ink", 0.3], mark: ["color.status.gold"], visor: ["color.accent.deep", "color.face.e", 0.62], back: ["color.face.b", "color.accent.deep", 0.2] },
-  },
-  // the one who builds: a helmet of a builder's yellow, with a brim and a lamp
-  worker: {
-    name: "Worker", parts: { brim: 1, lamp: 1, horn: 0.7 },
-    paint: { shell: ["color.status.warn", "color.face.e", 0.08], trim: ["color.status.warn", "color.face.ink", 0.3], mark: ["color.status.warn", "color.face.e", 0.3], visor: ["color.face.ink", "color.face.e", 0.5], back: ["color.face.c", "color.face.ink", 0.35] },
-  },
-  // the one who looks things up: rings around its eyes and long feelers
-  scout: {
-    name: "Scout", parts: { rings: 1, horn: 2.6 },
-    paint: { shell: ["color.status.monitor", "color.face.ink", 0.3], trim: ["color.status.monitor", "color.face.ink", 0.5], mark: ["color.status.monitor", "color.face.e", 0.45], visor: ["color.status.monitor", "color.face.ink", 0.62], back: ["color.status.monitor", "color.face.c", 0.55] },
-  },
-  // the one who checks: a heavy brow and a guard before its chin
-  guard: {
-    name: "Guard", parts: { brow: 1, guard: 1, horn: 0.8 },
-    paint: { shell: ["color.status.error", "color.face.ink", 0.32], trim: ["color.status.error", "color.face.ink", 0.55], mark: ["color.face.c", "color.face.ink", 0.3], visor: ["color.face.ink", "color.status.error", 0.42], back: ["color.face.d", "color.status.error", 0.3] },
-  },
-  // the one who writes: a pen behind its ear
-  scribe: {
-    name: "Scribe", parts: { pen: 1 },
-    paint: { shell: ["color.face.d", "color.accent.deep-end", 0.35], trim: ["color.accent.deep-end", "color.face.ink", 0.25], mark: ["color.status.gold"], visor: ["color.accent.deep-end", "color.face.e", 0.6], back: ["color.face.a", "color.accent.deep-end", 0.12] },
-  },
+  // the icon's own
+  generic: of("color.status.info"),
+  lead: of("color.accent.deep"),
+  worker: of("color.status.warn"),
+  scout: of("color.status.monitor"),
+  guard: of("color.status.error"),
+  scribe: of("color.face.d"),
 };
 
 /** The lights of the moods (`moods.js`, `glow`). */
@@ -54,13 +26,10 @@ export const LIGHTS = {
 };
 
 /** The paints, in the order the drawing takes them. */
-export const PAINTS = Object.keys(PAINT);
+export const PAINTS = Object.keys(SKINS.generic);
 
-/** The parts of skin `name`, each a number; a skin nobody made is the generic one. */
-export const partsOf = (name) => ({ ...PARTS, ...(SKINS[name] ?? SKINS.generic).parts });
-
-/** What the paints of skin `name` are mixed from. */
-export const paintOf = (name) => ({ ...PAINT, ...(SKINS[name] ?? SKINS.generic).paint });
+/** What the paints of skin `name` are mixed from; a skin nobody made is the generic one. */
+export const paintOf = (name) => SKINS[Object.hasOwn(SKINS, name) ? name : "generic"];
 
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
