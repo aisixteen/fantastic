@@ -1,7 +1,7 @@
 // THE LIVING ROBOT OF A CHAT, on a page: `mountRobot(canvas, {skin, mood, told})` draws one into a canvas element and moves it.
 //
 //   feel(mood)    how the chat does (`moods.js`): it goes there from where it is
-//   wear(skin)    which skin it has (`skins.js`): its parts grow and its paint turns
+//   wear(skin)    which skin it has (`skins.js`): its paint turns
 //   wake()        a person is near: one that fell asleep wakes
 //   off()         it is gone
 //   told(mood)    given with the options: each mood it comes to, by the chat or by itself (it falls asleep)
@@ -15,8 +15,8 @@
 import { cssName } from "../skin/schema.js";
 import { MOODS } from "./moods.js";
 import { Rig } from "./rig.js";
-import { COLOURS, FRAGMENT, JOINTS, PARTS, VERTEX } from "./shader.js";
-import { LIGHTS, PAINTS, lit, mixed, paintOf, partsOf } from "./skins.js";
+import { COLOURS, FRAGMENT, JOINTS, VERTEX } from "./shader.js";
+import { LIGHTS, PAINTS, lit, mixed, paintOf } from "./skins.js";
 
 const FPS = 30;
 /** The pixels of a drawing for one of the page's: it is copied smaller, so its edges are smooth. */
@@ -40,7 +40,7 @@ function painter() {
     return null;
   }
   gl.useProgram(program);
-  const at = Object.fromEntries(["size", "J", "P", "C"].map((n) => [n, gl.getUniformLocation(program, n)]));
+  const at = Object.fromEntries(["size", "J", "C"].map((n) => [n, gl.getUniformLocation(program, n)]));
   return {
     lost: () => gl.isContextLost(),
     free: () => gl.getExtension("WEBGL_lose_context")?.loseContext(),
@@ -49,7 +49,6 @@ function painter() {
       gl.viewport(0, 0, px, px);
       gl.uniform1f(at.size, px);
       gl.uniform1fv(at.J, JOINTS.map((k) => pose[k]));
-      gl.uniform1fv(at.P, PARTS.map((k) => pose.parts[k]));
       gl.uniform3fv(at.C, pose.paints.slice(0, COLOURS * 3));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       return canvas;
@@ -177,13 +176,13 @@ class Robot {
     told(mood);
   }
 
-  /** The paints and parts of its skin, in the page's `colour`s, and the light of its mood. Only in a frame of its own: the
+  /** The paints of its skin, in the page's `colour`s, and the light of its mood. Only in a frame of its own: the
    *  colours are asked of the browser, which lays the page out for it, and a chat in the middle of a change would
    *  lose its place. */
   dress(colour) {
     this.dressed = true;
     const paint = paintOf(this.skin);
-    this.rig.wear(partsOf(this.skin), [...PAINTS.map((p) => mixed(paint[p], colour)), lit(mixed(LIGHTS[MOODS[this.rig.mood].glow], colour))]);
+    this.rig.wear([...PAINTS.map((p) => mixed(paint[p], colour)), lit(mixed(LIGHTS[MOODS[this.rig.mood].glow], colour))]);
   }
 
   feel(mood, softly) {

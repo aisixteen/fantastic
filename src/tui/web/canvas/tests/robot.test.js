@@ -4,8 +4,8 @@ import * as chatState from "../../../../lib/rust/crates/bundles/fantastic-ai-cor
 import { ChatVM } from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js";
 import { ACTS, MOODS, REST, moodOf } from "../src/bundles/robot/moods.js";
 import { Rig } from "../src/bundles/robot/rig.js";
-import { COLOURS, FRAGMENT, JOINTS, PARTS as DRAWN } from "../src/bundles/robot/shader.js";
-import { LIGHTS, PAINTS, PARTS, SKINS, lit, mixed, paintOf, partsOf } from "../src/bundles/robot/skins.js";
+import { COLOURS, FRAGMENT, JOINTS } from "../src/bundles/robot/shader.js";
+import { LIGHTS, PAINTS, SKINS, lit, mixed, paintOf } from "../src/bundles/robot/skins.js";
 import { SCHEMA_BY_PATH } from "../src/bundles/skin/schema.js";
 import { fakeAgent, fakeClock, fakeKernel, flush } from "./testkit.js";
 
@@ -102,24 +102,21 @@ test("every mood, act and skin is whole: its joints, acts, lights and theme colo
     assert.deepEqual(steps.at(-1)[1], {}, `${name} ends where the mood is`);
     for (const [, add] of steps) for (const k of Object.keys(add)) assert.ok(k in REST, `${name}: joint ${k}`);
   }
-  for (const [name, s] of Object.entries(SKINS)) {
-    for (const k of Object.keys(s.parts)) assert.ok(k in PARTS, `${name}: part ${k}`);
+  for (const name of Object.keys(SKINS)) {
     for (const p of PAINTS) for (const c of tokensOf(paintOf(name)[p])) assert.ok(SCHEMA_BY_PATH.has(c), `${name}: ${c}`);
   }
   for (const l of Object.values(LIGHTS)) for (const c of l.filter((x) => typeof x === "string")) assert.ok(SCHEMA_BY_PATH.has(c), c);
-  assert.deepEqual(partsOf("nobody"), PARTS, "a skin nobody made is the generic one");
+  for (const nobody of ["nobody", "constructor"]) assert.deepEqual(paintOf(nobody), SKINS.generic, "a skin nobody made is the generic one");
 });
 
-test("the drawing takes what the rig gives: each joint, part and colour it reads", () => {
+test("the drawing takes what the rig gives: each joint and colour it reads", () => {
   const rig = new Rig(dice(1));
-  rig.wear(PARTS, Array.from({ length: COLOURS }, () => [0, 0, 0]));
+  rig.wear(Array.from({ length: COLOURS }, () => [0, 0, 0]));
   const p = rig.pose();
   for (const k of JOINTS) assert.equal(typeof p[k], "number", k);
-  for (const k of DRAWN) assert.equal(typeof p.parts[k], "number", k);
   assert.equal(PAINTS.length + 1, COLOURS, "the paints and the light");
   assert.equal(p.paints.length, COLOURS * 3);
   for (const m of FRAGMENT.matchAll(/\bj_(\w+)/g)) assert.ok(JOINTS.includes(m[1]), `the shader reads ${m[0]}`);
-  for (const m of FRAGMENT.matchAll(/\bp_(\w+)/g)) assert.ok(DRAWN.includes(m[1]), `the shader reads ${m[0]}`);
 });
 
 test("a light shines on dark glass in every theme: a dark ink is lifted, a bright one stays", () => {
@@ -138,14 +135,14 @@ const PLACES = ["yaw", "pitch", "roll", "x", "y", "lean", "open", "big", "joy", 
 
 test("whatever comes, and in the middle of whatever, the robot goes on from where it is", () => {
   const rig = new Rig(dice(7)), throwOf = dice(11);
-  rig.wear(PARTS, [[0.5, 0.5, 0.5]]);
+  rig.wear([[0.5, 0.5, 0.5]]);
   const places = () => PLACES.map((k) => rig.joints[k].at);
   const speeds = () => PLACES.map((k) => rig.joints[k].v);
   for (let n = 0; n < 600; n++) {
     // a new mood, sometimes a new skin, after a few frames or many
     const was = places(), fast = speeds();
     rig.feel(moods[Math.floor(throwOf() * moods.length)]);
-    if (n % 5 === 0) rig.wear(partsOf(Object.keys(SKINS)[n % 6]), [[throwOf(), throwOf(), throwOf()]]);
+    if (n % 5 === 0) rig.wear([[throwOf(), throwOf(), throwOf()]]);
     assert.deepEqual([places(), speeds()], [was, fast], "a change moves nothing by itself");
     for (let i = Math.ceil(throwOf() * 40); i > 0; i--) {
       const at = places();

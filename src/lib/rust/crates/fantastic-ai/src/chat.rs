@@ -39,7 +39,7 @@ const CFG: BackendConfig = BackendConfig {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChatUi {
-    /// The skin of the robot in its view: `lead`, `worker`, `scout`, `guard` or `scribe`; left out, or a name the page does not know: the plain one.
+    /// The colour of the robot in its view: `lead` (violet), `worker` (yellow), `scout` (green), `guard` (red) or `scribe` (pink); left out, or a name the page does not know: blue.
     #[schemars(length(min = 1))]
     pub robot: Option<String>,
 }
