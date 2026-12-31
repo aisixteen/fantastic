@@ -185,6 +185,10 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
         &["entry:", "more:"],
     ),
     (
+        "src/tui/bundles/fantastic-web-mcp/src/leg_renderer.js",
+        &["config:"],
+    ),
+    (
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
         &[
             "card",
