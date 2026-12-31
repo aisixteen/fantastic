@@ -1,6 +1,8 @@
 import { ViewModel, batch, computed, effect, signal, untracked } from "@fantastic/client/vm.js";
 import { parseMarkdown, renderMarkdown, selectedSource, unread } from "@fantastic/markdown/markdown.js";
 import { markdownCss } from "@fantastic/markdown/styles.js";
+import { MOODS, moodOf } from "@fantastic/robot/moods.js";
+import { mountRobot } from "@fantastic/robot/robot.js";
 
 // THE CHAT'S RENDERER (`ai_chat.tools`): the conversation, drawn in the chat's frame. An ES module
 // the page mounts (`export function mount(ctx)`, no build): its DOM lives in the frame's shadow
@@ -176,11 +178,15 @@ details.report .n{color:var(--fc-color-status-warn)}
 /* the open questions of this chat, counted over the composer; a press goes to the next one */
 .asks{flex:none;align-self:center;height:30px;margin:4px 0;padding:0 14px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line);color:var(--fc-color-status-warn-text);font-size:13px;font-weight:600}
 .asks[hidden]{display:none}
-.foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px;padding:2px var(--pad);font-size:12px;color:var(--fc-color-text-muted)}
+/* the living robot beside the composer; where the page has room beside the conversation, it stands there */
+.desk{flex:none;display:flex;align-items:flex-end;gap:12px;padding:0 var(--pad) 16px}
+.desk>div{flex:1;min-width:0}
+.robot{flex:none;display:block;width:72px;height:72px;border-radius:var(--fc-radius-panel);background:var(--fc-color-face-ink)}
+.robot.none{display:none}
+.foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px;padding:2px 0;font-size:12px;color:var(--fc-color-text-muted)}
 .foot .about{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-width:0}
 .foot .clear{border:0;background:transparent;color:var(--fc-color-text-muted);padding:2px 8px;border-radius:var(--fc-radius-control)}
 .foot .clear:hover{background:var(--fc-color-surface-button)}
-.input{flex:none;padding:0 var(--pad) 16px}
 .field{display:flex;align-items:flex-end;gap:6px;padding:5px;border-radius:var(--fc-radius-bubble);background:var(--fc-color-surface-field);box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
 .field:focus-within{box-shadow:var(--fc-shadow-focus)}
 .field .grow{position:relative;flex:1;min-width:0;min-height:36px;max-height:140px;overflow:hidden}
@@ -224,8 +230,11 @@ details.report .n{color:var(--fc-color-status-warn)}
 @keyframes m-pop{from{opacity:0;transform:scale(.4)}60%{opacity:1;transform:scale(1.2)}}
 @keyframes m-done{from{opacity:.8}}
 @keyframes m-fail{from,50%{opacity:1}25%{opacity:.2}}
+@container (min-width:1000px){.robot:not(.none){margin-left:-84px}}
+@container (max-width:400px){.robot{width:56px;height:56px}}
 @container (max-width:520px){
 .view{--pad:14px}
+.desk{gap:10px}
 .head{flex-wrap:nowrap;gap:12px;padding:10px 12px 10px 16px}
 .avatar{width:38px;height:38px}
 .avatar .face{width:24px}
@@ -271,8 +280,9 @@ details.tools>summary,details.think>summary{min-height:40px}
 // draws it (#1312), a placeholder for a sender that list has no row for.
 // A stored message carries `rewind`, its "back to here" (#1355); pressed, `rewind-ask` asks with `rewind-yes` and
 // `rewind-no`. The rows a rewind set aside are one `aside`: its line `aside-line`, the rows it shows `aside-rows`.
+// Beside the composer lives the chat's robot, `robot` (`data-mood`: how the chat does, #ROBOT).
 // An embedded agent's card is `card` (`data-agent`); `card-remove` is its ✕, which takes the card out (#339).
-var PARTS = ["card", "card-remove", "dialog", "msg:", "sender", "sender-face", "tools", "tools-name", "tools-verbs", "report", "report-line", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-text", "inquiry-answer", "inquiry-status", "inquiry-count", "code", "state", "backend", "model", "context", "tokens", "cache", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "setup", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
+var PARTS = ["card", "card-remove", "dialog", "msg:", "sender", "sender-face", "tools", "tools-name", "tools-verbs", "report", "report-line", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-text", "inquiry-answer", "inquiry-status", "inquiry-count", "code", "state", "backend", "model", "context", "tokens", "cache", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "setup", "clear", "live-status", "robot", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
 // a sender the page's agents list has no row for (#1312): a plain head and shoulders, in the line's own colour
 var NOBODY = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.6" r="2.7"/><path d="M2.9 13.6a5.1 5.1 0 0 1 10.2 0"/></svg>';
 // What the ✕ of an embedded agent's card says it does (#339).
@@ -289,8 +299,10 @@ var MARKUP = `
 <div class="queue" id="queue"></div>
 <button class="asks" id="asks" data-part="inquiry-count" type="button" title="go to the next open question (Alt+N)" hidden></button>
 <div class="runs-list" id="runslist" data-part="jobs-list" hidden></div>
+<div class="desk"><canvas class="robot" id="robot" data-part="robot" role="img" width="1" height="1"></canvas><div>
 <div class="foot"><span class="about"><button class="runs" id="runs" data-part="jobs" type="button" aria-expanded="false" title="the jobs and monitors this chat's own calls run" hidden></button><span class="on" id="on"></span><span class="cost" id="cost" data-part="cost" hidden></span></span><button class="clear" id="setup" data-part="setup" type="button" title="this chat's AI backend, key, model and settings" hidden>setup</button><button class="clear" id="clear" data-part="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
 <div class="input"><div class="field"><div class="grow" id="grow"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea></div><button class="sendnow" id="sendnow" data-part="send-now" type="button" hidden>Send now</button><button class="stop" id="stop" data-part="stop" type="button" title="stop" hidden>Stop</button><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
+</div></div>
 `;
 
 // WHAT IS SHOWN: the rows and events shaped for the view (no DOM, no calls but the ones handed in)
@@ -901,6 +913,14 @@ export class ChatVM extends ViewModel {
     this.rev.value;
     return this.model.draft;
   });
+  // how the chat does, for its robot (#ROBOT): from what this model holds and nothing else
+  mood = computed(() => {
+    // read for its changes: a part that begins is drawn
+    this.entries.value;
+    const h = this.head.value, m = this.model, now = this.#live[this.#live.length - 1];
+    const part = now === undefined ? "" : now.kind === "think" && now.busy.value ? "thinking" : "text";
+    return moodOf({ state: h.state, phase: h.phase, calls: this.st.cmCalling(m) ? m.calls : [], jobs: Object.keys(m.jobs).length, part, queued: m.queued.length, draft: m.draft });
+  });
   queue = computed(() => {
     this.rev.value;
     return this.#landing.concat(this.model.queued);
@@ -964,6 +984,8 @@ export class ChatVM extends ViewModel {
 
   constructor({ agent, id, page, state, clock }) {
     super();
+    // which skin its robot has (`@fantastic/robot/skins.js`): every chat the generic one
+    this.skin = "generic";
     this.agent = agent;
     this.id = id;
     this.page = page;
@@ -1282,8 +1304,8 @@ export class ChatVM extends ViewModel {
           kind === "thinking"
             ? { kind: "think", live: true, text: signal(""), busy: signal(true), summary: signal("thinking"), t0: this.clock.now() }
             : { kind: "msg", role: "assistant", meta: "", live: true, text: signal(""), busy: signal(true), notSent: signal("") };
-        this.#push(e);
         this.#live.push(e);
+        this.#push(e);
         this.#drafts[str(p, "stream_id")] = { entry: e, kind: kind, text: "" };
         break;
       }
@@ -2642,6 +2664,22 @@ export function render(root, vm) {
       // theirs, as older ones leave the top, moves it off the end, and that reads as the reader's scroll
       dialog.style.overflowAnchor = h.down ? "" : "none";
     }),
+    // THE LIVING ROBOT (#ROBOT): it feels how the chat does, wakes when a person comes near, and says its mood in words
+    (() => {
+      const face = $("robot");
+      let mood = "idle";
+      const says = () => { face.title = (vm.name.peek() || "this chat") + ": " + MOODS[mood].label; face.setAttribute("aria-label", face.title); };
+      const robot = mountRobot(face, { skin: vm.skin, mood: vm.mood.peek(), told: (m) => { mood = face.dataset.mood = m; says(); } });
+      const wake = () => robot.wake();
+      const near = root.querySelector(".view") || root;
+      ["pointerenter", "focusin"].forEach((k) => near.addEventListener(k, wake));
+      const offs = [effect(() => robot.feel(vm.mood.value)), effect(() => { vm.name.value; untracked(says); })];
+      return () => {
+        offs.forEach((off) => off());
+        ["pointerenter", "focusin"].forEach((k) => near.removeEventListener(k, wake));
+        robot.off();
+      };
+    })(),
     effect(() => {
       $("name").textContent = vm.name.value;
       text.placeholder = vm.placeholder.value;

@@ -577,6 +577,42 @@ impl<'p> Chat<'p> {
         .map(|_| ())
     }
 
+    /// The chat's robot now (#ROBOT): `{mood, label, colours, box, field, view}`: its mood, its accessible label, how
+    /// many colours its picture has (one: nothing is drawn), and where it, the composer's field and the
+    /// view stand (`{x, y, w, h}`).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn robot(&self) -> crate::Result<Value> {
+        self.read(
+            "robot",
+            "(() => { const c = P('robot')[0]; const at = (e) => { const b = e.getBoundingClientRect(); return {x: b.x, y: b.y, w: b.width, h: b.height}; }; const px = new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer); return {mood: c.dataset.mood, label: c.getAttribute('aria-label'), colours: new Set(px).size, box: at(c), field: at(P('text')[0]), view: at(d.host)}; })()",
+        )
+        .await
+    }
+
+    /// Keep, from now on, each mood the chat's robot comes to and count its drawings; [`Chat::robot_seen`] reads them.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn watch_robot(&self) -> crate::Result<()> {
+        self.read(
+            "watch_robot",
+            "(() => { const c = P('robot')[0], w = c.watched = {moods: [c.dataset.mood], draws: 0}; const pen = c.getContext('2d'), draw = pen.drawImage; pen.drawImage = function (...a) { w.draws++; return draw.apply(this, a); }; new MutationObserver((all) => { all.slice(1).forEach((m) => w.moods.push(m.oldValue)); w.moods.push(c.dataset.mood); }).observe(c, {attributes: true, attributeFilter: ['data-mood'], attributeOldValue: true}); return true; })()",
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// What [`Chat::watch_robot`] kept: the moods in their order, and the drawings so far.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn robot_seen(&self) -> crate::Result<(Vec<String>, u64)> {
+        let v = self.read("robot_seen", "P('robot')[0].watched").await?;
+        Ok((strings(&v["moods"]), v["draws"].as_u64().unwrap_or(0)))
+    }
+
     /// The texts [`Chat::record_agent_text`] kept.
     ///
     /// # Errors

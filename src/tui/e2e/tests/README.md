@@ -36,7 +36,7 @@ folder's `test.yaml` lists the cases; a member keeps its folder with a `case.rs`
 | E366 `cli_leg_view` | scripted, browser: the view of the coding CLI's connection (`web_mcp`) in a cell 300 px wide, then 900: its protocol, its config file and its rights by agent are what its `reflect` answers; other lines in its record, and a config the leg could not write, show without a reload; pictures of both sizes in the dark and the day skin | #1466: a view of its own for each agent | scripted |
 | E158 `sidebar_render` | E158, E89, E90 |
 | E276 `canvas_layout` | E276, E277, E278 |
-| E280 `chat_hidden_thinking` | E280, E281, E298, E304, E305, E350, E307 |
+| E280 `chat_hidden_thinking` | E280, E281, E298, E304, E305, E350, E370, E307 |
 | E285 `state_capture` | E285 (its states are named runs) |
 | E286 `view_group` | E286, E287, E69 |
 | E353 `page_details` | E353_newest, E353_finished, E353_steady, E353_icon, E353_hidden, E353_folders, E353_opens |
