@@ -25,18 +25,15 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
     fn walk(list: &Value, parent: &str, out: &mut BTreeMap<String, (Option<String>, Value)>) {
         for e in list.as_array().into_iter().flatten() {
             let id = e["id"].as_str().expect("an id").to_string();
-            let mut can = e.get("can").cloned().unwrap_or(Value::Null);
-            if let Some(m) = can.as_object_mut() {
-                if let Some(v) = m.remove("@root") {
-                    m.insert(DEFAULT_ROOT_ID.to_string(), v);
-                }
-            }
+            let can = e.get("can").cloned().unwrap_or(Value::Null);
             out.insert(id.clone(), (Some(parent.to_string()), can));
             walk(&e["agents"], &id, out);
         }
     }
-    let doc: Value =
-        serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
+    // in a line of its own, and in one that a `create` line forces on what it makes
+    let text =
+        include_str!("../blueprint.yaml").replace("\"@root\":", &format!("{DEFAULT_ROOT_ID}:"));
+    let doc: Value = serde_yaml::from_str(&text).expect("the blueprint parses");
     let mut out = BTreeMap::new();
     out.insert(DEFAULT_ROOT_ID.to_string(), (None, Value::Null));
     walk(&doc["agents"], DEFAULT_ROOT_ID, &mut out);
@@ -116,8 +113,10 @@ fn canvases(doc: &Value) -> Vec<(String, String)> {
 /// every boot.
 async fn every_canvas_reaches_its_state(k: &std::sync::Arc<fantastic_kernel::Kernel>) {
     use fantastic_kernel::{AgentId, Item};
-    let doc: Value =
-        serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
+    // in a line of its own, and in one that a `create` line forces on what it makes
+    let text =
+        include_str!("../blueprint.yaml").replace("\"@root\":", &format!("{DEFAULT_ROOT_ID}:"));
+    let doc: Value = serde_yaml::from_str(&text).expect("the blueprint parses");
     let all = canvases(&doc);
     assert!(
         all.len() >= 2,
@@ -162,8 +161,10 @@ fn an_empty_walk_fails_the_floor() {
     let (holders, seen) = stdio_holders(&serde_json::json!({"agents": []}));
     assert!(holders.is_empty());
     assert!(agents_floor(seen).is_some_and(|m| m.starts_with("the walk read 0 agents")));
-    let doc: Value =
-        serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
+    // in a line of its own, and in one that a `create` line forces on what it makes
+    let text =
+        include_str!("../blueprint.yaml").replace("\"@root\":", &format!("{DEFAULT_ROOT_ID}:"));
+    let doc: Value = serde_yaml::from_str(&text).expect("the blueprint parses");
     assert_eq!(agents_floor(stdio_holders(&doc).1), None);
 }
 
@@ -206,8 +207,10 @@ const MIN_AGENTS: usize = 20;
 /// open sub-canvas (`canvas_garage`), where model-driven agents work, hold none.
 #[test]
 fn only_the_persons_legs_hold_a_create_line_on_stdio_backend() {
-    let doc: Value =
-        serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
+    // in a line of its own, and in one that a `create` line forces on what it makes
+    let text =
+        include_str!("../blueprint.yaml").replace("\"@root\":", &format!("{DEFAULT_ROOT_ID}:"));
+    let doc: Value = serde_yaml::from_str(&text).expect("the blueprint parses");
     let (holders, seen) = stdio_holders(&doc);
     assert_eq!(agents_floor(seen), None);
     assert_eq!(holders, ["canvas_root", "canvas_ws", "web"]);

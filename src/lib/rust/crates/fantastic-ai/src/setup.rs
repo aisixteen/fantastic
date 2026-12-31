@@ -10,6 +10,7 @@
 //! Rows (in the chat's own store), read back at its boot:
 //!   `{kind:"setup", provider_id, since}`  — it runs from here on; what the provider was then
 //!   `{kind:"setup_end", closes:[re]}`     — it is over, and the questions it leaves with it
+//!                                           (its backend hears this row, however it ended)
 //!
 //! While it runs, [`laid_over`] is the config every pass of the chat reads: the backend, no
 //! model, the shipped call form, every row as it is stored. The record stays as it is.
@@ -34,7 +35,7 @@ pub const MODEL: &str = "script";
 
 const BEGIN: &str = "setup";
 /// The kind of the row that ends it.
-pub(crate) const END: &str = "setup_end";
+pub const END: &str = "setup_end";
 /// The window of a chat in setup: nothing is folded away from a script.
 const WINDOW: i64 = 100_000_000;
 
@@ -64,8 +65,46 @@ fn running(kernel: &Kernel, agent_id: &AgentId) -> Option<Running> {
 }
 
 /// Whether the chat is answered by its setup backend now.
-pub(crate) fn runs(kernel: &Kernel, agent_id: &AgentId) -> bool {
+#[must_use]
+pub fn runs(kernel: &Kernel, agent_id: &AgentId) -> bool {
     running(kernel, agent_id).is_some()
+}
+
+/// Whether the chat is in setup, or boots and has not read yet whether it is.
+#[must_use]
+pub fn may_run(kernel: &Kernel, agent_id: &AgentId) -> bool {
+    existing(kernel, agent_id).is_none_or(|s| !crate::asked::has_read(&s)) || runs(kernel, agent_id)
+}
+
+/// The chats whose records name `backend`, in id order. One whose bundle this program lacks
+/// runs no setup and is left out.
+#[must_use]
+pub fn chats_of(kernel: &Kernel, backend: &AgentId) -> Vec<AgentId> {
+    let mut out: Vec<AgentId> = kernel
+        .agent_ids()
+        .into_iter()
+        .filter(|id| {
+            let loaded = |a: Arc<fantastic_kernel::Agent>| {
+                kernel.bundles.get(a.handler_module.as_deref()?).map(|_| ())
+            };
+            field(&record_meta(id, kernel), FIELD) == Some(backend.as_str())
+                && kernel
+                    .resolve_target(id.as_str())
+                    .and_then(loaded)
+                    .is_some()
+        })
+        .collect();
+    out.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    out
+}
+
+/// `next` runs once the chat knows whether its setup runs: now, or as the last step of its boot.
+pub async fn known<F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, next: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    crate::asked::known(agent_id, kernel, next).await;
 }
 
 fn set(kernel: &Kernel, agent_id: &AgentId, to: Option<Running>) {

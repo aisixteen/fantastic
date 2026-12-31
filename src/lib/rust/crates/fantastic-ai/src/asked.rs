@@ -259,6 +259,11 @@ where
     next().await;
 }
 
+/// Whether the chat's boot read its questions ([`known`]).
+pub(crate) fn has_read(state: &BackendState) -> bool {
+    state.asked_read.lock().expect("asked_read poisoned").read
+}
+
 /// The boot ended, the questions read or its reading refused: what waited for them goes on.
 pub(crate) async fn now_known(agent_id: &AgentId, kernel: &Arc<Kernel>) {
     let then = {

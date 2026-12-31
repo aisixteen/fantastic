@@ -1,0 +1,11 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible server is what
+# the chat is set up with, and a scripted MCP client (`fantastic mcp`, over stdio) is the
+# person's AI agent.
+id: setup_mcp
+group: kernel
+title: "a chat with no AI is set up by an MCP client: `fantastic mcp` is told how to while `Expose MCP` is picked, makes the provider and nothing else, and is disconnected when the setup is over; a client connected before, `fantastic send` and every client after it have the everyday agent"
+runner: probe.rs
+runtimes: [mcp]
+costs: free
+limits:
+  idle_seconds: 120

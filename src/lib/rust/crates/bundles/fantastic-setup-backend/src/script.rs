@@ -57,6 +57,16 @@ pub(crate) struct Cfg {
     pub there: Vec<There>,
     pub store: String,
     pub rest: Option<String>,
+    /// This backend may put up an MCP agent, and this program holds its bundle.
+    pub exposes: bool,
+    /// The MCP agent its record names, there or not.
+    pub mcp: Option<String>,
+    /// That agent is there now.
+    pub up: bool,
+    /// Another chat is in setup too: the MCP agent serves both.
+    pub shared: bool,
+    /// The program as an AI agent starts it: its whole path.
+    pub exe: String,
     /// The web host the address leg belongs to.
     pub web: Option<String>,
     /// The program a terminal calls, and the state folder it names.
@@ -123,7 +133,7 @@ fn say(key: &str, params: &[(&str, &str)]) -> String {
 }
 
 /// A text that holds JSON as it stands: each `{name}` is filled, every other brace is its own.
-fn filled(key: &str, params: &[(&str, &str)]) -> String {
+pub(crate) fn filled(key: &str, params: &[(&str, &str)]) -> String {
     let fill = |text: String, (name, v): &(&str, &str)| text.replace(&format!("{{{name}}}"), v);
     params.iter().fold(t(key), fill)
 }
@@ -285,6 +295,11 @@ pub(crate) fn listed(name: &str) -> bool {
 
 fn known() -> Vec<Known> {
     serde_json::from_str(include_str!("res/providers.json")).unwrap_or_default()
+}
+
+/// The name of the bundle a record's module names.
+pub(crate) fn bundle_name(module: &str) -> &str {
+    module.strip_suffix(".tools").unwrap_or(module)
 }
 
 /// The name a person reads for bundle `name`: its own where the list has none.
@@ -505,11 +520,18 @@ impl Run<'_> {
     }
 
     fn who(&self, draft: Draft, note: &str) -> Step<Act> {
-        if self.cfg.rest.is_none() {
+        if self.cfg.rest.is_none() && !self.cfg.exposes {
             return self.kinds(draft, note);
         }
         let text = noted(note, say("who", &[("chat", &self.cfg.chat)]));
-        let options = vec![t("who.agent"), t("who.me")];
+        let mut options = Vec::new();
+        if self.cfg.rest.is_some() {
+            options.push(t("who.agent"));
+        }
+        if self.cfg.exposes {
+            options.push(t("who.mcp"));
+        }
+        options.push(t("who.me"));
         Ok(self.ask("who", draft, text, options, t("who.help")))
     }
 
@@ -536,8 +558,12 @@ impl Run<'_> {
         };
         match tag.at.as_str() {
             "who" if is("who.agent") => self.by_agent(d, ""),
-            "who" if is("who.me") => self.begin(),
-            "agent" if is("agent.check") => {
+            "who" if is("who.mcp") => self.by_mcp(d, ""),
+            "who" | "agent" | "mcp" if is("who.me") => {
+                self.unexpose()?;
+                self.begin()
+            }
+            at @ ("agent" | "mcp") if is("agent.check") => {
                 // the agent made the provider; the chat is put on it here, once it answers
                 let mut seen = self.look()?;
                 if seen.provider.is_none() && self.there(&self.provider_id())? {
@@ -545,11 +571,15 @@ impl Run<'_> {
                 }
                 if seen.provider.is_none() {
                     let id = self.provider_id();
-                    return self.by_agent(d, &say("agent.not_yet", &[("provider", &id)]));
+                    let note = say("agent.not_yet", &[("provider", &id)]);
+                    return if at == "mcp" {
+                        self.by_mcp(d, &note)
+                    } else {
+                        self.by_agent(d, &note)
+                    };
                 }
                 self.apply(Self::draft_of(&seen))
             }
-            "agent" if is("who.me") => self.begin(),
             "kind" => match picked {
                 Some(p) => self.kind(d, &p),
                 None => again(invalid()),
@@ -659,6 +689,62 @@ impl Run<'_> {
         let options = vec![t("agent.check"), t("who.me")];
         let help = say("agent.help", &[("text", &text)]);
         Ok(self.ask("agent", draft, noted(note, t("agent")), options, help))
+    }
+
+    /// `Expose MCP`: the one MCP agent is put up, unless it is there, and the person connects their
+    /// AI agent to it. The record names it before it exists, so it is never taken for the
+    /// everyday one.
+    fn by_mcp(&self, draft: Draft, note: &str) -> Step<Act> {
+        let name =
+            |to: Value| json!({"type": "update_agent", "id": self.cfg.me, crate::mcp::FIELD: to});
+        let there = match &self.cfg.mcp {
+            Some(id) => self.there(id)?,
+            None => false,
+        };
+        if !there {
+            let first = format!("{}_mcp", self.cfg.me);
+            let (mut id, mut n) = (first.clone(), 1);
+            while self.there(&id)? {
+                n += 1;
+                id = format!("{first}_{n}");
+            }
+            let r = self.want(&t("title.name_mcp"), "kernel", name(json!(id)))?;
+            if let Some(e) = why(r) {
+                return self.who(draft, &say("mcp.failed", &[("why", &e)]));
+            }
+            let make = json!({"type": "create_agent", "parent_id": self.cfg.me,
+                "handler_module": crate::mcp::BUNDLE, "id": id});
+            let r = self.want(&t("title.make_mcp"), "kernel", make)?;
+            // there all the same: another chat's setup made it in this moment, and it serves both
+            if let Some(e) = why(r).filter(|_| !self.cfg.up) {
+                self.want(&t("title.unname_mcp"), "kernel", name(Value::Null))?;
+                return self.who(draft, &say("mcp.failed", &[("why", &e)]));
+            }
+        }
+        let command = say(
+            "mcp.command",
+            &[("program", &self.cfg.exe), ("state", &self.cfg.state)],
+        );
+        let help = say(
+            "mcp.help",
+            &[("command", &command), ("chat", &self.cfg.chat)],
+        );
+        let options = vec![t("agent.check"), t("who.me")];
+        Ok(self.ask("mcp", draft, noted(note, t("mcp")), options, help))
+    }
+
+    /// The person goes on here: the MCP agent goes, unless another chat is in setup too.
+    fn unexpose(&self) -> Step<()> {
+        let Some(id) = self.cfg.mcp.as_ref().filter(|_| !self.cfg.shared) else {
+            return Ok(());
+        };
+        if self.there(id)? {
+            let gone = json!({"type": "delete_agent", "id": id});
+            self.want(&t("title.remove_mcp"), "kernel", gone)?;
+        }
+        let empty = json!({"type": "update_agent", "id": self.cfg.me, crate::mcp::FIELD: null});
+        self.want(&t("title.unname_mcp"), "kernel", empty)?;
+        Ok(())
     }
 
     fn provider_id(&self) -> String {
@@ -1269,7 +1355,7 @@ fn among(ids: &Value, id: &str) -> bool {
 /// The bundle an agent runs, from its `reflect`.
 fn bundle(reflected: &Value) -> String {
     let module = shown(&reflected["handler_module"]);
-    module.strip_suffix(".tools").unwrap_or(&module).to_string()
+    bundle_name(&module).to_string()
 }
 
 /// The draft with `field` set.

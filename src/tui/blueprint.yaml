@@ -220,14 +220,29 @@ agents:
       # what a chat runs on, on the main canvas
       canvas_root: {update: [provider_id, model, context_window]}
       setup:
-        create: &setup_makes
+        create:
           who: ["*"]
           what:
-            anthropic_backend.tools: {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: &setup_provider_can {memory: {call: [append, read]}, cli_credentials: {call: [get]}}}
-            responses_backend.tools: {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: *setup_provider_can}
-            openai_backend.tools: {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: *setup_provider_can}
-            ollama_backend.tools: {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", num_ctx: "*", memory_store_id: memory, can: *setup_provider_can}
-            vllm_backend.tools: {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", kv_overflow: "*", kv_slots: "*", memory_store_id: memory, can: *setup_provider_can}
+            anthropic_backend.tools: &setup_anthropic {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: &setup_provider_can {memory: {call: [append, read]}, cli_credentials: {call: [get]}}}
+            responses_backend.tools: &setup_responses {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: *setup_provider_can}
+            openai_backend.tools: &setup_openai {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", memory_store_id: memory, can: *setup_provider_can}
+            ollama_backend.tools: &setup_ollama {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", num_ctx: "*", memory_store_id: memory, can: *setup_provider_can}
+            vllm_backend.tools: &setup_vllm {endpoint: "*", model: "*", credentials: "*", effort: "*", temperature: "*", max_tokens: "*", kv_overflow: "*", kv_slots: "*", memory_store_id: memory, can: *setup_provider_can}
+            # `Expose MCP` (#1479): the MCP agent a person's AI agent connects to while a chat is
+            # set up through it, named in this record's `mcp_setup_id` and gone with the setup.
+            # It may look at every agent and make the providers above, as `rest` may.
+            web_mcp.tools:
+              can:
+                "@root": {call: [reflect]}
+                setup:
+                  create: &setup_makes
+                    who: ["*"]
+                    what:
+                      anthropic_backend.tools: *setup_anthropic
+                      responses_backend.tools: *setup_responses
+                      openai_backend.tools: *setup_openai
+                      ollama_backend.tools: *setup_ollama
+                      vllm_backend.tools: *setup_vllm
 
   # THE WEB HOST: the one HTTP/WS listener, serving from its own boot on the port its
   # record holds. No port here: the first boot binds a free one and records it. It holds

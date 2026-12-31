@@ -7,5 +7,8 @@ The credential store that holds the keys of the providers it makes.
 @@ record.SetupRecord.web_rest_id
 The address leg another AI agent does the setup through (a web_rest agent). Left out, that way is not offered.
 
+@@ record.SetupRecord.mcp_setup_id
+The MCP agent `fantastic mcp` connects to while a chat is set up through it. Empty, unless a person picked that way; it goes, and this with it, when the last such setup is over.
+
 @@ record.SetupRecord.memory_store_id
 The memory store agent that keeps this agent's settings.

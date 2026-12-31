@@ -155,6 +155,18 @@ impl Client {
         self.write(&json!({"jsonrpc": "2.0", "method": method, "params": params.unwrap_or_else(|| json!({}))})).await
     }
 
+    /// Whether the server ends the session: its output ends, every message before the end
+    /// read and dropped.
+    pub async fn ended(&mut self, bound: Duration) -> bool {
+        let end = async { while matches!(self.out.next_line().await, Ok(Some(_))) {} };
+        tokio::time::timeout(bound, end).await.is_ok()
+    }
+
+    /// Whether the process still runs.
+    pub fn runs(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
     /// Close stdin (EOF is how a client leaves), wait for the exit: its code, `-9`
     /// when it had to be killed, a signal as the negative signal number.
     pub async fn close(&mut self, bound: Duration) -> i32 {

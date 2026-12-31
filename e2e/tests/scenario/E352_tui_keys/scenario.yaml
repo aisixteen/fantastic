@@ -394,7 +394,9 @@ runs:
   # ── the chat `lead` of a fresh tree (#1474) sets itself up: it speaks first, and every step is
   #    a question of the chat: Ctrl-N goes to it, a digit picks an option, Enter opens its own
   #    field. After `Apply` the same chat runs on the model, which the line under the
-  #    conversation names (#1475); `/setup` on the chat asks what to change ──
+  #    conversation names (#1475); `/setup` on the chat asks what to change. `Expose MCP`
+  #    (#1479), one more answer to the first question, shows how to connect an AI agent; `I do it
+  #    here` goes on without it. A question gone to holds the list there: End follows the last row again ──
   - name: setup
     replies:
       - ready
@@ -411,10 +413,17 @@ runs:
       key ctrl-n
       until 9000 ▸
       type 2
-      until 9000 Which provider?
       until 9000 1 more here, 2 in all
-      shot kinds
       type n
+      until 9000 ▸  An MCP server
+      shot mcp
+      type 2
+      until 9000 1 more here, 2 in all
+      click 80 10
+      key end
+      until 9000 vLLM
+      shot kinds
+      key ctrl-n
       until 9000 ▸  Which provider?
       type 1
       until 9000 1 more here, 2 in all
@@ -446,9 +455,12 @@ runs:
       until 9000 ▸  lead: provider vLLM
       shot summary
       type 1
+      until 9000 0 more here
+      click 80 10
+      key end
       until 9000 Done: `lead` runs on vLLM
       shot done
-      key esc
+      click 80 36
       gone 9000 Esc back to the input
       type who are you
       until 9000 › who are you
@@ -471,7 +483,8 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      first: {contains: ["I do it here", "My AI agent does it"]}
+      first: {contains: ["1 My AI agent does it", "2 Expose MCP", "3 I do it here"]}
+      mcp: {contains: ["1 Check", "2 I do it here"]}
       kinds: {contains: ["vLLM"]}
       summary: {contains: ["1 Apply", "2 Change something"]}
       done: {contains: ["Done:"]}

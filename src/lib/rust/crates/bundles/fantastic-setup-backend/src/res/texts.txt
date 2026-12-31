@@ -7,6 +7,9 @@ Press a button, type its number, or write its text in the field of the question.
 @@ who.agent
 My AI agent does it
 
+@@ who.mcp
+Expose MCP
+
 @@ who.me
 I do it here
 
@@ -42,6 +45,44 @@ A provider whose record must have `credentials` takes these beside the rest:
 If `{provider}` is there already, change it with `update_agent` instead.
 
 4. Look at it: GET {url}/_reflect/{provider}. Then tell me to press `Check` in the chat `{chat}`. It sends the model one short request, asks me for what is still missing, and goes on with that model.
+
+@@ mcp
+An MCP server for this setup is on. Connect your AI agent to it and tell it to set up this chat. Press Check when it is done.
+
+@@ mcp.help
+The command your AI agent starts it with, on this computer:
+
+```
+{command}
+```
+
+If `fantastic mcp` is in its settings already, just start your AI agent again. It is told how to set up `{chat}`, never sees a key, and is disconnected when the setup is over.
+
+@@ mcp.command
+'{program}' mcp --statedir '{state}'
+
+@@ mcp.failed
+The MCP server could not be put up: {why}
+
+@@ mcp.more
+, and {n} more (`reflect` with no arguments lists them all)
+
+@@ mcp.text
+This is a running Aisixteen Fantastic on the person's computer: a tree of agents, each with an id, that all answer one verb, `send`. You are connected to help the person give an AI chat its model. Chats in setup now: {chats}. `<chat>` below is the one the person means.
+
+1. Ask the person which provider, which model, and the address of its server. Never ask for a key: the chat asks for that itself.
+
+2. Make the provider with the tool `send`, one item:
+{"target": "kernel", "payload": {"type": "create_agent", "parent_id": "{setup}", "id": "<chat>_provider", "handler_module": "<bundle>.tools", "endpoint": "<address>", "model": "<model>"}}
+Bundles: {bundles}. A provider that needs a key takes these beside the rest of its payload:
+{"credentials": {"store": "{store}", "ref": "<chat>_key"}}
+If it is there already, send `update_agent` with its id and the fields to change.
+
+3. Tell the person to press `Check` in the chat. It sends the model one short request, asks for what is still missing, and goes on with that model.
+
+To look: the tool `reflect` with an agent's id as `target`. With target `{setup}`, tree "none" and bundles "all" it gives every field of each provider. You may look at every agent and make providers under `{setup}`; every other change is refused. A tool call answers only that it was taken; its result comes as the notification `notifications/settle` with the same pid in `re`. This connection ends when the setup is over.
+
+Agents, each with its bundle: {agents}
 
 @@ kind
 Which provider?
@@ -277,6 +318,18 @@ Its last messages
 
 @@ title.web
 The address of this program
+
+@@ title.name_mcp
+Name the MCP agent of this setup
+
+@@ title.make_mcp
+Make the MCP agent of this setup
+
+@@ title.remove_mcp
+Remove the MCP agent of this setup
+
+@@ title.unname_mcp
+Name no MCP agent any more
 
 @@ title.kinds
 The providers I can make

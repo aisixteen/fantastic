@@ -28,6 +28,8 @@ const LEAD: &str = "lead";
 const PROVIDER: &str = "lead_provider";
 /// The model the stub serves and lists.
 const MODEL: &str = "stub-model";
+/// The MCP agent of a setup, there while the person asks for it.
+const MCP: &str = "setup_mcp";
 const ANSWER: &str = "The lead speaks.";
 
 /// The chat's open question: its text and its buttons (without the one of its own field).
@@ -97,7 +99,7 @@ async fn first_time(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mu
     said(&ui, "Nothing is made before you press").await?;
     r.set(
         "1 `lead` speaks first: it has no AI yet, and who sets it up",
-        who.iter().any(|o| o == "My AI agent does it") && who.iter().any(|o| o == "I do it here") && !agents(rig).iter().any(|a| a == PROVIDER),
+        ["My AI agent does it", "Expose MCP", "I do it here"].iter().all(|w| who.iter().any(|o| o == w)) && !agents(rig).iter().any(|a| a == PROVIDER),
     );
     picture(rig, pg, &ui, "1-first").await?;
 
@@ -105,8 +107,20 @@ async fn first_time(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mu
     said(&ui, "The question below takes the answer").await?;
     r.set("2 a message in the chat's input changes nothing", open(&ui).await?.is_some_and(|(_, o)| o == who));
 
+    let up = || agents(rig).iter().any(|a| a == MCP);
+    let before = up();
+    chat.choose("Expose MCP").await?;
+    let on = asked(&ui, "An MCP server for this setup is on").await?;
+    said(&ui, "mcp --statedir").await?;
+    let made = ui.until(10.0, || async { Ok(up()) }).await?;
+    picture(rig, pg, &ui, "1-mcp").await?;
     chat.choose("I do it here").await?;
     let kinds = asked(&ui, "Which provider?").await?;
+    let gone = ui.until(10.0, || async { Ok(!up()) }).await?;
+    r.set(
+        "2a Expose MCP puts one MCP agent up and shows its command; I do it here takes it away",
+        !before && made && gone && on == ["Check", "I do it here"],
+    );
     picture(rig, pg, &ui, "2-provider").await?;
     chat.choose("OpenAI-compatible server").await?;
     asked(&ui, "What is the address").await?;
@@ -172,7 +186,9 @@ async fn again(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     picture(rig, pg, &ui, "7-back").await?;
     chat.choose("Go back").await?;
     said(&ui, "Nothing changed.").await?;
-    // and the button
+    // and the button, once the chat rests: its last words show a moment before the setup ends, and a
+    // press in that moment finds it still running
+    ui.expect("the chat at rest", 30.0, || async { Ok(chat.part("state")?.attr("data-state").await?.as_deref() == Some("done")) }).await?;
     chat.part("setup")?.click().await?;
     ui.expect("the setup's question again", 30.0, || async { Ok(open(&ui).await?.is_some()) }).await?;
     let parts = asked(&ui, "lead is already set up: it uses OpenAI-compatible server, model stub-model").await?;
