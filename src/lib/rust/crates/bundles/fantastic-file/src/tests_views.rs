@@ -953,8 +953,11 @@ async fn renderer_is_declared() {
     let src =
         Handler::renderer(&FileBundle::default(), &rec(&d)).expect("a folder view has a renderer");
     assert!(src.contains("const KIND = \"folder\""));
-    // a bridge has none: the canvas shows its name
-    assert!(Handler::renderer(&FileBundle::default(), &rec("fb")).is_none());
+    // a bridge is drawn by a module of its own
+    let src =
+        Handler::renderer(&FileBundle::default(), &rec("fb")).expect("a bridge has a renderer");
+    assert!(src.contains("export const mount = (ctx) =>"), "{src}");
+    assert!(src.contains("class BridgeVM"), "{src}");
 }
 
 #[tokio::test]

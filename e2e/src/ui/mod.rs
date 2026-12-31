@@ -20,6 +20,7 @@
 pub mod bus;
 pub mod chat;
 pub mod dock;
+pub mod facts;
 pub mod files;
 pub mod js;
 pub mod markdown;
@@ -164,6 +165,24 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "preview.next",
             "preview.pos",
         ],
+    ),
+    (
+        "src/tui/web/canvas/src/client/agent_view.js",
+        &[
+            "agent-view",
+            "view-title",
+            "pill:",
+            "fact:",
+            "section:",
+            "section-count",
+            "right:",
+            "view-empty",
+            "view-refused",
+        ],
+    ),
+    (
+        "src/lib/rust/crates/bundles/fantastic-file/src/bridge_renderer.js",
+        &["entry:", "more:"],
     ),
     (
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
