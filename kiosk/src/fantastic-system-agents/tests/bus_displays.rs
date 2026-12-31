@@ -1,5 +1,5 @@
-//! `sys::linux::displays` against a fake logind (python-dbusmock's `logind`
-//! template, with `GetUserByPID` and `SetBrightness` added) and a fake
+//! `sys::linux::displays` against a fake logind (`support/logind.rs`,
+//! whose `SetBrightness` writes the level to the device file) and a fake
 //! `wlr-randr` script that records its argv, through the real bundle in a real
 //! in-memory kernel. The Wayland socket is a file in a temp directory and the
 //! backlight a temp directory in the shape of `/sys/class/backlight`.
@@ -8,6 +8,8 @@
 
 #[path = "support/bus.rs"]
 mod bus;
+#[path = "support/logind.rs"]
+mod logind;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -21,13 +23,6 @@ use fantastic_kernel::{
 use fantastic_system_agents::displays::{DisplaysBundle, HANDLER_MODULE};
 use fantastic_system_agents::sys::linux::LinuxDisplays;
 use serde_json::{json, Value};
-use zbus::zvariant::{ObjectPath, OwnedValue, StructureBuilder, Value as V};
-
-const MOCK: &str = "org.freedesktop.DBus.Mock";
-const LOGIND: &str = "org.freedesktop.login1";
-const MANAGER: &str = "/org/freedesktop/login1";
-const USER: &str = "/org/freedesktop/login1/user/1000";
-const SESSION: &str = "/org/freedesktop/login1/session/c1";
 
 const OUTPUTS: &str = r#"[{"name": "Virtual-1", "enabled": true, "make": "", "model": "",
   "modes": [{"width": 1280, "height": 800, "refresh": 60.0, "preferred": true, "current": true}],
@@ -72,79 +67,6 @@ async fn state_where(k: &Arc<Kernel>, what: &str, ok: impl Fn(&Value) -> bool) -
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("never saw: {what}; the last state: {last}");
-}
-
-/// Call a mock method on logind.
-async fn mock(
-    conn: &zbus::Connection,
-    path: &str,
-    member: &str,
-    body: &(impl zbus::export::serde::Serialize + zbus::zvariant::DynamicType),
-) -> zbus::Message {
-    conn.call_method(Some(LOGIND), path, Some(MOCK), member, body)
-        .await
-        .unwrap_or_else(|e| panic!("{member}: {e}"))
-}
-
-/// logind with the kiosk user `fantastic` (uid 1000) in session `c1`, which is
-/// the user's `Display`; `SetBrightness` writes its value to `brightness_file`.
-async fn logind(conn: &zbus::Connection, brightness_file: &Path) {
-    mock(
-        conn,
-        MANAGER,
-        "AddSession",
-        &("c1", "seat0", 1000u32, "fantastic", true),
-    )
-    .await;
-    mock(
-        conn,
-        MANAGER,
-        "AddMethod",
-        &(
-            "org.freedesktop.login1.Manager",
-            "GetUserByPID",
-            "u",
-            "o",
-            format!("ret = '{USER}'"),
-        ),
-    )
-    .await;
-    let display = StructureBuilder::new()
-        .add_field("c1")
-        .add_field(ObjectPath::try_from(SESSION).unwrap())
-        .build()
-        .unwrap();
-    // `Set`, not the mock's `UpdateProperties`: that one cannot wrap a struct
-    // value (dbusmock fails on `Display`)
-    conn.call_method(
-        Some(LOGIND),
-        USER,
-        Some("org.freedesktop.DBus.Properties"),
-        "Set",
-        &(
-            "org.freedesktop.login1.User",
-            "Display",
-            V::Structure(display),
-        ),
-    )
-    .await
-    .unwrap_or_else(|e| panic!("Set Display: {e}"));
-    mock(
-        conn,
-        SESSION,
-        "AddMethod",
-        &(
-            "org.freedesktop.login1.Session",
-            "SetBrightness",
-            "ssu",
-            "",
-            format!(
-                "open('{}', 'w').write(str(args[2]))",
-                brightness_file.display()
-            ),
-        ),
-    )
-    .await;
 }
 
 /// A `wlr-randr` that logs its arguments, one call a line, and prints `OUTPUTS` for `--json`.
@@ -198,7 +120,7 @@ async fn agent(port: LinuxDisplays) -> Arc<Kernel> {
 /// Everything a test needs: the bus, the scratch directory, the fakes and the agent.
 struct World {
     _bus: bus::Bus,
-    conn: zbus::Connection,
+    logind: logind::Logind,
     dir: Scratch,
     log: PathBuf,
     k: Arc<Kernel>,
@@ -207,17 +129,16 @@ struct World {
 /// `with_backlight`: a device `intel_backlight` at 300 of 1000; `socket`: the
 /// Wayland socket exists; `program`: the fake `wlr-randr` is installed.
 async fn world(name: &str, with_backlight: bool, socket: bool, program: bool) -> World {
-    let bus = bus::Bus::start(&[("logind", None)]).await;
-    let conn = bus.connect().await;
+    let bus = bus::Bus::start();
+    let logind = logind::Logind::start(&bus).await;
+    logind.add_session("c1").await;
+    logind.set_display("c1").await;
     let dir = Scratch::new(name);
     let lights = dir.path("backlight");
     std::fs::create_dir_all(&lights).unwrap();
-    let file = if with_backlight {
-        backlight(&lights, "intel_backlight", 300, 1000)
-    } else {
-        lights.join("nothing")
-    };
-    logind(&conn, &file).await;
+    if with_backlight {
+        logind.set_brightness_file(backlight(&lights, "intel_backlight", 300, 1000));
+    }
     let run = dir.path("run");
     std::fs::create_dir_all(&run).unwrap();
     if socket {
@@ -240,14 +161,14 @@ async fn world(name: &str, with_backlight: bool, socket: bool, program: bool) ->
     let k = agent(port).await;
     World {
         _bus: bus,
-        conn,
+        logind,
         dir,
         log,
         k,
     }
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn set_output_runs_wlr_randr_with_the_argv() {
     let w = world("set_output", true, true, true).await;
@@ -281,7 +202,7 @@ async fn set_output_runs_wlr_randr_with_the_argv() {
     assert!(!std::fs::read_to_string(&w.log).unwrap().contains("--off"));
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn set_brightness_calls_logind_on_the_display_session_and_reads_back() {
     let w = world("brightness", true, true, true).await;
@@ -295,29 +216,10 @@ async fn set_brightness_calls_logind_on_the_display_session_and_reads_back() {
     .await;
     assert!(r.get("error").is_none(), "{r}");
     // logind was called on the session `Display` names, with the device and the level
-    let calls = w
-        .conn
-        .call_method(
-            Some(LOGIND),
-            SESSION,
-            Some(MOCK),
-            "GetMethodCalls",
-            &("SetBrightness",),
-        )
-        .await
-        .expect("GetMethodCalls");
-    let calls: Vec<(u64, Vec<OwnedValue>)> = calls.body().deserialize().expect("a(tav)");
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    let args = &calls[0].1;
     assert_eq!(
-        String::try_from(args[0].try_clone().unwrap()).unwrap(),
-        "backlight"
+        w.logind.brightness("c1"),
+        vec![("backlight".to_string(), "intel_backlight".to_string(), 800)]
     );
-    assert_eq!(
-        String::try_from(args[1].try_clone().unwrap()).unwrap(),
-        "intel_backlight"
-    );
-    assert_eq!(u32::try_from(args[2].try_clone().unwrap()).unwrap(), 800);
     // the fake wrote the level to the device file, and the state reads it back
     state_where(&w.k, "0.8 read back", |s| s["backlight"]["value"] == 0.8).await;
     let r = op(
@@ -330,7 +232,7 @@ async fn set_brightness_calls_logind_on_the_display_session_and_reads_back() {
     state_where(&w.k, "clamped to 1.0", |s| s["backlight"]["value"] == 1.0).await;
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn backlight_fallback_when_no_backlight_dir() {
     let w = world("no_backlight", false, true, true).await;
@@ -346,7 +248,7 @@ async fn backlight_fallback_when_no_backlight_dir() {
     drop(w.dir);
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missing_wlr_randr_is_unavailable_with_why() {
     let w = world("no_program", true, true, false).await;
@@ -364,7 +266,7 @@ async fn a_missing_wlr_randr_is_unavailable_with_why() {
     assert_eq!(r["reason"], "unavailable", "{r}");
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missing_wayland_socket_says_no_wayland_display() {
     let w = world("no_socket", true, false, true).await;

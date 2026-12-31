@@ -1,38 +1,25 @@
-//! A PRIVATE D-BUS with python-dbusmock templates on it (Linux; needs
-//! `dbus-daemon` and `python3-dbusmock`). One `dbus-daemon` on a temp config
-//! that allows everything; each template runs as a child with
-//! `DBUS_SYSTEM_BUS_ADDRESS` (and the session one) pointed at it; `start`
-//! returns once every template's name is owned. Everything is killed on drop.
+//! A PRIVATE D-BUS (Linux; needs `dbus-daemon`): one daemon on a temp config
+//! that allows everything. The fake services (`logind.rs`, `network_manager.rs`,
+//! `upower.rs`) are zbus object servers of the test process, each on its own
+//! connection. The daemon is killed on drop.
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
 
 /// Makes each bus of a test binary its own directory (tests run in parallel).
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Bus {
     daemon: Child,
-    mocks: Vec<Child>,
-    pub address: String,
+    address: String,
     dir: PathBuf,
 }
 
-/// The well-known name a dbusmock template owns.
-fn name_of(template: &str) -> &'static str {
-    match template {
-        "upower" => "org.freedesktop.UPower",
-        "logind" => "org.freedesktop.login1",
-        "networkmanager" => "org.freedesktop.NetworkManager",
-        other => panic!("support/bus.rs does not know the template `{other}`"),
-    }
-}
-
 impl Bus {
-    /// Start the daemon and the templates (`-p` parameters as JSON, optional).
-    pub async fn start(templates: &[(&str, Option<&str>)]) -> Bus {
+    /// Start the daemon; it listens when this returns.
+    pub fn start() -> Bus {
         let dir = std::env::temp_dir().join(format!(
             "fantastic_bus_{}_{}",
             std::process::id(),
@@ -72,46 +59,15 @@ impl Bus {
         BufReader::new(daemon.stdout.take().unwrap())
             .read_line(&mut address)
             .unwrap();
-        let address = address.trim().to_string();
-        assert!(
-            address.starts_with("unix:"),
-            "dbus-daemon printed {address:?}"
-        );
-
-        let mut bus = Bus {
+        let bus = Bus {
             daemon,
-            mocks: vec![],
-            address,
+            address: address.trim().to_string(),
             dir,
         };
-        for (template, params) in templates {
-            let mut cmd = Command::new("python3");
-            cmd.args(["-m", "dbusmock", "--system", "--template", template]);
-            if let Some(p) = params {
-                cmd.args(["-p", p]);
-            }
-            let child = cmd
-                .env("DBUS_SYSTEM_BUS_ADDRESS", &bus.address)
-                .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
-                .stdout(Stdio::null())
-                .stderr(Stdio::inherit())
-                .spawn()
-                .expect("python3 -m dbusmock runs");
-            bus.mocks.push(child);
-        }
-        let conn = bus.connect().await;
-        let dbus = zbus::fdo::DBusProxy::new(&conn).await.unwrap();
-        for (template, _) in templates {
-            let name = zbus::names::BusName::try_from(name_of(template)).unwrap();
-            let start = Instant::now();
-            while !dbus.name_has_owner(name.clone()).await.unwrap() {
-                assert!(
-                    start.elapsed() < Duration::from_secs(20),
-                    "{template} never owned {name}"
-                );
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        }
+        assert!(
+            bus.address.starts_with("unix:"),
+            "dbus-daemon printed {address:?}"
+        );
         bus
     }
 
@@ -127,10 +83,6 @@ impl Bus {
 
 impl Drop for Bus {
     fn drop(&mut self) {
-        for m in &mut self.mocks {
-            let _ = m.kill();
-            let _ = m.wait();
-        }
         let _ = self.daemon.kill();
         let _ = self.daemon.wait();
         let _ = std::fs::remove_dir_all(&self.dir);

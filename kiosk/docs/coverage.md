@@ -1,6 +1,6 @@
 # Coverage of the kiosk's own issues
 
-Rows moved from the base's `docs/coverage.md` with the image's checks (#475). The checks moved to Rust (#822): the tests are the units of `e2e/src/ci/` (`cargo test --manifest-path e2e/Cargo.toml --lib ci::`).
+Rows moved from the base's `docs/coverage.md` with the image's checks (#475). The checks moved to Rust (#822): the tests are the units of `e2e/src/ci/` (`cargo test --manifest-path e2e/Cargo.toml --locked --lib ci::`).
 
 | issue | behaviour | closing PR(s) | unit tests | e2e | status |
 |---|---|---|---|---|---|

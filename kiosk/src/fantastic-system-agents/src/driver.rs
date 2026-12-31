@@ -47,6 +47,8 @@ pub trait Port<M: Machine>: Send + Sync + 'static {
     async fn run(&self, effect: M::Effect) -> Step<M::Event>;
     /// OS-side changes, until the port is dropped.
     fn changes(&self) -> mpsc::Receiver<M::Event>;
+    /// The agent is deleted and its loop has ended: give back what the port took of the machine.
+    async fn stop(&self) {}
 }
 
 struct Inner<M: Machine> {
@@ -102,6 +104,12 @@ impl<M: Machine> Driver<M> {
         (drv, task)
     }
 
+    /// The agent is deleted and its loop has ended: its port gives back what it took.
+    pub async fn stop(&self) {
+        let port = Arc::clone(&self.inner.lock().await.port);
+        port.stop().await;
+    }
+
     /// The state object, as the `state` verb answers it.
     pub async fn state(&self) -> Value {
         self.inner.lock().await.vm.state()
@@ -110,7 +118,7 @@ impl<M: Machine> Driver<M> {
     /// A verb: the state after its effects ran, or the refusal.
     pub async fn intent(&self, verb: &str, args: &Value) -> Value {
         let Some(ev) = M::intent(verb, args) else {
-            return refusal("unhandled", &format!("unknown verb {verb:?}"));
+            return refusal("unhandled", &crate::text("unknown_verb", &[("verb", verb)]));
         };
         let refusal_of = self.feed(ev).await;
         match refusal_of {
@@ -149,6 +157,32 @@ impl<M: Machine> Driver<M> {
     }
 }
 
+/// The running agents of a bundle: each one's driver and its loop's task.
+pub type Running<M> =
+    std::sync::Mutex<std::collections::HashMap<AgentId, (Arc<Driver<M>>, TaskId)>>;
+
+/// Start agent `id`'s driver and keep it in `running`. The port may have taken its time to come:
+/// an agent deleted meanwhile, or started by another boot, starts no second loop. Whether it runs.
+pub fn enter<M: Machine>(
+    running: &Running<M>,
+    kernel: &Arc<Kernel>,
+    id: &AgentId,
+    task_name: &str,
+    vm: M,
+    port: Arc<dyn Port<M>>,
+) -> bool {
+    // the delete marks the agent before its `on_delete` asks for this lock: it finds the entry, or
+    // the mark is seen here
+    let mut running = running.lock().expect("running poisoned");
+    if fantastic_kernel::lifecycle::deleted(kernel, id) {
+        return false;
+    }
+    running
+        .entry(id.clone())
+        .or_insert_with(|| Driver::start(kernel, id, task_name, vm, port));
+    true
+}
+
 async fn run_loop<M: Machine>(
     drv: Arc<Driver<M>>,
     kernel: Arc<Kernel>,
@@ -181,5 +215,70 @@ async fn run_loop<M: Machine>(
                 kernel.emit(&id, json!({"type": "state", "state": state})).await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fantastic_kernel::bootstrap::{bootstrap, BootstrapOptions};
+
+    struct Quiet;
+    impl Machine for Quiet {
+        type Event = ();
+        type Effect = ();
+        fn reduce(&mut self, (): ()) -> Vec<()> {
+            vec![]
+        }
+        fn state(&self) -> Value {
+            json!({})
+        }
+        fn start() {}
+        fn tick(_now_ms: u64) {}
+        fn intent(_verb: &str, _args: &Value) -> Option<()> {
+            None
+        }
+    }
+    #[async_trait]
+    impl Port<Quiet> for Quiet {
+        async fn run(&self, (): ()) -> Step<()> {
+            Step::Events(vec![])
+        }
+        fn changes(&self) -> mpsc::Receiver<()> {
+            mpsc::channel(1).1
+        }
+    }
+
+    /// A boot waits for its port; the agent may be deleted, or booted again, meanwhile.
+    #[tokio::test]
+    async fn a_boot_that_waited_starts_no_loop_for_a_deleted_agent_and_no_second_one() {
+        let mut reg = fantastic_kernel::BundleRegistry::new();
+        for module in [fantastic_core::HANDLER_MODULE, "quiet.tools"] {
+            reg.register(module, fantastic_core::KernelStateBundle::default());
+        }
+        let k = Arc::clone(
+            &bootstrap(reg, BootstrapOptions::in_memory())
+                .expect("boots")
+                .kernel,
+        );
+        let root = k.root().unwrap().id.clone();
+        let op = |payload: Value| {
+            let item = fantastic_kernel::Item::new(root.clone(), payload);
+            let k = Arc::clone(&k);
+            async move {
+                let r = fantastic_kernel::test_support::send_settled(&k, vec![item]).await;
+                assert!(r[0].result.get("error").is_none(), "{}", r[0].result);
+            }
+        };
+        op(json!({"type": "create_agent", "parent_id": root.0, "id": "one", "handler_module": "quiet.tools"})).await;
+        let running = std::sync::Mutex::new(std::collections::HashMap::new());
+        let id = AgentId::from("one");
+        let boot = || enter(&running, &k, &id, "quiet_loop", Quiet, Arc::new(Quiet));
+        assert!(boot() && boot());
+        let (_, task) = running.lock().unwrap().remove(&id).expect("one loop");
+        k.cancel_task(&task).await;
+        op(json!({"type": "delete_agent", "id": "one"})).await;
+        assert!(!boot(), "a deleted agent does not run");
+        assert!(running.lock().unwrap().is_empty());
     }
 }

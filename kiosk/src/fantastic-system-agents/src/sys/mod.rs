@@ -121,6 +121,8 @@ pub trait NotificationsOs: Send + Sync {
     async fn call(&self, c: notifications::Call) -> Result<(), OsError>;
     /// What clients send (`Notify`, `CloseNotification`), as VM events, until the port is dropped.
     fn changes(&self) -> tokio::sync::mpsc::Receiver<notifications::Event>;
+    /// Give the bus name back: the agent is deleted.
+    async fn release(&self) {}
 }
 
 /// The real notifications port of this OS.

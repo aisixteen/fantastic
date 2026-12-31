@@ -78,20 +78,24 @@ fn named<'a>(text: &str, words: &[&'a str]) -> Vec<&'a str> {
 /// word by name, finds none in a clean text, and refuses an empty one.
 #[test]
 fn a_planted_forbidden_word_is_named() {
-    let planted = "steps:\n  - run: cargo test -- --ignored\n  - run: pip install python3-dbusmock\n  - uses: actions/download-artifact@v4\n";
+    let planted = "steps:\n  - run: cargo test -- --ignored\n  - run: pip install x\n  - uses: actions/download-artifact@v4\n";
     assert_eq!(
         named(
             planted,
             &[
                 "--ignored",
-                "dbusmock",
+                "pip install",
                 "download-artifact",
                 "upload-artifact"
             ]
         ),
-        ["--ignored", "dbusmock", "download-artifact"]
+        ["--ignored", "pip install", "download-artifact"]
     );
-    assert!(named("steps:\n  - run: cargo test\n", &["--ignored", "dbusmock"]).is_empty());
+    assert!(named(
+        "steps:\n  - run: cargo test\n",
+        &["--ignored", "pip install"]
+    )
+    .is_empty());
 }
 
 #[test]
@@ -115,13 +119,26 @@ fn the_fake_bus_holds_ignored() {
     let j = job(&read(".github/workflows/kiosk.yml"), "system-agents");
     assert!(j.contains("-- --ignored"));
     assert!(j.contains("runs-on: ubuntu-latest"));
-    assert!(j.contains("python3-dbusmock"));
 }
 
 #[test]
-fn the_kiosk_units_hold_neither_the_bus_nor_ignored() {
+fn the_kiosk_units_do_not_run_the_ignored() {
     let j = job(&read(".github/workflows/kiosk.yml"), "units");
-    assert_eq!(named(&j, &["--ignored", "dbusmock"]), Vec::<&str>::new());
+    assert_eq!(named(&j, &["--ignored"]), Vec::<&str>::new());
+}
+
+/// The kiosk's Cargo.lock is committed: every cargo call that resolves crates keeps to it.
+#[test]
+fn the_kiosk_workflow_builds_with_the_committed_locks() {
+    let w = uncommented(&read(".github/workflows/kiosk.yml"));
+    let calls: Vec<&str> = w
+        .lines()
+        .filter(|l| re(r"\bcargo (build|test|run) ").is_match(l))
+        .collect();
+    assert!(!calls.is_empty());
+    for l in calls {
+        assert!(l.contains("--locked"), "{l}");
+    }
 }
 
 #[test]
@@ -199,16 +216,13 @@ fn the_desktop_app_holds_the_app_tests() {
 #[test]
 fn the_cli_job_holds_neither() {
     let j = job(&read(".github/workflows/build.yml"), "cli");
-    assert_eq!(
-        named(&j, &["--ignored", "src/app", "dbusmock"]),
-        Vec::<&str>::new()
-    );
+    assert_eq!(named(&j, &["--ignored", "src/app"]), Vec::<&str>::new());
 }
 
 #[test]
 fn no_job_runs_a_fake_bus() {
     let b = read(".github/workflows/build.yml");
-    assert_eq!(named(&b, &["dbusmock", "--ignored"]), Vec::<&str>::new());
+    assert_eq!(named(&b, &["--ignored"]), Vec::<&str>::new());
 }
 
 #[test]
@@ -772,14 +786,17 @@ fn the_system_unit_is_type_notify_with_condition_user_and_execstart() {
     let u = ini(&session("usr/lib/systemd/user/fantastic-system.service"));
     assert_eq!(
         u["Service"]["Type"], "notify",
-        "ExecStartPost waits for READY=1"
+        "the kiosk's start waits for READY=1"
     );
     assert_eq!(
         u["Unit"]["ConditionUser"], "fantastic",
         "enabled for every manager, runs in the kiosk user's"
     );
     assert_eq!(u["Unit"]["StartLimitIntervalSec"], "0");
-    assert_eq!(u["Service"]["ExecStart"], "/usr/bin/fantastic canvas");
+    assert_eq!(
+        u["Service"]["ExecStart"],
+        format!("/usr/bin/fantastic canvas --port {}", canvas_port())
+    );
     assert_eq!(u["Service"]["WorkingDirectory"], FOLDER);
     assert_eq!(
         (
@@ -809,13 +826,42 @@ fn the_system_unit_is_type_notify_with_condition_user_and_execstart() {
     assert!(!u["Service"].contains_key("PAMName"));
 }
 
+/// The words of the kiosk unit's `ExecStart`.
+fn kiosk_argv() -> Vec<String> {
+    let u = ini(&session("usr/lib/systemd/system/fantastic-kiosk.service"));
+    shlex(&u["Service"]["ExecStart"])
+}
+
+/// The port of the canvas the kiosk opens: the one its system unit serves on.
+fn canvas_port() -> String {
+    let argv = kiosk_argv();
+    let url = argv.last().expect("the url");
+    re(r"^http://127\.0\.0\.1:(\d+)/canvas_page/file/index\.html\?canvas=canvas_root$")
+        .captures(url)
+        .unwrap_or_else(|| panic!("{url} is not the main canvas's page"))[1]
+        .to_string()
+}
+
+/// The app opens its url once, so the canvas is served before it starts: the shell starts the
+/// user unit, which is ready once it serves, then becomes the compositor.
+#[test]
+fn the_kiosk_unit_waits_for_the_system_canvas() {
+    let argv = kiosk_argv();
+    assert_eq!(argv[..2], ["/bin/sh", "-c"]);
+    // `$$` is systemd's escape of one `$`
+    assert_eq!(
+        argv[2],
+        r#"systemctl --user start fantastic-system.service && exec "$$@""#
+    );
+    // the word after the script is its `$0`
+    assert_eq!(argv[3..5], ["sh", "/usr/bin/cage"]);
+}
+
 /// #54: the app refuses `--fullscreen` with nothing to open, so the unit that starts it names one
 /// folder or url.
 #[test]
-#[ignore = "the unit names nothing to open yet: kiosk work is deferred"]
 fn the_kiosk_unit_gives_the_app_one_thing_to_open() {
-    let u = ini(&session("usr/lib/systemd/system/fantastic-kiosk.service"));
-    let argv = shlex(&u["Service"]["ExecStart"]);
+    let argv = kiosk_argv();
     let app = argv
         .iter()
         .position(|a| a == "/usr/bin/fantastic-app")
@@ -824,19 +870,6 @@ fn the_kiosk_unit_gives_the_app_one_thing_to_open() {
     assert_eq!(args.first().map(String::as_str), Some("--fullscreen"));
     assert_eq!(args.len(), 2, "one folder or url: {args:?}");
     assert!(!args[1].starts_with('-'), "{args:?}");
-}
-
-#[test]
-fn the_system_unit_has_the_register_home_folder_execstartpost() {
-    let u = ini(&session("usr/lib/systemd/user/fantastic-system.service"));
-    let argv = shlex(&u["Service"]["ExecStartPost"]);
-    assert_eq!(argv[..2], ["/usr/bin/fantastic", "send"]);
-    assert_eq!(argv.len(), 3);
-    let want = serde_json::json!({"target": "user", "payload": {"type": "forward", "target": "user_store", "payload": {"type": "register_home_folder", "value": true}}});
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&argv[2]).unwrap(),
-        want
-    );
 }
 
 #[test]

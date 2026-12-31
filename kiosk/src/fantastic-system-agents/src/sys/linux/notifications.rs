@@ -28,6 +28,7 @@ const PATH: &str = "/org/freedesktop/Notifications";
 type Waiting = Arc<AsyncMutex<VecDeque<oneshot::Sender<u32>>>>;
 
 /// The served object.
+#[derive(Clone)]
 struct Server {
     events: mpsc::Sender<Event>,
     waiting: Waiting,
@@ -159,12 +160,13 @@ impl NotificationsOs for LinuxNotifications {
             events: self.events.clone(),
             waiting: Arc::clone(&self.waiting),
         };
-        // the object first: a call that arrives with the name must find it
-        self.conn
-            .object_server()
-            .at(PATH, server)
-            .await
-            .map_err(failed)?;
+        // the object first: a call that arrives with the name must find it. One that an agent
+        // before this one left is taken out: `at` leaves it in place, and it answers for no one
+        let objects = self.conn.object_server();
+        if !objects.at(PATH, server.clone()).await.map_err(failed)? {
+            let _ = objects.remove::<Server, _>(PATH).await;
+            objects.at(PATH, server).await.map_err(failed)?;
+        }
         // zbus answers a name held by another daemon (with DoNotQueue) as `NameTaken`
         let taken = match self
             .conn
@@ -188,8 +190,14 @@ impl NotificationsOs for LinuxNotifications {
             .get_name_owner(name)
             .await
             .map(|o| o.to_string())
-            .unwrap_or_else(|_| "another server".to_string());
+            .unwrap_or_else(|_| crate::text("notifications.another", &[]));
         Ok(Ownership::Taken { by })
+    }
+
+    async fn release(&self) {
+        // the name first: with it gone no program calls the object
+        let _ = self.conn.release_name(NAME).await;
+        let _ = self.conn.object_server().remove::<Server, _>(PATH).await;
     }
 
     async fn call(&self, c: Call) -> Result<(), OsError> {

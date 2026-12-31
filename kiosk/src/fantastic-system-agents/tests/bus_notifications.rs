@@ -1,5 +1,5 @@
 //! `sys::linux::notifications` against a private session bus (a plain
-//! `dbus-daemon`, no template: the agent is the server), driven through the
+//! `dbus-daemon`, no fake service: the agent is the server), driven through the
 //! real bundle in a real in-memory kernel, with a zbus client as the program
 //! that notifies.
 
@@ -45,6 +45,11 @@ async fn state_where(k: &Arc<Kernel>, what: &str, ok: impl Fn(&Value) -> bool) -
 
 /// The agent, on a connection of the bus.
 async fn agent(bus: &bus::Bus) -> Arc<Kernel> {
+    agent_on(bus.connect().await).await
+}
+
+/// The agent, on `conn`.
+async fn agent_on(conn: zbus::Connection) -> Arc<Kernel> {
     let mut reg = BundleRegistry::new();
     reg.register(
         fantastic_core::HANDLER_MODULE,
@@ -52,7 +57,7 @@ async fn agent(bus: &bus::Bus) -> Arc<Kernel> {
     );
     reg.register(
         HANDLER_MODULE,
-        NotificationsBundle::with_port(Arc::new(LinuxNotifications::new(bus.connect().await))),
+        NotificationsBundle::with_port(Arc::new(LinuxNotifications::new(conn))),
     );
     let k = Arc::clone(
         &bootstrap(reg, BootstrapOptions::in_memory())
@@ -121,10 +126,10 @@ where
     msg.body().deserialize().expect("the signal's body")
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_agent_owns_the_name_stores_notify_and_emits_closed_and_action() {
-    let bus = bus::Bus::start(&[]).await;
+    let bus = bus::Bus::start();
     let k = agent(&bus).await;
     let s = state_where(&k, "the name owned", |s| s["server"] == "owned").await;
     assert_eq!(s["available"], true, "{s}");
@@ -249,10 +254,10 @@ async fn the_agent_owns_the_name_stores_notify_and_emits_closed_and_action() {
     );
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_server_started_first_leaves_the_agent_taken() {
-    let bus = bus::Bus::start(&[]).await;
+    let bus = bus::Bus::start();
     let other = bus.connect().await;
     other
         .request_name(NAME)
@@ -275,4 +280,37 @@ async fn a_second_server_started_first_leaves_the_agent_taken() {
     )
     .await;
     assert_eq!(r["reason"], "unavailable", "{r}");
+}
+
+/// The process keeps one connection for every agent it makes: a deleted agent gives the name
+/// back, and the next one on that connection hears what programs say.
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_agent_frees_the_name_and_the_next_one_on_the_connection_takes_it() {
+    let bus = bus::Bus::start();
+    let conn = bus.connect().await;
+    let client = bus.connect().await;
+    let dbus = zbus::fdo::DBusProxy::new(&client).await.unwrap();
+    for summary in ["first", "second"] {
+        let k = agent_on(conn.clone()).await;
+        state_where(&k, "the name owned", |s| s["server"] == "owned").await;
+        let id = tokio::time::timeout(
+            Duration::from_secs(5),
+            notify(&client, 0, summary, vec![], HashMap::new()),
+        )
+        .await
+        .expect("the agent answers");
+        assert!(id > 0, "{summary}: the agent gave it an id");
+        state_where(&k, "the notification", |s| s.to_string().contains(summary)).await;
+        let root = k.root().unwrap().id.0.clone();
+        let r = op(
+            &k,
+            &root,
+            json!({"type": "delete_agent", "id": "notifications"}),
+        )
+        .await;
+        assert!(r.get("error").is_none(), "{r}");
+        let owned = dbus.name_has_owner(NAME.try_into().unwrap()).await.unwrap();
+        assert!(!owned, "{summary}: the name is free once the agent is gone");
+    }
 }

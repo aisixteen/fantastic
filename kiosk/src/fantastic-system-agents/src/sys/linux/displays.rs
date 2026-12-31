@@ -14,9 +14,9 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use zbus::proxy::CacheProperties;
 
-use crate::sys::linux::audio::find_program;
+use crate::sys::linux::audio::{installed, no_json};
 use crate::sys::linux::logind::{display_session, LoginSessionProxy, LOGIND};
-use crate::sys::linux::os_error;
+use crate::sys::linux::{off, os_error};
 use crate::sys::{DisplaysOs, OsError};
 
 /// How long one `wlr-randr` may take.
@@ -86,43 +86,52 @@ impl LinuxDisplays {
 
     /// Run `wlr-randr` with the compositor's environment: its stdout.
     async fn wlr_randr(&self, args: &[String]) -> Result<Vec<u8>, OsError> {
-        let program = find_program(&self.program)
-            .ok_or_else(|| OsError::Unavailable("wlr-randr is not installed".into()))?;
-        let socket = self.socket();
-        if !socket.exists() {
-            return Err(OsError::Unavailable(format!(
-                "no Wayland display at {}",
-                socket.display()
-            )));
-        }
-        let child = Command::new(&program)
-            .args(args)
-            .env("XDG_RUNTIME_DIR", &self.runtime_dir)
-            .env("WAYLAND_DISPLAY", &self.wayland_display)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| OsError::Failed(format!("wlr-randr: {e}")))?;
+        let (program, socket, args) = (self.program.clone(), self.socket(), args.to_vec());
+        let (runtime_dir, display) = (self.runtime_dir.clone(), self.wayland_display.clone());
+        let child = off(move || {
+            let program = installed(&program, "wlr-randr")?;
+            if !socket.exists() {
+                return Err(OsError::Unavailable(crate::text(
+                    "displays.no_wayland",
+                    &[("path", &socket.display().to_string())],
+                )));
+            }
+            Command::new(&program)
+                .args(args)
+                .env("XDG_RUNTIME_DIR", runtime_dir)
+                .env("WAYLAND_DISPLAY", display)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(|e| OsError::Failed(format!("wlr-randr: {e}")))
+        })
+        .await?;
         let out = tokio::time::timeout(TIMEOUT, child.wait_with_output())
             .await
-            .map_err(|_| OsError::Failed("wlr-randr took longer than 5 s".into()))?
+            .map_err(|_| OsError::Failed(crate::text("program.slow", &[("program", "wlr-randr")])))?
             .map_err(|e| OsError::Failed(format!("wlr-randr: {e}")))?;
         if out.status.success() {
             return Ok(out.stdout);
         }
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         Err(OsError::Failed(if err.is_empty() {
-            format!("wlr-randr failed ({})", out.status)
+            crate::text(
+                "program.failed",
+                &[
+                    ("program", "wlr-randr"),
+                    ("status", &out.status.to_string()),
+                ],
+            )
         } else {
             err
         }))
     }
 
     /// Every backlight device, by name; none when the directory is missing.
-    fn backlights(&self) -> Vec<BacklightRead> {
-        let Ok(dir) = std::fs::read_dir(&self.backlight_dir) else {
+    fn backlights(dir: &Path) -> Vec<BacklightRead> {
+        let Ok(dir) = std::fs::read_dir(dir) else {
             return vec![];
         };
         let number = |d: &Path, file: &str| {
@@ -153,11 +162,12 @@ impl LinuxDisplays {
 impl DisplaysOs for LinuxDisplays {
     async fn read(&self) -> Result<Read, OsError> {
         let json = self.wlr_randr(&["--json".to_string()]).await?;
-        let outputs: Value = serde_json::from_slice(&json)
-            .map_err(|e| OsError::Failed(format!("wlr-randr printed no JSON: {e}")))?;
+        let outputs: Value = serde_json::from_slice(&json).map_err(|e| no_json("wlr-randr", &e))?;
+        let dir = self.backlight_dir.clone();
+        let backlights = off(move || Ok(Self::backlights(&dir))).await?;
         Ok(Read {
             outputs,
-            backlights: self.backlights(),
+            backlights,
         })
     }
 

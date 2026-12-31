@@ -33,7 +33,12 @@ pub const VERBS: [&str; 9] = [
     "boot",
 ];
 
-const SENTENCE: &str = "The machine's network: NetworkManager's devices, Wi-Fi networks and saved connections. Read `state`; `scan`, `connect`, `activate`, `deactivate`, `forget` and `set_wireless` act on them.";
+/// What the bundle is for, its `man` and the sentence of its `reflect`.
+const MAN: &str = include_str!("res/network/man.txt");
+
+/// The descriptions of this bundle's verb and record schemas, by key.
+static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/network/schema.txt"));
 
 /// The verbs that are intents.
 const ACTS: [&str; 6] = [
@@ -62,14 +67,14 @@ impl Machine for NetworkVm {
         Event::Tick { now_ms }
     }
     fn intent(verb: &str, args: &Value) -> Option<Event> {
-        let text = |k: &str| args.get(k).and_then(Value::as_str).map(str::to_string);
+        let arg = |k: &str| args.get(k).and_then(Value::as_str).map(str::to_string);
         ACTS.contains(&verb).then(|| Event::Intent {
             verb: verb.into(),
             args: Args {
-                ssid: text("ssid"),
-                password: text("password").map(Secret::new),
-                uuid: text("uuid"),
-                iface: text("iface"),
+                ssid: arg("ssid"),
+                password: arg("password").map(Secret::new),
+                uuid: arg("uuid"),
+                iface: arg("iface"),
                 enabled: args.get("enabled").and_then(Value::as_bool),
             },
         })
@@ -166,7 +171,8 @@ impl NetworkBundle {
             Source::Real => sys::network().await,
             Source::Fixed(p) => Arc::clone(p),
         };
-        let (drv, task) = Driver::start(
+        let running = driver::enter(
+            &self.running,
             kernel,
             id,
             "network_loop",
@@ -175,11 +181,7 @@ impl NetworkBundle {
             }),
             Arc::new(NetworkPort(port)),
         );
-        self.running
-            .lock()
-            .expect("running poisoned")
-            .insert(id.clone(), (drv, task));
-        json!({"running": true})
+        json!({"running": running})
     }
 
     async fn state(&self, id: &AgentId) -> Value {
@@ -199,7 +201,7 @@ impl NetworkBundle {
             Some(d) => d.intent(verb, &driver::args(args)).await,
             None => driver::refusal(
                 "unavailable",
-                &format!("{verb}: the network agent has not booted"),
+                &crate::text("not_booted", &[("verb", verb), ("agent", "network")]),
             ),
         }
     }
@@ -214,6 +216,12 @@ impl Default for NetworkBundle {
 mod declared {
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
+
+    /// A text no refusal repeats.
+    fn secret_text(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+        serde_json::from_value(serde_json::json!({"type": "string", "writeOnly": true}))
+            .expect("a text schema")
+    }
 
     /// No args. {available, why?, state (unknown|asleep|disconnected|disconnecting|connecting|connected_local|connected_site|connected_global), connectivity (unknown|none|portal|limited|full), wireless: {enabled, hardware_enabled}, devices: [{iface, kind (ethernet|wifi|other), state (NetworkManager's device state, e.g. activated), connection, ip4: ["10.0.2.15/24"]}], access_points: [{ssid (0x<hex> when not UTF-8), strength (0-100), security (open|wpa-psk|sae|wep|enterprise), frequency_mhz, active, known}] (one per ssid, the strongest first), known: [{uuid, id, kind, autoconnect}], busy}.
     #[derive(Debug, Deserialize, JsonSchema)]
@@ -237,7 +245,8 @@ mod declared {
         /// As listed in `access_points`.
         pub ssid: String,
         /// WPA: 8-63 characters or 64 hex digits; never kept.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(schema_with = "secret_text")]
         pub password: Option<String>,
     }
 
@@ -277,9 +286,10 @@ mod declared {
     #[derive(Debug, Deserialize, JsonSchema)]
     pub struct Record {}
 
-    fantastic_kernel::record!(Record);
+    fantastic_kernel::record!(texts: super::SCHEMA_TEXTS; Record);
 
     fantastic_kernel::verbs! {
+        texts: super::SCHEMA_TEXTS;
         "state" => State,
         "boot" => Boot,
         "scan" => Scan,
@@ -301,7 +311,7 @@ impl Handler for NetworkBundle {
     }
 
     fn man(&self) -> &'static str {
-        SENTENCE
+        MAN
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -316,6 +326,11 @@ impl Handler for NetworkBundle {
         Some(RENDERER.to_string())
     }
 
+    /// A password is recorded as `[secret]` only.
+    fn payload_secret(&self, _payload: &Value) -> Vec<String> {
+        vec!["password".to_string()]
+    }
+
     async fn handle(
         &self,
         agent_id: &AgentId,
@@ -327,8 +342,7 @@ impl Handler for NetworkBundle {
             Verbs::State(_) => self.state(agent_id).await,
             Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
-                let mut r =
-                    json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
+                let mut r = json!({"id": agent_id.0, "sentence": MAN, "available": s["available"]});
                 if let Some(why) = s.get("why").filter(|w| !w.is_null()) {
                     r["why"] = why.clone();
                 }

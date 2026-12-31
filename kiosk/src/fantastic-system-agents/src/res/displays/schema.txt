@@ -1,0 +1,35 @@
+@@ verb.state
+No args. {available, why?, outputs: [{name, enabled, make, model, mode: {width, height, refresh_mhz}|null (off), modes: [{width, height, refresh_mhz, preferred, current}], scale, transform (normal|90|180|270|flipped|flipped-90|flipped-180|flipped-270), position: [x, y]}], backlight: {name, value (0.0..1.0)}|null (none)}. Read every 5 s and after each change.
+
+@@ verb.boot
+Kernel lifecycle — starts the agent's loop (reads wlr-randr and the backlight every 5 s). Returns {running}.
+
+@@ verb.set_output
+args: name (an output), mode? ("WxH", "WxH@R" or {width, height, refresh_mhz?}; one of the output's `modes`), scale? (number above 0), transform?, position? ([x, y]), enabled? (bool). At least one of the five. Refuses turning off the last enabled output. Refused: bad_arg, not_found (no such output), unsupported (the last output), unavailable, failed. Returns the state.
+
+@@ verb.set_output.name
+An output.
+
+@@ verb.set_output.mode
+`"WxH"`, `"WxH@R"` or {width, height, refresh_mhz?}; one of the output's `modes`.
+
+@@ verb.set_output.scale
+A number above 0.
+
+@@ verb.set_output.transform
+normal, 90, 180, 270, flipped, flipped-90, flipped-180 or flipped-270.
+
+@@ verb.set_output.position
+[x, y].
+
+@@ verb.set_output.enabled
+Turn the output on or off.
+
+@@ verb.set_brightness
+args: value (number, clamped to 0.0..1.0). Sets the backlight through logind. Refused: bad_arg, unsupported (no backlight), unavailable, denied, failed. Returns the state.
+
+@@ verb.set_brightness.value
+The backlight, clamped to 0.0..1.0.
+
+@@ record.Record
+The fields a displays agent's record carries beside the ones every record has: none.

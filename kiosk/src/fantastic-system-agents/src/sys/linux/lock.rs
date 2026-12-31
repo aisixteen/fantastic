@@ -21,7 +21,7 @@ use zbus::zvariant::{OwnedFd, OwnedObjectPath};
 use crate::sys::linux::logind::{
     display_session, user_path, LoginManagerProxy, LoginSessionProxy, LOGIND,
 };
-use crate::sys::linux::os_error;
+use crate::sys::linux::{off, os_error};
 use crate::sys::{LockOs, OsError};
 
 /// How long the follower waits before it looks for the display session again.
@@ -109,17 +109,20 @@ fn hash_pin(pin: &str) -> Result<String, OsError> {
     Argon2::default()
         .hash_password(pin.as_bytes(), &salt)
         .map(|h| h.to_string())
-        .map_err(|e| OsError::Failed(format!("hashing the PIN: {e}")))
+        .map_err(|e| OsError::Failed(crate::text("lock.hashing", &[("why", &e.to_string())])))
 }
 
 /// Is `pin` what `hash` hashes?
 fn pin_matches(pin: &str, hash: &str) -> Result<bool, OsError> {
     let parsed = PasswordHash::new(hash)
-        .map_err(|e| OsError::Failed(format!("the stored PIN hash is unreadable: {e}")))?;
+        .map_err(|e| OsError::Failed(crate::text("lock.bad_hash", &[("why", &e.to_string())])))?;
     match Argon2::default().verify_password(pin.as_bytes(), &parsed) {
         Ok(()) => Ok(true),
         Err(argon2::password_hash::Error::Password) => Ok(false),
-        Err(e) => Err(OsError::Failed(format!("checking the PIN: {e}"))),
+        Err(e) => Err(OsError::Failed(crate::text(
+            "lock.checking",
+            &[("why", &e.to_string())],
+        ))),
     }
 }
 
@@ -169,7 +172,8 @@ impl LinuxLock {
 #[async_trait::async_trait]
 impl LockOs for LinuxLock {
     async fn read(&self) -> Result<Read, OsError> {
-        let settings = Settings::load(self.path()?)?;
+        let path = self.path()?.to_path_buf();
+        let settings = off(move || Settings::load(&path)).await?;
         // the display session is the lock's whole OS: no session, no lock
         display_session(&self.conn).await?;
         Ok(Read {
@@ -180,12 +184,11 @@ impl LockOs for LinuxLock {
 
     async fn check_pin(&self, pin: fantastic_system::lock::Pin) -> Result<bool, OsError> {
         let path = self.path()?.to_path_buf();
-        tokio::task::spawn_blocking(move || match Settings::load(&path)?.pin_hash {
+        off(move || match Settings::load(&path)?.pin_hash {
             Some(hash) => pin_matches(pin.expose(), &hash),
             None => Ok(false),
         })
         .await
-        .map_err(|e| OsError::Failed(e.to_string()))?
     }
 
     async fn call(&self, c: Call) -> Result<(), OsError> {
@@ -218,7 +221,7 @@ impl LockOs for LinuxLock {
                     .inhibit(
                         "sleep",
                         "fantastic",
-                        "lock the screen before sleep",
+                        &crate::text("lock.inhibit", &[]),
                         "delay",
                     )
                     .await
@@ -228,7 +231,7 @@ impl LockOs for LinuxLock {
             }
             Call::Persist { pin, auto_lock_min } => {
                 let path = self.path()?.to_path_buf();
-                tokio::task::spawn_blocking(move || {
+                off(move || {
                     let mut s = Settings::load(&path).unwrap_or_default();
                     s.auto_lock_min = auto_lock_min;
                     match pin {
@@ -239,7 +242,6 @@ impl LockOs for LinuxLock {
                     s.save(&path)
                 })
                 .await
-                .map_err(|e| OsError::Failed(e.to_string()))?
             }
         }
     }

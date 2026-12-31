@@ -22,7 +22,12 @@ pub const RENDERER: &str = include_str!("renderers/displays.js");
 /// What the agent's view may call.
 pub const VERBS: [&str; 5] = ["reflect", "state", "set_output", "set_brightness", "boot"];
 
-const SENTENCE: &str = "The machine's displays: the compositor's outputs through wlr-randr, and the backlight through logind. Read `state`; `set_output` changes an output's mode, scale, transform, position or power, `set_brightness` the backlight.";
+/// What the bundle is for, its `man` and the sentence of its `reflect`.
+const MAN: &str = include_str!("res/displays/man.txt");
+
+/// The descriptions of this bundle's verb and record schemas, by key.
+static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/displays/schema.txt"));
 
 /// The verbs that are intents.
 const ACTS: [&str; 2] = ["set_output", "set_brightness"];
@@ -192,18 +197,15 @@ impl DisplaysBundle {
             Source::Real => sys::displays().await,
             Source::Fixed(p) => Arc::clone(p),
         };
-        let (drv, task) = Driver::start(
+        let running = driver::enter(
+            &self.running,
             kernel,
             id,
             "displays_loop",
             DisplaysVm::new(Config::default()),
             Arc::new(DisplaysPort(port)),
         );
-        self.running
-            .lock()
-            .expect("running poisoned")
-            .insert(id.clone(), (drv, task));
-        json!({"running": true})
+        json!({"running": running})
     }
 
     async fn state(&self, id: &AgentId) -> Value {
@@ -221,7 +223,7 @@ impl DisplaysBundle {
             Some(d) => d.intent(verb, &driver::args(args)).await,
             None => driver::refusal(
                 "unavailable",
-                &format!("{verb}: the displays agent has not booted"),
+                &crate::text("not_booted", &[("verb", verb), ("agent", "displays")]),
             ),
         }
     }
@@ -283,9 +285,10 @@ mod declared {
     #[derive(Debug, Deserialize, JsonSchema)]
     pub struct Record {}
 
-    fantastic_kernel::record!(Record);
+    fantastic_kernel::record!(texts: super::SCHEMA_TEXTS; Record);
 
     fantastic_kernel::verbs! {
+        texts: super::SCHEMA_TEXTS;
         "state" => State,
         "boot" => Boot,
         "set_output" => SetOutput,
@@ -303,7 +306,7 @@ impl Handler for DisplaysBundle {
     }
 
     fn man(&self) -> &'static str {
-        SENTENCE
+        MAN
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -329,8 +332,7 @@ impl Handler for DisplaysBundle {
             Verbs::State(_) => self.state(agent_id).await,
             Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
-                let mut r =
-                    json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
+                let mut r = json!({"id": agent_id.0, "sentence": MAN, "available": s["available"]});
                 if let Some(why) = s.get("why").filter(|w| !w.is_null()) {
                     r["why"] = why.clone();
                 }

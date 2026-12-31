@@ -2,6 +2,14 @@
 
 History moved from the base's `CHANGELOG.md` (#475): what these entries describe is in `kiosk/`.
 
+- The base is pinned to one git revision and `Cargo.lock` is committed. The six agents are
+  children of the base's `sidebar`: the page calls them, `lock` included; an AI agent on a
+  canvas only on a line a person wrote. The lock agent's own view draws the lock screen, a
+  cover over the whole page.
+- fantastic OS: the screen opens the system canvas by its URL, on the fixed port 8088, once
+  `fantastic-system.service` serves it; the app runs no kernel there. The unit no longer
+  registers its folder in the user's home store, which nothing on the kiosk reads.
+- The D-Bus tests need only `dbus-daemon`; `kiosk.yml` builds with `--locked`.
 - System agents (Linux, `fantastic [canvas] system`): the machine's basics as
   agents an AI calls like any other, each with its view as a canvas cell — first
   `power` (battery over UPower; power off, reboot, suspend over logind), then
