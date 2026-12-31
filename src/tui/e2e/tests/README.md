@@ -32,6 +32,8 @@ folder's `test.yaml` lists the cases; a member keeps its folder with a `case.rs`
 | E138 `headless_web` | E138, E139 |
 | E155 `store_view` | E155, E156, E275, E93, E78, E56, E306, E351 |
 | E157 `chat_view_renders` | E157, E297, E299, E302, E349 |
+| E365 `page_leg_view` | scripted, browser: the view of a page connection (`web_ws`) in a cell 300 px wide, then 900: its address, what it serves, its web host and its rights by agent are what its `reflect` and `get_routes` answer; another `route` and other lines in its record show without a reload; the shipped `canvas_ws`, opened from the agents list, says its own; pictures of both sizes in the dark and the day skin | #1465: a view of its own for each agent | scripted |
+| E366 `cli_leg_view` | scripted, browser: the view of the coding CLI's connection (`web_mcp`) in a cell 300 px wide, then 900: its protocol, its config file and its rights by agent are what its `reflect` answers; other lines in its record, and a config the leg could not write, show without a reload; pictures of both sizes in the dark and the day skin | #1466: a view of its own for each agent | scripted |
 | E158 `sidebar_render` | E158, E89, E90 |
 | E276 `canvas_layout` | E276, E277, E278 |
 | E280 `chat_hidden_thinking` | E280, E281, E298, E304, E305, E350, E307 |

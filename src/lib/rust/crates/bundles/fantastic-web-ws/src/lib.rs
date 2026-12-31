@@ -40,6 +40,9 @@ pub const PATH_PATTERN: &str = "/{host_id}/ws";
 /// What the bundle is for — its one short man text.
 const MAN: &str = include_str!("res/man.txt");
 
+/// The leg's own view (an ES module, `export function mount(ctx)`): its address and its rights (#1465).
+const RENDERER: &str = include_str!("leg_renderer.js");
+
 /// The WS verb-channel bundle.
 pub struct WebWsBundle;
 
@@ -102,6 +105,11 @@ impl Handler for WebWsBundle {
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
+    }
+
+    /// The address and the rights (`leg_renderer.js`).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     /// The INBOUND verbs carry a raw body: an admitted frame the transport hands in,

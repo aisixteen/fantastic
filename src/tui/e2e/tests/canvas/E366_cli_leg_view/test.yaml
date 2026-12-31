@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. Scripted: no model, no key, no GPU.
+id: cli_leg_view
+group: canvas
+title: "the coding CLI's connection has a view of its own (#1466): its protocol, the config file it writes and the rights it holds, by agent; a change of its record and a config it could not write show without a reload, in a small and in a large cell"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 240
+env: {}
