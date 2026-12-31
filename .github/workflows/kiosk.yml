@@ -22,20 +22,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: kiosk
       - name: build
-        run: cargo build --workspace
+        run: cargo build --workspace --locked
       - name: unit tests
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --locked --no-fail-fast
 
-  # the system agents on a fake bus: dbus-daemon is on the runner, dbusmock is not
+  # the system agents on a private bus: the tests start dbus-daemon, which is on the runner
   system-agents:
     name: system agents (fake bus)
     runs-on: ubuntu-latest
@@ -51,9 +46,7 @@ jobs:
           workspaces: kiosk
           key: system-agents
       - name: system agents on a fake bus
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q python3-dbusmock
-          cargo test -p fantastic-system-agents -- --ignored
+        run: cargo test -p fantastic-system-agents --locked --no-fail-fast -- --ignored
 
   # the session package: its maintainer scripts and the unit tests of the image's checks
   session-package:
@@ -125,7 +118,7 @@ jobs:
             src/app
           key: image-${{ matrix.arch }}
       - name: the kiosk binary
-        run: (cd kiosk && cargo build --release --target ${{ matrix.target }} -p fantastic-kiosk)
+        run: (cd kiosk && cargo build --release --locked --target ${{ matrix.target }} -p fantastic-kiosk)
       # The base's app .deb, built from this commit by the base's own scripts (as
       # build.yml's `binaries` and `debs` jobs do): the CLI (the app's sidecar), the
       # app, the .deb. The kiosk's debs.sh then replaces the sidecar.

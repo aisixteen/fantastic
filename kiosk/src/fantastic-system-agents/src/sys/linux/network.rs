@@ -355,7 +355,10 @@ impl LinuxNetwork {
                 return Ok(path);
             }
         }
-        Err(OsError::Failed(format!("no saved connection {uuid}")))
+        Err(OsError::Failed(crate::text(
+            "network.no_connection",
+            &[("uuid", uuid)],
+        )))
     }
 
     /// The object path of the device with this interface name.
@@ -370,7 +373,10 @@ impl LinuxNetwork {
                 return Ok(path);
             }
         }
-        Err(OsError::Failed(format!("no device {iface}")))
+        Err(OsError::Failed(crate::text(
+            "network.no_device",
+            &[("iface", iface)],
+        )))
     }
 }
 
@@ -437,8 +443,9 @@ impl NetworkOs for LinuxNetwork {
                 settings,
             } => {
                 let dev = self.device_of(&iface).await?;
-                let ap = ObjectPath::try_from(ap.as_str())
-                    .map_err(|x| OsError::Failed(format!("bad access point path: {x}")))?;
+                let ap = ObjectPath::try_from(ap.as_str()).map_err(|x| {
+                    OsError::Failed(crate::text("network.bad_path", &[("why", &x.to_string())]))
+                })?;
                 let tree = tree_of(&settings);
                 nm.add_and_activate_connection(tree, &dev, &ap)
                     .await
@@ -455,7 +462,10 @@ impl NetworkOs for LinuxNetwork {
                     .await
                     .map_err(e)?;
                 if active.as_str() == NO_OBJECT {
-                    return Err(OsError::Failed(format!("{iface} has no active connection")));
+                    return Err(OsError::Failed(crate::text(
+                        "network.not_active",
+                        &[("iface", &iface)],
+                    )));
                 }
                 nm.deactivate_connection(&active).await.map_err(e)
             }

@@ -80,9 +80,7 @@ pub(crate) async fn display_session(
         .map_err(e)?;
     let (id, path) = user.display().await.map_err(e)?;
     if id.is_empty() || path.as_str() == "/" {
-        return Err(OsError::Unavailable(
-            "logind has no display session for this user".into(),
-        ));
+        return Err(OsError::Unavailable(crate::text("bus.no_session", &[])));
     }
     Ok((id, path))
 }

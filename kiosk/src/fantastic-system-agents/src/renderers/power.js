@@ -5,20 +5,21 @@
 export function mount(ctx) {
   const style = document.createElement("style");
   style.textContent = `
-    .view { margin: 0; padding: 14px 16px; font: 13px/1.45 ui-sans-serif, -apple-system, system-ui, sans-serif; color: #d8d8e4; background: transparent; }
-    h2 { margin: 14px 0 6px; font: 600 11px ui-monospace, SFMono-Regular, monospace; letter-spacing: .6px; text-transform: uppercase; color: rgba(255,255,255,.55); }
+    .view { padding: 14px 16px; font: 13px/1.45 var(--fc-font-family-sans); color: var(--fc-color-text-primary); }
+    h2 { margin: 18px 0 4px; font-size: 12px; font-weight: 650; color: var(--fc-color-text-muted); }
     h2:first-child { margin-top: 0; }
-    .row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.06); min-width: 0; }
+    .row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--fc-color-line-faint); min-width: 0; }
     .grow { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .dim { color: rgba(255,255,255,.45); font-size: 11px; }
-    code { font: 12px ui-monospace, SFMono-Regular, monospace; }
-    button { font: inherit; font-size: 12px; color: #e6dcff; background: rgba(183,140,255,.16); border: 1px solid rgba(183,140,255,.45); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
-    button:hover { background: rgba(183,140,255,.32); color: #fff; }
-    button:disabled { opacity: .35; cursor: default; }
-    .empty { color: rgba(255,255,255,.35); padding: 4px 0; }
-    .err { color: #f7768e; }
-    .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; margin: 4px 0; }
-    .bar > i { display: block; height: 100%; background: #7ee2a8; }
+    .dim { color: var(--fc-color-text-muted); font-size: 12px; }
+    button { font: inherit; font-size: 12px; color: var(--fc-color-text-primary); background: var(--fc-color-surface-button); border: 1px solid var(--fc-color-line-button); border-radius: var(--fc-radius-control); padding: 4px 11px; cursor: pointer; }
+    button:hover:not(:disabled) { color: var(--fc-color-text-bright); border-color: var(--fc-color-line-strong); }
+    button:disabled { opacity: .45; cursor: default; }
+    :focus-visible { outline: 2px solid var(--fc-color-accent-base); outline-offset: 1px; }
+    .empty { color: var(--fc-color-text-muted); padding: 4px 0; }
+    .err { color: var(--fc-color-status-error-text); }
+    #buttons { flex-wrap: wrap; border-bottom: 0; }
+    .bar { height: 6px; border-radius: var(--fc-radius-pill); background: var(--fc-color-surface-well); overflow: hidden; margin: 8px 0 4px; }
+    .bar > i { display: block; height: 100%; background: var(--fc-color-status-ok); }
   `;
   ctx.root.appendChild(style);
   ctx.body.innerHTML = `
@@ -56,7 +57,13 @@ export function mount(ctx) {
       $("err").textContent = r && r.error ? r.error : "";
     };
   }
-  const off = ctx.agent.on((ev) => { if (ev && ev.type === "state") draw(ev.state); });
-  ctx.agent.call({ type: "state" }).then(draw);
+  // the first read answers what was so when it was asked: an event told since is newer
+  let told = false;
+  const off = ctx.agent.on((ev) => {
+    if (!ev || ev.type !== "state" || !ev.state) return;
+    told = true;
+    draw(ev.state);
+  });
+  ctx.agent.call({ type: "state" }).then((st) => { if (!told) draw(st); });
   return () => off();
 }

@@ -30,7 +30,12 @@ pub const VERBS: [&str; 7] = [
     "boot",
 ];
 
-const SENTENCE: &str = "The machine's battery, lid and power controls: UPower and logind. Read `state`; `power_off`, `reboot`, `suspend` and `hibernate` act, each only when logind says `yes`.";
+/// What the bundle is for, its `man` and the sentence of its `reflect`.
+const MAN: &str = include_str!("res/power/man.txt");
+
+/// The descriptions of this bundle's verb and record schemas, by key.
+static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/power/schema.txt"));
 
 impl Machine for PowerVm {
     type Event = Event;
@@ -142,18 +147,15 @@ impl PowerBundle {
             Source::Real => sys::power().await,
             Source::Fixed(p) => Arc::clone(p),
         };
-        let (drv, task) = Driver::start(
+        let running = driver::enter(
+            &self.running,
             kernel,
             id,
             "power_loop",
             PowerVm::new(Config::default()),
             Arc::new(PowerPort(port)),
         );
-        self.running
-            .lock()
-            .expect("running poisoned")
-            .insert(id.clone(), (drv, task));
-        json!({"running": true})
+        json!({"running": running})
     }
 
     async fn state(&self, id: &AgentId) -> Value {
@@ -171,7 +173,7 @@ impl PowerBundle {
             Some(d) => d.intent(verb, &driver::args(args)).await,
             None => driver::refusal(
                 "unavailable",
-                &format!("{verb}: the power agent has not booted"),
+                &crate::text("not_booted", &[("verb", verb), ("agent", "power")]),
             ),
         }
     }
@@ -221,9 +223,10 @@ mod declared {
     #[derive(Debug, Deserialize, JsonSchema)]
     pub struct Record {}
 
-    fantastic_kernel::record!(Record);
+    fantastic_kernel::record!(texts: super::SCHEMA_TEXTS; Record);
 
     fantastic_kernel::verbs! {
+        texts: super::SCHEMA_TEXTS;
         "state" => State,
         "boot" => Boot,
         "power_off" => PowerOff,
@@ -243,7 +246,7 @@ impl Handler for PowerBundle {
     }
 
     fn man(&self) -> &'static str {
-        SENTENCE
+        MAN
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -269,8 +272,7 @@ impl Handler for PowerBundle {
             Verbs::State(_) => self.state(agent_id).await,
             Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
-                let mut r =
-                    json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
+                let mut r = json!({"id": agent_id.0, "sentence": MAN, "available": s["available"]});
                 if let Some(why) = s.get("why").filter(|w| !w.is_null()) {
                     r["why"] = why.clone();
                 }

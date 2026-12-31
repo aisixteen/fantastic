@@ -13,6 +13,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
+use crate::sys::linux::off;
 use crate::sys::{AudioOs, OsError};
 
 /// How long one `pw-dump` or `wpctl` may take.
@@ -38,14 +39,14 @@ impl LinuxAudio {
         LinuxAudio { pw_dump, wpctl }
     }
 
-    fn wpctl(&self) -> Result<PathBuf, OsError> {
-        find_program(&self.wpctl)
-            .ok_or_else(|| OsError::Unavailable("wpctl is not installed".into()))
+    async fn wpctl(&self) -> Result<PathBuf, OsError> {
+        let program = self.wpctl.clone();
+        off(move || installed(&program, "wpctl")).await
     }
 
-    fn pw_dump(&self) -> Result<PathBuf, OsError> {
-        find_program(&self.pw_dump)
-            .ok_or_else(|| OsError::Unavailable("pw-dump is not installed".into()))
+    async fn pw_dump(&self) -> Result<PathBuf, OsError> {
+        let program = self.pw_dump.clone();
+        off(move || installed(&program, "pw-dump")).await
     }
 }
 
@@ -66,30 +67,51 @@ pub(crate) fn find_program(p: &Path) -> Option<PathBuf> {
         .find(|c| c.is_file())
 }
 
+/// [`find_program`], or the refusal that `name` is not installed.
+pub(crate) fn installed(p: &Path, name: &str) -> Result<PathBuf, OsError> {
+    find_program(p)
+        .ok_or_else(|| OsError::Unavailable(crate::text("program.missing", &[("program", name)])))
+}
+
+/// `program` printed something else than JSON.
+pub(crate) fn no_json(program: &str, e: &serde_json::Error) -> OsError {
+    OsError::Failed(crate::text(
+        "program.no_json",
+        &[("program", program), ("why", &e.to_string())],
+    ))
+}
+
 /// Run a program to its end within [`TIMEOUT`]: its stdout, or its stderr as the error.
 async fn run(program: &Path, args: &[String]) -> Result<Vec<u8>, OsError> {
     let name = program
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| OsError::Failed(format!("{name}: {e}")))?;
+    let (path, args, who) = (program.to_path_buf(), args.to_vec(), name.clone());
+    let child = off(move || {
+        Command::new(path)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| OsError::Failed(format!("{who}: {e}")))
+    })
+    .await?;
     let out = tokio::time::timeout(TIMEOUT, child.wait_with_output())
         .await
-        .map_err(|_| OsError::Failed(format!("{name} took longer than 5 s")))?
+        .map_err(|_| OsError::Failed(crate::text("program.slow", &[("program", &name)])))?
         .map_err(|e| OsError::Failed(format!("{name}: {e}")))?;
     if out.status.success() {
         return Ok(out.stdout);
     }
     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
     Err(OsError::Failed(if err.is_empty() {
-        format!("{name} failed ({})", out.status)
+        crate::text(
+            "program.failed",
+            &[("program", &name), ("status", &out.status.to_string())],
+        )
     } else {
         err
     }))
@@ -151,14 +173,19 @@ pub(crate) fn drain_json(buf: &mut Vec<u8>) -> Vec<Value> {
 /// again for a moment; any other error gives up.
 async fn spawn_monitor(path: &Path) -> Option<tokio::process::Child> {
     for _ in 0..50 {
-        match Command::new(path)
-            .arg("--monitor")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-        {
+        let path = path.to_path_buf();
+        let started = off(move || {
+            Ok(Command::new(path)
+                .arg("--monitor")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn())
+        })
+        .await
+        .ok()?;
+        match started {
             Ok(child) => return Some(child),
             Err(e) if e.raw_os_error() == Some(26) => {
                 tokio::time::sleep(Duration::from_millis(100)).await
@@ -174,7 +201,8 @@ async fn spawn_monitor(path: &Path) -> Option<tokio::process::Child> {
 /// program ends it.
 async fn monitor(program: PathBuf, tx: mpsc::Sender<Event>) {
     while !tx.is_closed() {
-        let Some(path) = find_program(&program) else {
+        let wanted = program.clone();
+        let Ok(path) = off(move || installed(&wanted, "pw-dump")).await else {
             return;
         };
         let Some(mut child) = spawn_monitor(&path).await else {
@@ -209,14 +237,13 @@ async fn monitor(program: PathBuf, tx: mpsc::Sender<Event>) {
 #[async_trait::async_trait]
 impl AudioOs for LinuxAudio {
     async fn read(&self) -> Result<Value, OsError> {
-        self.wpctl()?;
-        let out = run(&self.pw_dump()?, &[]).await?;
-        serde_json::from_slice(&out)
-            .map_err(|e| OsError::Failed(format!("pw-dump printed no JSON: {e}")))
+        self.wpctl().await?;
+        let out = run(&self.pw_dump().await?, &[]).await?;
+        serde_json::from_slice(&out).map_err(|e| no_json("pw-dump", &e))
     }
 
     async fn call(&self, c: Call) -> Result<(), OsError> {
-        run(&self.wpctl()?, &wpctl_args(c)).await.map(|_| ())
+        run(&self.wpctl().await?, &wpctl_args(c)).await.map(|_| ())
     }
 
     fn changes(&self) -> mpsc::Receiver<Event> {

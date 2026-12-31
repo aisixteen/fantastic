@@ -10,7 +10,7 @@
 #
 # Inputs, already in place: `dist/deb/fantastic-app-<app triple>.deb` (the base's
 # deb.sh) and `kiosk/target/<CLI triple>/release/fantastic-kiosk`
-# (`cargo build --release --target <CLI triple>` in kiosk/). Release packages only;
+# (`cargo build --release --locked --target <CLI triple>` in kiosk/). Release packages only;
 # unsigned.
 set -eu
 
@@ -37,7 +37,7 @@ VERSION="${FANTASTIC_VERSION:-$(git -C "$REPO" describe --tags --abbrev=0 | sed 
 BASE_DEB="$REPO/dist/deb/fantastic-app-$APP_TARGET.deb"
 KIOSK_BIN="$REPO/kiosk/target/$TARGET/release/fantastic-kiosk"
 [ -f "$BASE_DEB" ] || { echo "debs.sh: $BASE_DEB is missing: sh scripts/build/deb.sh --target $TARGET" >&2; exit 1; }
-[ -f "$KIOSK_BIN" ] || { echo "debs.sh: $KIOSK_BIN is missing: (cd kiosk && cargo build --release --target $TARGET)" >&2; exit 1; }
+[ -f "$KIOSK_BIN" ] || { echo "debs.sh: $KIOSK_BIN is missing: (cd kiosk && cargo build --release --locked --target $TARGET)" >&2; exit 1; }
 
 OUT_DIR="$REPO/dist/kiosk/deb"
 mkdir -p "$OUT_DIR"

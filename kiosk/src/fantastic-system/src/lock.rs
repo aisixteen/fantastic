@@ -1,5 +1,5 @@
-//! THE LOCK AGENT: the kiosk's lock screen. The screen is drawn by the Home
-//! page, which obeys `state.locked`; this module owns everything behind it:
+//! THE LOCK AGENT: the kiosk's lock screen. The screen is drawn by the
+//! agent's own view, which obeys `state.locked`; this module owns everything behind it:
 //! when the screen locks (a verb, logind's `Lock`, the idle clock, sleep), what
 //! unlocks it (a PIN of 4 to 12 digits), how a run of wrong PINs is slowed
 //! down, and which logind calls mirror the state. The PIN is hashed and kept
@@ -105,7 +105,7 @@ pub enum Event {
     PrepareForSleep { start: bool },
     /// Time, for the idle clock and the wait after wrong PINs.
     Tick { now_ms: u64 },
-    /// The verb `activity`: input on the Home page.
+    /// The verb `activity`: a person is at the screen.
     Activity { now_ms: u64 },
     /// logind or the settings are not there (or a read failed).
     Unavailable { why: String },

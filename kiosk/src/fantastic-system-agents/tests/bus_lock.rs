@@ -1,11 +1,13 @@
-//! `sys::linux::lock` against a fake logind (python-dbusmock's `logind`
-//! template, with `GetUserByPID` added and the user's `Display` set), through
-//! the real bundle in a real in-memory kernel. `<home>` is a temp dir.
+//! `sys::linux::lock` against a fake logind (`support/logind.rs`, with the
+//! user's `Display` set), through the real bundle in a real in-memory kernel.
+//! `<home>` is a temp dir.
 
 #![cfg(target_os = "linux")]
 
 #[path = "support/bus.rs"]
 mod bus;
+#[path = "support/logind.rs"]
+mod logind;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,19 +20,8 @@ use fantastic_kernel::{
 use fantastic_system_agents::lock::{LockBundle, HANDLER_MODULE};
 use fantastic_system_agents::sys::linux::LinuxLock;
 use serde_json::{json, Value};
-use zbus::zvariant::{ObjectPath, OwnedValue, StructureBuilder, Value as V};
 
-const MOCK: &str = "org.freedesktop.DBus.Mock";
-const LOGIND: &str = "org.freedesktop.login1";
-const MANAGER: &str = "/org/freedesktop/login1";
-const MANAGER_IFACE: &str = "org.freedesktop.login1.Manager";
-const SESSION_IFACE: &str = "org.freedesktop.login1.Session";
-const USER: &str = "/org/freedesktop/login1/user/1000";
 const PIN: &str = "2468";
-
-fn session(id: &str) -> String {
-    format!("/org/freedesktop/login1/session/{id}")
-}
 
 /// A temp `<home>`, removed on drop.
 struct Home(PathBuf);
@@ -70,65 +61,17 @@ async fn state_where(k: &Arc<Kernel>, what: &str, ok: impl Fn(&Value) -> bool) -
     panic!("never saw: {what}; the last state: {last}");
 }
 
-async fn mock(
-    conn: &zbus::Connection,
-    path: &str,
-    member: &str,
-    body: &(impl zbus::export::serde::Serialize + zbus::zvariant::DynamicType),
-) -> zbus::Message {
-    conn.call_method(Some(LOGIND), path, Some(MOCK), member, body)
-        .await
-        .unwrap_or_else(|e| panic!("{member}: {e}"))
-}
-
-/// Make the user's `Display` name session `id`.
-async fn display(conn: &zbus::Connection, id: &str) {
-    let d = StructureBuilder::new()
-        .add_field(id)
-        .add_field(ObjectPath::try_from(session(id)).unwrap())
-        .build()
-        .unwrap();
-    // `Set`, not the mock's `UpdateProperties`: that one cannot wrap a struct
-    // value (dbusmock fails on `Display`); `Set` stores it and emits PropertiesChanged
-    conn.call_method(
-        Some(LOGIND),
-        USER,
-        Some("org.freedesktop.DBus.Properties"),
-        "Set",
-        &("org.freedesktop.login1.User", "Display", V::Structure(d)),
-    )
-    .await
-    .unwrap_or_else(|e| panic!("Set Display: {e}"));
-}
-
-/// The logind calls on a session object's mock method `name`: each call's arguments.
-async fn calls(conn: &zbus::Connection, path: &str, name: &str) -> Vec<Vec<OwnedValue>> {
-    let r = mock(conn, path, "GetMethodCalls", &(name,)).await;
-    let all: Vec<(u64, Vec<OwnedValue>)> = r.body().deserialize().expect("a(tav)");
-    all.into_iter().map(|(_, a)| a).collect()
-}
-
-/// `ListInhibitors`: how many sleep inhibitors are held.
-async fn inhibitors(conn: &zbus::Connection) -> usize {
-    let r = conn
-        .call_method(
-            Some(LOGIND),
-            MANAGER,
-            Some(MANAGER_IFACE),
-            "ListInhibitors",
-            &(),
-        )
-        .await
-        .expect("ListInhibitors");
-    let list: Vec<(String, String, String, String, u32, u32)> = r.body().deserialize().unwrap();
-    list.iter()
-        .filter(|i| i.0 == "sleep" && i.1 == "fantastic")
+/// How many sleep inhibitors the agent holds.
+fn inhibitors(logind: &logind::Logind) -> usize {
+    let held = logind.inhibitors();
+    held.iter()
+        .filter(|(what, who)| what == "sleep" && who == "fantastic")
         .count()
 }
 
 struct World {
     _bus: bus::Bus,
-    conn: zbus::Connection,
+    logind: logind::Logind,
     _home: Home,
     k: Arc<Kernel>,
 }
@@ -136,29 +79,10 @@ struct World {
 /// logind with the kiosk user (uid 1000) in session `c1`, its `Display`; the
 /// agent on it with the PIN `2468` set.
 async fn world(name: &str) -> World {
-    let bus = bus::Bus::start(&[("logind", None)]).await;
-    let conn = bus.connect().await;
-    mock(
-        &conn,
-        MANAGER,
-        "AddSession",
-        &("c1", "seat0", 1000u32, "fantastic", true),
-    )
-    .await;
-    mock(
-        &conn,
-        MANAGER,
-        "AddMethod",
-        &(
-            MANAGER_IFACE,
-            "GetUserByPID",
-            "u",
-            "o",
-            format!("ret = '{USER}'"),
-        ),
-    )
-    .await;
-    display(&conn, "c1").await;
+    let bus = bus::Bus::start();
+    let logind = logind::Logind::start(&bus).await;
+    logind.add_session("c1").await;
+    logind.set_display("c1").await;
     let home = Home::new(name);
     let mut reg = BundleRegistry::new();
     reg.register(
@@ -185,43 +109,31 @@ async fn world(name: &str) -> World {
     assert!(text.contains("$argon2id$") && !text.contains(PIN), "{text}");
     World {
         _bus: bus,
-        conn,
+        logind,
         _home: home,
         k,
     }
 }
 
-async fn session_call(conn: &zbus::Connection, id: &str, method: &str) {
-    conn.call_method(
-        Some(LOGIND),
-        session(id).as_str(),
-        Some(SESSION_IFACE),
-        method,
-        &(),
-    )
-    .await
-    .unwrap_or_else(|e| panic!("{method}: {e}"));
-}
-
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_emitted_lock_locks() {
     let w = world("lock").await;
     // `loginctl lock-session` is the session's `Lock` signal
-    session_call(&w.conn, "c1", "Lock").await;
+    w.logind.lock("c1").await;
     let s = state_where(&w.k, "locked", |s| s["locked"] == true).await;
     assert_eq!(s["has_pin"], true, "{s}");
     // and the agent mirrors it into the session's LockedHint
-    let hints = calls(&w.conn, &session("c1"), "SetLockedHint").await;
-    let last = bool::try_from(&hints.last().expect("SetLockedHint was called")[0]).unwrap();
+    let hints = w.logind.locked_hints("c1");
+    let last = *hints.last().expect("SetLockedHint was called");
     assert!(last, "{hints:?}");
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn unlock_with_the_right_pin_unlocks_and_calls_set_locked_hint_false() {
     let w = world("unlock").await;
-    session_call(&w.conn, "c1", "Lock").await;
+    w.logind.lock("c1").await;
     state_where(&w.k, "locked", |s| s["locked"] == true).await;
     let r = op(&w.k, "lock", json!({"type": "unlock", "pin": "0000"})).await;
     assert_eq!(r["reason"], "wrong_pin", "{r}");
@@ -232,13 +144,13 @@ async fn unlock_with_the_right_pin_unlocks_and_calls_set_locked_hint_false() {
         (json!(false), json!(0)),
         "{r}"
     );
-    let hints = calls(&w.conn, &session("c1"), "SetLockedHint").await;
-    let last = bool::try_from(&hints.last().unwrap()[0]).unwrap();
+    let hints = w.logind.locked_hints("c1");
+    let last = *hints.last().expect("SetLockedHint was called");
     assert!(!last, "the last SetLockedHint is false: {hints:?}");
     // the PIN survives a restart of the agent: a new one reads has_pin from lock.yaml
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn five_wrong_pins_set_retry_at_ms() {
     let w = world("wrong").await;
@@ -271,40 +183,28 @@ async fn five_wrong_pins_set_retry_at_ms() {
     assert_eq!(r["reason"], "retry_later", "{r}");
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn prepare_for_sleep_true_locks_and_releases_the_inhibitor() {
     let w = world("sleep").await;
     assert_eq!(
-        inhibitors(&w.conn).await,
+        inhibitors(&w.logind),
         1,
         "the agent holds a sleep inhibitor"
     );
-    let emit = |start: bool| {
-        let conn = w.conn.clone();
-        async move {
-            mock(
-                &conn,
-                MANAGER,
-                "EmitSignal",
-                &(MANAGER_IFACE, "PrepareForSleep", "b", vec![V::Bool(start)]),
-            )
-            .await;
-        }
-    };
-    emit(true).await;
+    w.logind.prepare_for_sleep(true).await;
     state_where(&w.k, "locked for the sleep", |s| s["locked"] == true).await;
     for _ in 0..100 {
-        if inhibitors(&w.conn).await == 0 {
+        if inhibitors(&w.logind) == 0 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(inhibitors(&w.conn).await, 0, "released, so sleep proceeds");
+    assert_eq!(inhibitors(&w.logind), 0, "released, so sleep proceeds");
     // waking takes a new one
-    emit(false).await;
+    w.logind.prepare_for_sleep(false).await;
     for _ in 0..100 {
-        if inhibitors(&w.conn).await == 1 {
+        if inhibitors(&w.logind) == 1 {
             return;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -312,22 +212,16 @@ async fn prepare_for_sleep_true_locks_and_releases_the_inhibitor() {
     panic!("no new inhibitor after PrepareForSleep(false)");
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_display_moves_the_subscription() {
     let w = world("display").await;
-    mock(
-        &w.conn,
-        MANAGER,
-        "AddSession",
-        &("c2", "seat0", 1000u32, "fantastic", true),
-    )
-    .await;
-    display(&w.conn, "c2").await;
+    w.logind.add_session("c2").await;
+    w.logind.set_display("c2").await;
     // a Lock on the new session locks (the signal is sent until the agent has moved)
     let mut locked = false;
     for _ in 0..60 {
-        session_call(&w.conn, "c2", "Lock").await;
+        w.logind.lock("c2").await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         if op(&w.k, "lock", json!({"type": "state"})).await["locked"] == true {
             locked = true;
@@ -341,7 +235,7 @@ async fn a_new_display_moves_the_subscription() {
     let r = op(&w.k, "lock", json!({"type": "unlock", "pin": PIN})).await;
     assert_eq!(r["locked"], false, "{r}");
     // the old session is no longer followed
-    session_call(&w.conn, "c1", "Lock").await;
+    w.logind.lock("c1").await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let s = op(&w.k, "lock", json!({"type": "state"})).await;
     assert_eq!(

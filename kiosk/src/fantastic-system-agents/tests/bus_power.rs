@@ -1,13 +1,15 @@
-//! `sys::linux::power` against a fake bus: python-dbusmock's `upower` and
-//! `logind` templates on one private daemon, driven through the real bundle in
-//! a real in-memory kernel.
+//! `sys::linux::power` against a fake UPower and a fake logind (`support/`) on
+//! one private daemon, driven through the real bundle in a real in-memory kernel.
 
 #![cfg(target_os = "linux")]
 
 #[path = "support/bus.rs"]
 mod bus;
+#[path = "support/logind.rs"]
+mod logind;
+#[path = "support/upower.rs"]
+mod upower;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,10 +20,6 @@ use fantastic_kernel::{
 use fantastic_system_agents::power::{PowerBundle, HANDLER_MODULE};
 use fantastic_system_agents::sys::linux::LinuxPower;
 use serde_json::{json, Value};
-use zbus::zvariant::{ObjectPath, OwnedValue, Value as V};
-
-const MOCK: &str = "org.freedesktop.DBus.Mock";
-const DISPLAY: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
     fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload)])
@@ -41,33 +39,13 @@ async fn state_where(k: &Arc<Kernel>, what: &str, ok: impl Fn(&Value) -> bool) -
     panic!("never saw: {what}");
 }
 
-#[ignore = "needs dbus-daemon and python3-dbusmock: cargo test -p fantastic-system-agents -- --ignored"]
+#[ignore = "needs dbus-daemon: cargo test -p fantastic-system-agents -- --ignored"]
 #[tokio::test(flavor = "multi_thread")]
 async fn power_reads_follows_and_acts_on_a_fake_bus() {
-    let bus = bus::Bus::start(&[("upower", None), ("logind", None)]).await;
-    let conn = bus.connect().await;
+    let bus = bus::Bus::start();
     // a 50 % discharging battery
-    conn.call_method(
-        Some("org.freedesktop.UPower"),
-        "/org/freedesktop/UPower",
-        Some(MOCK),
-        "SetupDisplayDevice",
-        &(
-            2u32,
-            2u32,
-            50.0f64,
-            25.0f64,
-            50.0f64,
-            10.0f64,
-            7200i64,
-            0i64,
-            true,
-            "battery-good",
-            1u32,
-        ),
-    )
-    .await
-    .expect("SetupDisplayDevice");
+    let upower = upower::UPower::start(&bus, 50.0).await;
+    let logind = logind::Logind::start(&bus).await;
 
     let mut reg = BundleRegistry::new();
 
@@ -100,17 +78,7 @@ async fn power_reads_follows_and_acts_on_a_fake_bus() {
     })
     .await
     .is_none());
-    let mut props: HashMap<&str, V<'_>> = HashMap::new();
-    props.insert("Percentage", V::F64(40.0));
-    conn.call_method(
-        Some("org.freedesktop.UPower"),
-        "/org/freedesktop/UPower",
-        Some(MOCK),
-        "SetDeviceProperties",
-        &(ObjectPath::try_from(DISPLAY).unwrap(), props),
-    )
-    .await
-    .expect("SetDeviceProperties");
+    upower.set_percentage(40.0).await;
     let start = std::time::Instant::now();
     loop {
         let item = tokio::time::timeout(Duration::from_secs(1), rx.recv())
@@ -129,50 +97,15 @@ async fn power_reads_follows_and_acts_on_a_fake_bus() {
     // suspend reaches logind as Suspend(false)
     let r = op(&k, "power", json!({"type": "suspend"})).await;
     assert!(r.get("error").is_none(), "{r}");
-    let calls = conn
-        .call_method(
-            Some("org.freedesktop.login1"),
-            "/org/freedesktop/login1",
-            Some(MOCK),
-            "GetMethodCalls",
-            &("Suspend",),
-        )
-        .await
-        .expect("GetMethodCalls");
-    let calls: Vec<(u64, Vec<OwnedValue>)> = calls.body().deserialize().expect("a(tav)");
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    assert!(
-        !bool::try_from(&calls[0].1[0]).unwrap(),
-        "interactive is false"
+    assert_eq!(
+        logind.suspends(),
+        vec![false],
+        "one call, interactive is false"
     );
 
     // CanSuspend = na: the next read refuses suspend
-    conn.call_method(
-        Some("org.freedesktop.login1"),
-        "/org/freedesktop/login1",
-        Some(MOCK),
-        "AddMethod",
-        &(
-            "org.freedesktop.login1.Manager",
-            "CanSuspend",
-            "",
-            "s",
-            "ret = 'na'",
-        ),
-    )
-    .await
-    .expect("AddMethod");
-    let mut props: HashMap<&str, V<'_>> = HashMap::new();
-    props.insert("Percentage", V::F64(39.0));
-    conn.call_method(
-        Some("org.freedesktop.UPower"),
-        "/org/freedesktop/UPower",
-        Some(MOCK),
-        "SetDeviceProperties",
-        &(ObjectPath::try_from(DISPLAY).unwrap(), props),
-    )
-    .await
-    .expect("SetDeviceProperties");
+    logind.set_can_suspend("na");
+    upower.set_percentage(39.0).await;
     state_where(&k, "can.suspend = na", |s| s["can"]["suspend"] == "na").await;
     let r = op(&k, "power", json!({"type": "suspend"})).await;
     assert_eq!(r["reason"], "unsupported", "{r}");

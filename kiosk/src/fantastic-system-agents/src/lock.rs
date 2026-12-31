@@ -1,6 +1,6 @@
 //! THE LOCK AGENT's bundle: the verbs become intents of `LockVm`, the driver
-//! runs it against the `LockOs` port. The kiosk's lock screen: the Home page
-//! draws it while `state.locked`; this agent keeps the PIN (Argon2id, in
+//! runs it against the `LockOs` port. The kiosk's lock screen: its own view
+//! (`renderers/lock.js`) draws it while `state.locked`; this agent keeps the PIN (Argon2id, in
 //! `<home>/lock.yaml`) and follows logind's `Lock` and `Unlock`.
 
 use std::collections::HashMap;
@@ -33,7 +33,12 @@ pub const VERBS: [&str; 9] = [
     "boot",
 ];
 
-const SENTENCE: &str = "The kiosk's lock screen, a UI lock and not a security boundary. The Home page covers the screen while `state.locked`. `lock` locks (a PIN must be set), `unlock {pin}` opens, `set_pin {old?, new}` and `clear_pin {pin}` manage the PIN (4 to 12 digits), `set_auto_lock {minutes}` sets the idle lock (0 is off), `activity` is the Home page's input signal. Only `user` may call it.";
+/// What the bundle is for, its `man` and the sentence of its `reflect`.
+const MAN: &str = include_str!("res/lock/man.txt");
+
+/// The descriptions of this bundle's verb and record schemas, by key.
+static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/lock/schema.txt"));
 
 /// The verbs that are intents.
 const ACTS: [&str; 6] = [
@@ -180,18 +185,15 @@ impl LockBundle {
             Source::Real => sys::lock().await,
             Source::Fixed(p) => Arc::clone(p),
         };
-        let (drv, task) = Driver::start(
+        let running = driver::enter(
+            &self.running,
             kernel,
             id,
             "lock_loop",
             LockVm::new(Config::default()),
             Arc::new(LockPort(port)),
         );
-        self.running
-            .lock()
-            .expect("running poisoned")
-            .insert(id.clone(), (drv, task));
-        json!({"running": true})
+        json!({"running": running})
     }
 
     async fn state(&self, id: &AgentId) -> Value {
@@ -209,7 +211,7 @@ impl LockBundle {
             Some(d) => d.intent(verb, &driver::args(args)).await,
             None => driver::refusal(
                 "unavailable",
-                &format!("{verb}: the lock agent has not booted"),
+                &crate::text("not_booted", &[("verb", verb), ("agent", "lock")]),
             ),
         }
     }
@@ -225,6 +227,12 @@ mod declared {
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
 
+    /// A text no refusal repeats.
+    fn secret_text(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+        serde_json::from_value(serde_json::json!({"type": "string", "writeOnly": true}))
+            .expect("a text schema")
+    }
+
     /// No args. {available, why?, locked, has_pin, auto_lock_min (0 = off), failures (wrong PINs in a row), retry_at_ms|null (the epoch ms before which no PIN is looked at)}. A kiosk UI lock, not a security boundary.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
@@ -235,7 +243,7 @@ mod declared {
     #[serde(deny_unknown_fields)]
     pub struct Boot {}
 
-    /// No args. Locks the screen; the Home page covers itself until `unlock`. Refused: unsupported (no PIN set), unavailable. Returns the state.
+    /// No args. Locks the screen; the agent's own view covers the page until `unlock`. Refused: unsupported (no PIN set), unavailable. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
     #[serde(deny_unknown_fields)]
     pub struct Lock {}
@@ -245,6 +253,7 @@ mod declared {
     #[serde(deny_unknown_fields)]
     pub struct Unlock {
         /// The PIN, text of 4 to 12 digits.
+        #[schemars(schema_with = "secret_text")]
         pub pin: String,
     }
 
@@ -253,9 +262,11 @@ mod declared {
     #[serde(deny_unknown_fields)]
     pub struct SetPin {
         /// The new PIN, text of 4 to 12 digits.
+        #[schemars(schema_with = "secret_text")]
         pub new: String,
         /// The current PIN; required when one is set.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(schema_with = "secret_text")]
         pub old: Option<String>,
     }
 
@@ -264,6 +275,7 @@ mod declared {
     #[serde(deny_unknown_fields)]
     pub struct ClearPin {
         /// The current PIN.
+        #[schemars(schema_with = "secret_text")]
         pub pin: String,
     }
 
@@ -275,7 +287,7 @@ mod declared {
         pub minutes: u64,
     }
 
-    /// No args. The Home page's input signal, taken at most once per 10 s; it moves the idle lock's deadline. Returns the state.
+    /// No args. The view's signal that a person is at the screen, taken at most once per 10 s; it moves the idle lock's deadline. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
     #[serde(deny_unknown_fields)]
     pub struct Activity {}
@@ -284,9 +296,10 @@ mod declared {
     #[derive(Debug, Deserialize, JsonSchema)]
     pub struct Record {}
 
-    fantastic_kernel::record!(Record);
+    fantastic_kernel::record!(texts: super::SCHEMA_TEXTS; Record);
 
     fantastic_kernel::verbs! {
+        texts: super::SCHEMA_TEXTS;
         "state" => State,
         "boot" => Boot,
         "lock" => Lock,
@@ -308,7 +321,7 @@ impl Handler for LockBundle {
     }
 
     fn man(&self) -> &'static str {
-        SENTENCE
+        MAN
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -323,6 +336,11 @@ impl Handler for LockBundle {
         Some(RENDERER.to_string())
     }
 
+    /// A PIN is recorded as `[secret]` only.
+    fn payload_secret(&self, _payload: &Value) -> Vec<String> {
+        ["pin", "new", "old"].map(str::to_string).to_vec()
+    }
+
     async fn handle(
         &self,
         agent_id: &AgentId,
@@ -334,8 +352,7 @@ impl Handler for LockBundle {
             Verbs::State(_) => self.state(agent_id).await,
             Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
-                let mut r =
-                    json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
+                let mut r = json!({"id": agent_id.0, "sentence": MAN, "available": s["available"]});
                 if let Some(why) = s.get("why").filter(|w| !w.is_null()) {
                     r["why"] = why.clone();
                 }

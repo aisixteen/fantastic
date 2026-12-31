@@ -1,0 +1,1 @@
+The session's notification server: this agent owns org.freedesktop.Notifications, so every notification a program sends lands in `state`. `notify` posts one, `dismiss` and `dismiss_all` close them, `invoke` triggers an action, `set_dnd` marks new ones quiet.

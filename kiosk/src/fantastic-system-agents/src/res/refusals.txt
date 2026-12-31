@@ -1,0 +1,62 @@
+@@ not_booted
+{verb}: the {agent} agent has not booted
+
+@@ unknown_verb
+unknown verb "{verb}"
+
+@@ needs_linux
+the system agents need Linux with D-Bus
+
+@@ bus.session
+the session bus is not reachable: {why}
+
+@@ bus.system
+the system bus is not reachable: {why}
+
+@@ bus.no_service
+{service} is not on the system bus
+
+@@ bus.no_session
+logind has no display session for this user
+
+@@ program.missing
+{program} is not installed
+
+@@ program.slow
+{program} took longer than 5 s
+
+@@ program.failed
+{program} failed ({status})
+
+@@ program.no_json
+{program} printed no JSON: {why}
+
+@@ displays.no_wayland
+no Wayland display at {path}
+
+@@ lock.hashing
+hashing the PIN: {why}
+
+@@ lock.bad_hash
+the stored PIN hash is unreadable: {why}
+
+@@ lock.checking
+checking the PIN: {why}
+
+@@ lock.inhibit
+lock the screen before sleep
+
+@@ network.no_connection
+no saved connection {uuid}
+
+@@ network.no_device
+no device {iface}
+
+@@ network.bad_path
+bad access point path: {why}
+
+@@ network.not_active
+{iface} has no active connection
+
+@@ notifications.another
+another server

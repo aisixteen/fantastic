@@ -1,0 +1,1 @@
+The machine's displays: the compositor's outputs through wlr-randr, and the backlight through logind. Read `state`; `set_output` changes an output's mode, scale, transform, position or power, `set_brightness` the backlight.
