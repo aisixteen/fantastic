@@ -21,13 +21,17 @@
 //!   4. multisubai build — a scripted creator fills the three shells, kicks them off in ONE
 //!      batch with replies discarded, the writer sends `CONCLUDED`, the creator reads, says
 //!      VALIDATED, deletes the six agents and ends with no call: PASS; a creator that wakes and
-//!      only says `done` fails on `woken → validated → fleet deleted → done`.
+//!      only says `done` fails on `woken → validated → fleet deleted → done`;
+//!   5. long_task — a scripted builder does all steps of the order, with replies at once and
+//!      with checks that answer late and out of order, and no request goes out before a reply to
+//!      its newest calls is in: PASS; one that stops half-way and one that checks a part twice
+//!      fail by the step's name.
 
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::agentic::multisubai::{self, make_puzzle, Knobs, CREATOR, ORACLES, SOLVERS};
-use fantastic_e2e::agentic::{inquiry, self_complete};
+use fantastic_e2e::agentic::{inquiry, long_task, self_complete};
 use fantastic_e2e::ai::backends::Backend;
-use fantastic_e2e::ai::toolparse::{send_routed, send_text};
+use fantastic_e2e::ai::toolparse::{extract_tool_calls, send_routed, send_text};
 use fantastic_e2e::ai::proxy::Limits;
 use fantastic_e2e::kernel_fx::content_text;
 use fantastic_e2e::mocks::{Mock, Opts, Provider, DONE};
@@ -356,6 +360,82 @@ async fn build_cases(env: &Env, c: &mut Checks) -> Result<()> {
     Ok(())
 }
 
+// ── long_task ──
+
+/// How a scripted builder strays.
+#[derive(Clone, Copy, PartialEq)]
+enum Stray {
+    No,
+    /// It ends its work after the third part.
+    Quits,
+    /// It checks the first part twice.
+    Twice,
+}
+
+/// What the workshop gave for `part`: `kind` is `T` (a ticket) or `M` (a mark).
+fn given(told: &str, kind: &str, part: &str) -> Option<String> {
+    let at = told.find(&format!("{kind}-{part}-"))?;
+    Some(told[at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect())
+}
+
+/// The scripted builder: it reads all it was told and asks for every step that can be done now
+/// and was not asked for; with nothing to ask for it answers without a call.
+fn builder(stray: Stray) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'static {
+    move |body| {
+        let ms = messages(body);
+        let of = |role: &str| ms.iter().filter(|(r, _)| r == role).map(|(_, t)| t.as_str()).collect::<Vec<_>>();
+        let told = of("user").join("\n");
+        let asked: Vec<Value> = of("assistant").iter().flat_map(|t| extract_tool_calls(t)).map(|c| c.arguments["payload"].clone()).collect();
+        let count = |verb: &str, part: &str| asked.iter().filter(|p| p["type"] == verb && (part.is_empty() || p["part"] == part)).count();
+        if let Some(at) = told.find("R-") {
+            return Some(format!("Shipped: {}", told[at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>()));
+        }
+        let mut calls = Vec::new();
+        let mut ticket = Some("open".to_string());
+        for (i, part) in long_task::PARTS.iter().enumerate() {
+            let mine = given(&told, "T", part);
+            if stray == Stray::Quits && i == 3 {
+                break;
+            }
+            if let (Some(t), 0) = (&ticket, count("fit", part)) {
+                calls.push(json!({"type": "fit", "part": part, "ticket": t}));
+            }
+            let checks = if stray == Stray::Twice && i == 0 { 2 } else { 1 };
+            if mine.is_some() && count("check", part) < checks {
+                calls.push(json!({"type": "check", "part": part}));
+            }
+            ticket = mine;
+        }
+        let marks: Vec<String> = long_task::PARTS.iter().filter_map(|p| given(&told, "M", p)).collect();
+        if marks.len() == long_task::PARTS.len() && count("ship", "") == 0 {
+            calls.push(json!({"type": "ship", "marks": marks}));
+        }
+        if calls.is_empty() {
+            return Some("Nothing to ask for now.".into());
+        }
+        Some(calls.into_iter().map(|c| send_call("workshop", c)).collect::<Vec<_>>().join("\n"))
+    }
+}
+
+async fn long_task_cases(env: &Env, c: &mut Checks) -> Result<()> {
+    println!("\n── 5 · long_task: at once, late, given up, a step twice ──");
+    let late = long_task::LATE.map(|s| s / 10.0);
+    let run = |name, checks, stray| async move {
+        let m = model(builder(stray)).await?;
+        let arm = long_task::Arm { name, checks };
+        long_task::play(env, &Backend::scripted(&m.url(), MODEL), arm, &limits(60, 32), Duration::from_secs(60)).await
+    };
+    let (quick, late, quits, twice) =
+        tokio::join!(run("at_once", &[], Stray::No), run("late", &late, Stray::No), run("quits", &[], Stray::Quits), run("twice", &[], Stray::Twice));
+    let (quick, late, quits, twice) = (quick?, late?, quits?, twice?);
+    c.need(quick.ok(), format!("5a: every step once, told and ended: {}", quick.line()));
+    c.need(late.ok(), format!("5b: the same with late checks: {}", late.line()));
+    c.need(quick.early + late.early == 0, format!("5: no request before a reply to the newest calls: {} and {}", quick.early, late.early));
+    c.need(!quits.ok() && quits.stopped_at.as_deref() == Some("fit belt"), format!("5c: work given up is named: {}", quits.line()));
+    c.need(!twice.ok() && twice.again == ["check base"], format!("5d: a step done twice is named: {}", twice.line()));
+    Ok(())
+}
+
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let env = Env::of(&ctx)?;
     let mut c = Checks::new();
@@ -363,5 +443,6 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     self_complete_cases(&env, &mut c).await?;
     solve_cases(&env, &mut c).await?;
     build_cases(&env, &mut c).await?;
+    long_task_cases(&env, &mut c).await?;
     Ok(c.outcome(&env.rt))
 }

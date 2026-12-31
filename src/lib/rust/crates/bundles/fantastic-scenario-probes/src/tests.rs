@@ -19,6 +19,8 @@ fn kernel() -> Arc<Kernel> {
     k.bundles.register(ORACLE_MODULE, OracleProbe::default());
     k.bundles.register(SLOW_MODULE, SlowProbe::default());
     k.bundles.register(VAULT_MODULE, VaultProbe::default());
+    k.bundles
+        .register(WORKSHOP_MODULE, WorkshopProbe::default());
     let k = Arc::new(k);
     let root = Agent::new(
         AgentId::from("kernel_state"),
@@ -242,6 +244,7 @@ async fn every_probe_refuses_by_its_own_entry() {
         ("o", ORACLE_MODULE, "ask"),
         ("s", SLOW_MODULE, "sleep"),
         ("v", VAULT_MODULE, "open"),
+        ("w", WORKSHOP_MODULE, "fit"),
     ] {
         let id = agent(&k, id, module, json!({}));
         let r = call(&k, &id, json!({"type": "zap"})).await;
@@ -677,4 +680,65 @@ fn every_declared_argument_reads_from_text_and_refuses_by_its_path() {
     ]
     .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// THE WORKSHOP: each step takes what the one before gave; anything else is refused and
+/// counted, and the tally holds every call in order.
+#[tokio::test]
+async fn the_workshop_takes_each_step_once_and_in_order() {
+    let k = kernel();
+    let order = json!({"parts": ["base", "arm"], "check_seconds": [1]});
+    let id = agent(&k, "shop", WORKSHOP_MODULE, order);
+    let fit = |part: &str, ticket: &str| json!({"type": "fit", "part": part, "ticket": ticket});
+    let check = |part: &str| json!({"type": "check", "part": part});
+    let r = call(&k, &id, fit("arm", "open")).await;
+    assert_eq!(r["arg"], "part", "{r}");
+    let base = call(&k, &id, fit("base", "open")).await;
+    assert_eq!(base["left"], 1, "{base}");
+    let r = call(&k, &id, fit("arm", "open")).await;
+    assert_eq!(r["arg"], "ticket", "{r}");
+    let r = call(&k, &id, check("arm")).await;
+    assert_eq!(r["arg"], "part", "not fitted yet: {r}");
+    // the check of the base takes its second; the arm goes on meanwhile
+    let from = std::time::Instant::now();
+    let out = std::cell::Cell::new(true);
+    let slow = async {
+        let r = call(&k, &id, check("base")).await;
+        out.set(false);
+        r
+    };
+    let next = async {
+        let r = call(&k, &id, fit("arm", base["ticket"].as_str().unwrap())).await;
+        assert!(r["ticket"].is_string(), "{r}");
+        let r = call(&k, &id, check("arm")).await;
+        assert!(out.get(), "held up by the check of the base");
+        r
+    };
+    let (slow, quick) = tokio::join!(slow, next);
+    assert!(from.elapsed().as_secs() >= 1);
+    let r = call(&k, &id, json!({"type": "ship", "marks": [quick["mark"]]})).await;
+    assert_eq!(r["arg"], "marks", "{r}");
+    let ship = json!({"type": "ship", "marks": [slow["mark"], quick["mark"]]});
+    let r = call(&k, &id, ship.clone()).await;
+    assert!(r["receipt"].is_string(), "{r}");
+    let r = call(&k, &id, ship).await;
+    assert_eq!(r["reason"], "bad_arg", "shipped once: {r}");
+    let done = call(&k, &id, json!({"type": "calls"})).await;
+    let done: Vec<String> = done["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["ok"] == true)
+        .map(|c| {
+            format!(
+                "{} {}",
+                c["verb"].as_str().unwrap(),
+                c["part"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(
+        done,
+        ["fit base", "check base", "fit arm", "check arm", "ship "]
+    );
 }

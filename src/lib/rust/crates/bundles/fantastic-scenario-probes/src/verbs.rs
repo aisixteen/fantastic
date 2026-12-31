@@ -246,3 +246,48 @@ pub mod vault {
         "count" => Count,
     }
 }
+
+/// `workshop_probe`.
+pub mod workshop {
+    use schemars::JsonSchema;
+    use serde::Deserialize;
+
+    /// Fit ONE part. Returns {part, ticket, left}. The parts go on in the order `parts` lists them, each once.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Fit {
+        /// The part.
+        pub part: String,
+        /// The ticket the fitting before it returned; `open` for the first part.
+        pub ticket: String,
+    }
+
+    /// Check a fitted part. Returns {part, mark}. The next part may be fitted while a check runs.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Check {
+        /// The part.
+        pub part: String,
+    }
+
+    /// Ship the order. Returns {receipt}. An order is shipped once.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Ship {
+        /// The mark of every part, in the order of `parts`.
+        pub marks: Vec<String>,
+    }
+
+    /// Every call so far, in order. Returns {calls:[{verb, part, ok}], receipt}.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Calls {}
+
+    fantastic_kernel::verbs! {
+        texts: crate::WORKSHOP_TEXTS;
+        "fit" => Fit,
+        "check" => Check,
+        "ship" => Ship,
+        "calls" => Calls,
+    }
+}

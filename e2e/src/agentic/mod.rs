@@ -15,6 +15,7 @@ pub mod plan;
 
 pub mod subai;
 
+pub mod long_task;
 pub mod multisubai;
 pub mod pause;
 pub mod self_complete;

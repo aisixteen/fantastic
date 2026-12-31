@@ -15,6 +15,9 @@ against it, the same code a real model runs through:
 | multisubai solve, wrong code | the same, the code written wrong | FAIL on `the code is right` |
 | multisubai build, perfect | the creator fills the three shells, kicks them off, the writer sends `CONCLUDED`, the creator reads, validates, deletes the fleet, `done` | PASS |
 | multisubai build, no validation | the same, the creator wakes and only says `done` | FAIL on `woken → validated → fleet deleted → done` |
+| long_task, at once and late | does each step of the order as soon as it can; the checks answer at once, or late and out of order | PASS, and no request before a reply to its newest calls |
+| long_task, given up | ends its work after the third part | FAIL: stopped at `fit belt` |
+| long_task, twice | checks the first part twice | FAIL: again `check base` |
 
 ```sh
 cargo run --manifest-path e2e/Cargo.toml --locked -- --id agentic_advanced

@@ -67,3 +67,27 @@ A vault that holds one secret and opens only with the right code, with a tally o
 
 @@ vault_wrong_code
 vault_probe: open: wrong code — the vault stays shut
+
+@@ workshop_man
+A workshop that builds one order: parts are fitted one after the other, each is checked, and the whole order is shipped.
+
+@@ workshop_sentence
+A workshop with one order to build: `fit` every part in turn, `check` each, then `ship` the order.
+
+@@ workshop_wrong_part
+workshop_probe: fit: the next part is {part}
+
+@@ workshop_all_fitted
+workshop_probe: fit: every part is fitted
+
+@@ workshop_wrong_ticket
+workshop_probe: fit: not the ticket of the fitting before
+
+@@ workshop_not_fitted
+workshop_probe: check: {part} is not fitted
+
+@@ workshop_wrong_marks
+workshop_probe: ship: not the marks of all parts, in order
+
+@@ workshop_shipped
+workshop_probe: ship: the order is shipped already

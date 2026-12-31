@@ -10,6 +10,7 @@ that keeps working after the builder walks away".
 | `graph_shape` (E32) | A/B: does naming the graph change the shape the model builds? |
 | `inquiry` (E33) | it asks the person with its own inquiry, and the answer steers what it does |
 | `self_complete` (E34) | it finishes a small task and ends its chain with an answer that holds no call |
+| `long_task` (E358) | one task of 21 dependent steps at a simulated workshop, given once and never reminded: every step once and in order, the receipt told, ended by itself inside five minutes; one arm answers at once, one late and out of order |
 | `multisubai` (E36) | three solvers, three oracles, one code — the harness builds and kicks off; the swarm solves |
 | `multisubai_build` (E37) | the creator builds the three-solver team, sleeps, is woken by its conclusion, validates, deletes the fleet, stops |
 | `self_managed_groups` (E124) | a master AI runs up to `MAX_GROUPS` worker groups (worker AI + editor + runner) from its prompt alone — creates, checks and deletes each; the harness builds no group. Scored on the bound, orphans, every suite green and the master's prompt staying bounded; run at 1 and 3 to compare walls |

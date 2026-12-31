@@ -1,0 +1,32 @@
+@@ record.Record
+The order the workshop builds.
+
+@@ record.Record.parts
+The parts of the order, in the order they are fitted.
+
+@@ record.Record.check_seconds
+How long the check of each part takes, by its place in `parts`; a part without one is checked at once.
+
+@@ verb.fit
+Fit ONE part. Returns {part, ticket, left}. The parts go on in the order `parts` lists them, each once.
+
+@@ verb.fit.part
+The part.
+
+@@ verb.fit.ticket
+The ticket the fitting before it returned; `open` for the first part.
+
+@@ verb.check
+Check a fitted part. Returns {part, mark}. The next part may be fitted while a check runs.
+
+@@ verb.check.part
+The part.
+
+@@ verb.ship
+Ship the order. Returns {receipt}. An order is shipped once.
+
+@@ verb.ship.marks
+The mark of every part, in the order of `parts`.
+
+@@ verb.calls
+Every call so far, in order. Returns {calls:[{verb, part, ok}], receipt}.
