@@ -55,30 +55,6 @@ fn folder(rig: &Rig) -> Result<()> {
     Ok(())
 }
 
-/// The page's leg may ask the project's file agent where a folder is: the line, under its host's cap.
-fn page_reads_files(rig: &Rig) -> Result<()> {
-    for (id, verbs) in [
-        (
-            "web",
-            json!([
-                "reflect",
-                "list",
-                "read",
-                "watch_path",
-                "unwatch_path",
-                "watch",
-                "read_stream"
-            ]),
-        ),
-        ("canvas_ws", json!(["reflect", "list"])),
-    ] {
-        let mut can = rig.host_record(id).ok_or("no such record")?["can"].clone();
-        can["files"] = json!({"call": verbs});
-        rig.patch_host_agent(id, &json!({"can": can}))?;
-    }
-    Ok(())
-}
-
 /// The entries of folder `path` as `list` answers them, in the view's order.
 async fn listed(rig: &Rig, id: &str, path: &str) -> Result<Vec<String>> {
     let r = rig
@@ -350,7 +326,6 @@ async fn play(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> R
     rig.init(&[], &[], false).await?;
     rig.stop().await;
     folder(rig)?;
-    page_reads_files(rig)?;
     rig.start().await?;
     let [x, y, w, h] = SMALL;
     let cell = |id: &str, x: i64, w: i64, more: Value| {
