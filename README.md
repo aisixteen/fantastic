@@ -316,7 +316,9 @@ content (`html`, `gl`).
   the model one very short request, and the same chat goes on with that model. A key
   is never typed into the chat: it shows a command that reads it hidden. Or give your
   own coding agent the text it shows: it makes the provider over `web/rest`, plain
-  HTTP on this computer.
+  HTTP on this computer. Or press `Expose MCP` and connect your coding agent with the
+  command it shows (`fantastic mcp`): it is told what is here and how to set up the
+  chat. That MCP server is off by default, and off again when the setup is over.
 - **To change it later**, or repair a chat that no longer answers, press `setup` under
   the chat, or type `/setup` in it: it says what there is, and you go back or pick what
   to change. A provider that is there already can be picked too: chats share it, and it
@@ -367,7 +369,10 @@ content (`html`, `gl`).
 - **Coding CLIs** connect through `<state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`, which every start
   writes (`claude --mcp-config <state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`). The client is the `mcp`
   agent, and each tool call is a kernel task that `ps` lists and MCP
-  cancellation stops.
+  cancellation stops. While a chat is set up through `Expose MCP`, one that connects
+  is that setup's own agent instead (`mcp_setup_id` on the setup backend): it looks at
+  every agent and makes the chat's provider, nothing else, and is disconnected when
+  the setup is over. Clients connected before it stay as they are.
 
 ### Where fantastic keeps your files
 

@@ -17,12 +17,18 @@
 //! means lives in the `fantastic-web-mcp` crate. Each connection, stdio or
 //! channel, is served the same way ([`serve_conn`]).
 //!
-//! THE LEG. The coding CLI's leg (`mcp`, found by its bundle) is a persisted, first-class agent under `web`, the blueprint's
+//! THE LEG. The coding CLI's everyday leg (`mcp`, found by its bundle) is a persisted, first-class agent under `web`, the blueprint's
 //! record with its lines: it holds one `create` line on the user space
 //! (`canvas_root`), naming file bridges and MCP servers only, and nothing else. No
 //! code creates it or writes its lines (lines that code writes for other agents —
 //! a chat cell's, an MCP agent's key line, a new canvas's — are the canvas's own
 //! hand-outs, `kern/backend`, `kern/web`).
+//!
+//! THE LEG OF A SETUP (#1479). While a chat is set up through `Expose MCP`, its setup backend
+//! holds an MCP agent of its own: a client that connects then is that one's, is told how to do
+//! the setup, and is disconnected when that agent goes. The choice is made once per connection,
+//! at its `initialize`: a client that was there before stays with the everyday leg, and
+//! `fantastic send` always takes that one.
 //!
 //! STDIO HYGIENE (running the kernel): stdout is the protocol. Before anything
 //! boots, the real stdout is duplicated into a private descriptor only the
@@ -42,11 +48,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fantastic_kernel::{Kernel, TaskId};
-use fantastic_web_mcp::{McpCore, HANDLER_MODULE, INSTRUCTIONS, SHAPE};
+use fantastic_kernel::{AgentId, Kernel, TaskId};
+use fantastic_web_mcp::{McpCore, INSTRUCTIONS, SHAPE};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{mpsc, OnceCell};
+use tokio::sync::{mpsc, Notify, OnceCell};
 
 use crate::env::Paths;
 use fantastic_host::Host;
@@ -297,12 +303,95 @@ impl Served {
                 let leg = check_leg(&self.host)?;
                 Ok::<_, String>(Arc::new(McpCore::new(
                     Arc::clone(&self.host.kernel),
-                    fantastic_kernel::AgentId::from(leg.as_str()),
+                    AgentId::from(leg.as_str()),
                     env!("CARGO_PKG_VERSION"),
                 )))
             })
             .await
             .cloned()
+    }
+}
+
+/// The leg one connection has.
+struct Leg {
+    core: Arc<McpCore>,
+    /// A setup's leg: told once that agent is gone.
+    gone: Option<Gone>,
+}
+
+/// Tells one connection that its leg was deleted, until it is dropped.
+struct Gone {
+    kernel: Arc<Kernel>,
+    token: fantastic_kernel::SubscriberToken,
+    told: Arc<Notify>,
+}
+
+impl Gone {
+    /// For leg `id`; `None` when it is gone already.
+    fn of(kernel: &Arc<Kernel>, id: &str) -> Option<Self> {
+        let told = Arc::new(Notify::new());
+        let (tell, leg) = (Arc::clone(&told), id.to_string());
+        let token = kernel.add_lifecycle_subscriber(Arc::new(move |ev: &Value, _body| {
+            if ev["kind"] == "removed" && ev["agent_id"] == leg.as_str() {
+                tell.notify_one();
+            }
+        }));
+        let gone = Self {
+            kernel: Arc::clone(kernel),
+            token,
+            told,
+        };
+        kernel.exists(id).then_some(gone)
+    }
+}
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        self.kernel.remove_state_subscriber(self.token);
+    }
+}
+
+/// Once the leg is gone; never for one that stays.
+async fn gone(leg: Option<&Leg>) {
+    match leg.and_then(|l| l.gone.as_ref()) {
+        Some(g) => g.told.notified().await,
+        None => std::future::pending().await,
+    }
+}
+
+impl Served {
+    /// The leg of a connection whose first request is `msg`.
+    async fn leg(&self, msg: &Value) -> Result<Leg, String> {
+        let client = msg["params"]["clientInfo"]["name"].as_str();
+        if msg["method"] == "initialize" && client != Some(crate::send::CLIENT) {
+            if let Some(leg) = self.of_setup() {
+                return Ok(leg);
+            }
+        }
+        let core = self.core().await?;
+        Ok(Leg { core, gone: None })
+    }
+
+    /// The leg a setup put up, while it is there, with what it tells its client.
+    #[cfg(feature = "setup")]
+    fn of_setup(&self) -> Option<Leg> {
+        let kernel = &self.host.kernel;
+        let (leg, of) = fantastic_host::find::setup_leg(kernel)?;
+        let gone = Some(Gone::of(kernel, &leg)?);
+        let told = fantastic_setup_backend::mcp::told(kernel, &AgentId::from(of.as_str()));
+        let core = McpCore::new(
+            Arc::clone(kernel),
+            AgentId::from(leg.as_str()),
+            env!("CARGO_PKG_VERSION"),
+        );
+        let core = Arc::new(core.telling(told));
+        Some(Leg { core, gone })
+    }
+
+    /// No setup backend is linked: no setup puts a leg up.
+    #[cfg(not(feature = "setup"))]
+    fn of_setup(&self) -> Option<Leg> {
+        None
     }
 }
 
@@ -372,17 +461,20 @@ pub async fn close(kernel: &Kernel, cli: &Path) {
 
 /// One MCP connection: JSON-RPC lines in, replies and settle notifications out, until
 /// the reader ends — then the writer closes once the last reply is written (a settle
-/// still owed to a gone session is dropped).
+/// still owed to a gone session is dropped). It ends from this side when its leg goes (a
+/// setup's, [`Gone`]): the client reads the end of the output, and what it still writes is
+/// read and dropped until its own end.
 async fn serve_conn<R, W>(served: Arc<Served>, reader: R, writer: W)
 where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
 {
     // the writer: the ONLY thing that touches this connection's output
-    let (tx, mut rx) = mpsc::channel::<Value>(256);
+    let (tx, mut rx) = mpsc::channel::<Option<Value>>(256);
     let out = tokio::spawn(async move {
         let mut w = writer;
-        while let Some(v) = rx.recv().await {
+        // `None`: nothing more is said on this connection
+        while let Some(Some(v)) = rx.recv().await {
             let mut line = v.to_string();
             line.push('\n');
             if w.write_all(line.as_bytes()).await.is_err() || w.flush().await.is_err() {
@@ -396,8 +488,17 @@ where
     let inflight: Arc<Mutex<HashMap<String, TaskId>>> = Arc::new(Mutex::new(HashMap::new()));
     let mut work = tokio::task::JoinSet::new();
     let mut lines = BufReader::new(reader).lines();
+    let mut leg: Option<Leg> = None;
+    let mut over = false;
     loop {
-        let line = match lines.next_line().await {
+        let next = tokio::select! {
+            next = lines.next_line() => next,
+            () = gone(leg.as_ref()) => {
+                over = true;
+                break;
+            }
+        };
+        let line = match next {
             Ok(Some(l)) => l,
             Ok(None) => break,
             Err(e) => {
@@ -411,20 +512,25 @@ where
         let msg: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(e) => {
-                let _ = tx.send(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":crate::text("mcp.parse", &[("why", &e.to_string())])}})).await;
+                let _ = tx.send(Some(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":crate::text("mcp.parse", &[("why", &e.to_string())])}}))).await;
                 continue;
             }
         };
-        let core = match served.core().await {
-            Ok(c) => c,
-            Err(e) => {
-                if let Some(id) = msg.get("id") {
-                    let _ = tx
-                        .send(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":e}}))
-                        .await;
+        if leg.is_none() {
+            leg = match served.leg(&msg).await {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    if let Some(id) = msg.get("id") {
+                        let e =
+                            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":e}});
+                        let _ = tx.send(Some(e)).await;
+                    }
+                    continue;
                 }
-                continue;
-            }
+            };
+        }
+        let Some(core) = leg.as_ref().map(|l| Arc::clone(&l.core)) else {
+            continue;
         };
         // Cancellation is a notification naming the request.
         if msg.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
@@ -462,24 +568,29 @@ where
                         if let Some(k) = settle_key {
                             settle_map.lock().expect("inflight poisoned").remove(&k);
                         }
-                        let _ = settle_tx.send(note).await;
+                        let _ = settle_tx.send(Some(note)).await;
                     },
                 )
                 .await;
             if let Some(r) = reply {
-                let _ = tx.send(r).await;
+                let _ = tx.send(Some(r)).await;
             }
         });
     }
     while work.join_next().await.is_some() {}
+    drop(leg);
+    if over {
+        let _ = tx.send(None).await;
+    }
     drop(tx);
     let _ = tokio::time::timeout(Duration::from_secs(2), out).await;
+    while over && matches!(lines.next_line().await, Ok(Some(_))) {}
 }
 
 /// The coding CLI's leg, found by its bundle (#920: no id the shell knows; the blueprint
 /// seeds it under `web`). Returns its id, or why there is none (or several).
 pub(crate) fn check_leg(host: &Host) -> Result<String, String> {
-    fantastic_host::find::one(&host.kernel, HANDLER_MODULE)
+    fantastic_host::find::mcp_leg(&host.kernel)
 }
 
 #[cfg(test)]
@@ -488,7 +599,8 @@ mod tests {
     use fantastic_host::ClientCfg;
     use fantastic_kernel::bootstrap::{bootstrap, BootstrapOptions};
     use fantastic_kernel::bundle::{BundleError, Handler};
-    use fantastic_kernel::{AgentId, BundleRegistry, Item, Reply};
+    use fantastic_kernel::{BundleRegistry, Item, Reply};
+    use fantastic_web_mcp::HANDLER_MODULE;
     use tokio::io::{Lines, ReadHalf, WriteHalf};
 
     fantastic_kernel::stand_in_verbs!(held_verbs { Hold "hold" {} });
@@ -683,6 +795,104 @@ mod tests {
         assert_eq!(check_leg(&host), Ok("mcp".to_string()));
         c.say(&ping(2)).await;
         assert_eq!(c.hear().await, pong(2));
+    }
+
+    /// A setup backend `setup` whose record names `names`, with the MCP agent `setup_mcp`
+    /// under it; both as records alone.
+    #[cfg(feature = "setup")]
+    fn setup_on(host: &Host, names: &str) {
+        let put = |id: &str, module: &str, parent: &str, meta: Value| {
+            fantastic_kernel::test_support::register(
+                &host.kernel,
+                fantastic_kernel::Agent::new(
+                    AgentId::from(id),
+                    Some(module.to_string()),
+                    Some(AgentId::from(parent)),
+                    meta.as_object().cloned().unwrap(),
+                    std::env::temp_dir(),
+                    false,
+                ),
+            );
+        };
+        let module = fantastic_setup_backend::HANDLER_MODULE;
+        let record = json!({"mcp_setup_id": names, "credential_store_id": "keys"});
+        put("setup", module, &host.root, record);
+        put("setup_mcp", HANDLER_MODULE, "setup", json!({}));
+    }
+
+    fn hello(name: &str) -> String {
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25",
+            "capabilities": {}, "clientInfo": {"name": name, "version": "1"}}})
+        .to_string()
+    }
+
+    /// #1479: while a setup's MCP agent is there, a client that connects is its own and is told
+    /// how to do the setup; a client that was there before, `fantastic send` and every client
+    /// after it are the everyday leg's. When it goes, its clients alone are disconnected.
+    #[cfg(feature = "setup")]
+    #[tokio::test]
+    async fn a_client_is_the_setups_while_its_agent_is_there() {
+        let host = host(&["mcp"]).await;
+        let told = |hi: &Value| hi["result"]["instructions"].as_str().unwrap().to_string();
+        let mut early = connection(&host);
+        early.say(&hello("cli")).await;
+        assert_eq!(told(&early.hear().await.unwrap()), INSTRUCTIONS);
+
+        setup_on(&host, "setup_mcp");
+        assert_eq!(check_leg(&host), Ok("mcp".to_string()), "the everyday one");
+        let mut mine = connection(&host);
+        mine.say(&hello("cli")).await;
+        let text = told(&mine.hear().await.unwrap());
+        for part in [
+            "\"parent_id\": \"setup\"",
+            "\"store\": \"keys\"",
+            "mcp (web_mcp)",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        let mut send = connection(&host);
+        send.say(&hello(crate::send::CLIENT)).await;
+        assert_eq!(told(&send.hear().await.unwrap()), INSTRUCTIONS);
+        // the setup's leg holds no line on `held`: whose call it is shows
+        let call = |id: i64| {
+            json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "send",
+                "arguments": {"items": [{"target": "held", "payload": {"type": "nothing"}}]}}})
+            .to_string()
+        };
+        for (c, refused) in [(&mut early, false), (&mut mine, true)] {
+            c.say(&call(1)).await;
+            c.hear().await.expect("the ack");
+            let note = c.hear().await.expect("the settle").to_string();
+            assert_eq!(
+                note.contains("not_allowed") || note.contains("unknown_agent"),
+                refused,
+                "{note}"
+            );
+        }
+
+        let gone = json!({"type": "delete_agent", "id": "setup_mcp"});
+        let item = Item::new(AgentId::from(host.root.as_str()), gone);
+        fantastic_kernel::test_support::send_settled(&host.kernel, vec![item]).await;
+        assert_eq!(mine.hear().await, None, "its client is disconnected");
+        mine.say(&ping(3)).await;
+        early.say(&ping(2)).await;
+        assert_eq!(early.hear().await, pong(2), "another client is not");
+        let mut late = connection(&host);
+        late.say(&hello("cli")).await;
+        assert_eq!(told(&late.hear().await.unwrap()), INSTRUCTIONS);
+    }
+
+    /// An MCP agent its parent does not name is an everyday one: two of them are refused.
+    #[cfg(feature = "setup")]
+    #[tokio::test]
+    async fn an_agent_no_record_names_is_no_setups() {
+        let host = host(&["mcp"]).await;
+        setup_on(&host, "");
+        let e = check_leg(&host).unwrap_err();
+        assert!(
+            e.contains("2 `web_mcp.tools` agents (mcp, setup_mcp)"),
+            "{e}"
+        );
     }
 
     /// A client's `notifications/cancelled` ends the call its request started; one that

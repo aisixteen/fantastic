@@ -35,11 +35,21 @@ pub const BLUEPRINT: &str = include_str!("../../blueprint.yaml");
 /// never spells it: the writer puts the kernel's own id in its place.
 pub const ROOT_PLACEHOLDER: &str = "@root";
 
-/// Rewrite a `@root` target in the record's `can` to the kernel's root id.
+/// Rewrite a `@root` target in the record's `can` to the kernel's root id, and in the lines its
+/// `create` lines force on what it makes.
 fn resolve_root(record: &mut Map<String, Value>) {
     if let Some(Value::Object(can)) = record.get_mut("can") {
         if let Some(v) = can.remove(ROOT_PLACEHOLDER) {
             can.insert(fantastic_kernel::bootstrap::DEFAULT_ROOT_ID.to_string(), v);
+        }
+        for line in can.values_mut() {
+            let what = line.pointer_mut("/create/what");
+            let made = what.and_then(Value::as_object_mut);
+            for fields in made.into_iter().flat_map(|w| w.values_mut()) {
+                if let Some(fields) = fields.as_object_mut() {
+                    resolve_root(fields);
+                }
+            }
         }
     }
 }
@@ -856,12 +866,9 @@ mod tests {
         ) {
             for e in list {
                 let id = e["id"].as_str().expect("an id").to_string();
-                let mut can = e.get("can").cloned().unwrap_or(Value::Null);
-                if let Some(m) = can.as_object_mut() {
-                    if let Some(v) = m.remove(ROOT_PLACEHOLDER) {
-                        m.insert(ROOT_ID.to_string(), v);
-                    }
-                }
+                let mut record = e.as_object().cloned().expect("a record");
+                resolve_root(&mut record);
+                let can = record.remove("can").unwrap_or(Value::Null);
                 out.insert(id.clone(), (parent.map(str::to_string), can));
                 walk(
                     e["agents"]
@@ -1048,6 +1055,20 @@ mod tests {
             "the placeholder never reaches disk"
         );
         assert_eq!(x["can"][ROOT_ID], json!({"call": ["reflect"]}));
+        let _ = std::fs::remove_dir_all(&p.work);
+    }
+
+    /// The lines a `create` line forces on what it makes name the root the same way.
+    #[test]
+    fn a_root_line_forced_on_a_new_agent_names_the_kernels_own_root() {
+        let p = sandbox("root_id_made");
+        write_from(&p.store, &["agents:\n  - id: x\n    handler_module: ram_store.tools\n    can:\n      x: {create: {who: ['*'], what: {ram_store.tools: {can: {'@root': {call: [reflect]}}}}}}\n"])
+            .unwrap();
+        let x = rec(&p, "x/agent.yaml");
+        assert_eq!(
+            x["can"]["x"]["create"]["what"]["ram_store.tools"]["can"],
+            json!({ROOT_ID: {"call": ["reflect"]}})
+        );
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

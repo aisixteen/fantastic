@@ -348,8 +348,11 @@ impl Person {
 
 /// FIRST TIME, nothing there: each stage, then one `Apply` that makes and tests it.
 async fn first_time(me: &mut Person, server: &Server, url: &str) {
-    let q = me.answers("This chat has no AI yet", "2").await;
-    assert_eq!(q.options, ["My AI agent does it", "I do it here"]);
+    let q = me.answers("This chat has no AI yet", "3").await;
+    assert_eq!(
+        q.options,
+        ["My AI agent does it", "Expose MCP", "I do it here"]
+    );
     // an answer that is none of them: the same question again, and nothing is guessed
     let q = me.answers("Which provider?", "what is this").await;
     assert_eq!(
@@ -747,6 +750,153 @@ async fn shared(me: &mut Person) {
     me.told_again("ready", n).await;
 }
 
+/// The MCP agent of a setup.
+const MCP: &str = "setup_mcp";
+
+impl Person {
+    /// A chat with no provider, made and written to.
+    async fn new_chat(&mut self, id: &'static str) {
+        let line = json!({"call": ["complete", "watch", "capabilities"]});
+        let store = json!({"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]});
+        let chat = json!({"type": "create_agent", "parent_id": "canvas_root", "id": id, "handler_module": "ai_chat.tools",
+                          "setup_aibackend_id": "setup", "memory_store_id": "memory", "can": {"setup": line, "memory": store}});
+        let r = self.call("kernel", chat).await;
+        assert!(r.get("error").is_none(), "{r}");
+        self.chat = id;
+    }
+
+    /// The agent the setup backend names, and whether there is one of that id.
+    async fn exposed(&self) -> (Value, bool) {
+        let setup = self.record("setup").await;
+        let there = self.ids().await.contains(&MCP.to_string());
+        (setup["mcp_setup_id"].clone(), there)
+    }
+
+    async fn is_exposed(&self, why: &str) {
+        assert_eq!(self.exposed().await, (json!(MCP), true), "{why}");
+    }
+
+    async fn goes(&self, why: &str) {
+        for _ in 0..200 {
+            if self.exposed().await == (Value::Null, false) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{why}: {:?}", self.exposed().await);
+    }
+}
+
+/// `Expose MCP` (#1479): the one MCP agent is there while a setup asks for it and no longer. Its
+/// rights are those of the address; a failed test keeps it, `Done` ends it.
+async fn over_mcp(me: &mut Person) {
+    let (_, url) = server(None, &["good"]).await;
+    assert_eq!(me.exposed().await, (Value::Null, false), "off by default");
+    me.new_chat("m1").await;
+    me.answers("This chat has no AI yet", "Expose MCP").await;
+    let q = me.question().await;
+    assert_eq!(q.options, ["Check", "I do it here"], "{q:?}");
+    me.told("mcp --statedir '").await;
+    me.is_exposed("picked").await;
+
+    let provider = |id: &str| {
+        json!({"type": "create_agent", "parent_id": "setup", "id": id, "handler_module": "openai_backend.tools",
+               "endpoint": url, "model": "wrong"})
+    };
+    let mut another = provider("setup_mcp_3");
+    another["handler_module"] = json!("web_mcp.tools");
+    for (target, payload) in [
+        ("cli_credentials", json!({"type": "list"})),
+        (
+            "kernel",
+            json!({"type": "update_agent", "id": "lead", "model": "good"}),
+        ),
+        ("kernel", json!({"type": "delete_agent", "id": "files"})),
+        ("kernel", another),
+        ("m1", json!({"type": "history"})),
+    ] {
+        let r = me.as_agent(MCP, target, payload.clone()).await;
+        assert!(r.get("error").is_some(), "{payload}: {r}");
+    }
+    let seen = me
+        .as_agent(MCP, "m1", json!({"type": "reflect", "tree": "none"}))
+        .await;
+    assert_eq!(seen["id"], "m1", "{seen}");
+    let made = me.as_agent(MCP, "kernel", provider("m1_provider")).await;
+    assert!(made.get("error").is_none(), "{made}");
+
+    me.write("Check", Some(q.re)).await;
+    me.answers("does not work yet", "Model").await;
+    me.is_exposed("a failed test is no end").await;
+    me.answers("Which model?", "good").await;
+    me.answers("model good", "Apply").await;
+    me.told("Done: `m1` runs on").await;
+    me.goes("done").await;
+}
+
+/// CHATS IN SETUP AT ONCE share it, and it goes with the last: each end counts, whoever made it.
+async fn one_mcp_for_all(me: &mut Person) {
+    me.new_chat("m2").await;
+    me.answers("This chat has no AI yet", "Expose MCP").await;
+    me.question().await;
+    me.is_exposed("the first").await;
+    me.new_chat("m3").await;
+    me.answers("This chat has no AI yet", "Expose MCP").await;
+    me.question().await;
+    let ids = me.ids().await;
+    let mcps = ids.iter().filter(|i| i.starts_with(MCP)).count();
+    assert_eq!(mcps, 1, "{ids:?}");
+
+    // one goes on by hand, then gets its provider from outside: the other still uses it
+    me.chat = "m2";
+    me.last = 0;
+    me.answers("An MCP server for this setup is on", "I do it here")
+        .await;
+    me.question().await;
+    me.is_exposed("the other chat uses it").await;
+    let set =
+        json!({"type": "update_agent", "id": "m2", "provider_id": "m1_provider", "model": "good"});
+    me.call("kernel", set).await;
+    me.write("hello", None).await;
+    me.told("assistant: ready").await;
+    me.is_exposed("the other chat uses it still").await;
+    // the last one is cleared: it begins again, without it
+    me.chat = "m3";
+    let r = me.call("m3", json!({"type": "context_clear"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    me.goes("cleared").await;
+
+    // by hand after all, with nobody else in setup
+    me.last = me.question().await.re - 1;
+    me.answers("This chat has no AI yet", "Expose MCP").await;
+    me.answers("An MCP server for this setup is on", "I do it here")
+        .await;
+    me.answers("Which provider?", "Ollama").await;
+    me.goes("by hand").await;
+}
+
+/// A deleted chat and `Go back` are ends too; the agent stands while the other one is not over.
+async fn other_ends(me: &mut Person) {
+    let r = me.call("m2", json!({"type": "setup"})).await;
+    assert_eq!(r["setup"], json!(true), "{r}");
+    let r = me
+        .call("kernel", json!({"type": "delete_agent", "id": "m3"}))
+        .await;
+    assert!(r.get("error").is_none(), "{r}");
+    me.new_chat("m4").await;
+    me.answers("This chat has no AI yet", "Expose MCP").await;
+    me.question().await;
+    me.call("kernel", json!({"type": "delete_agent", "id": "m4"}))
+        .await;
+    // nothing to wait for: it is still there once the delete is long over
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    me.is_exposed("another chat is in setup").await;
+    me.chat = "m2";
+    me.last = 0;
+    me.answers("m2 is already set up", "Go back").await;
+    me.goes("gone back").await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chat_is_set_up_and_changed_in_its_own_conversation() {
     let home = folder("home");
@@ -799,6 +949,39 @@ async fn a_chat_is_set_up_and_changed_in_its_own_conversation() {
     by_agent(&mut me).await;
     from_outside(&mut me).await;
     shared(&mut me).await;
+    over_mcp(&mut me).await;
+    one_mcp_for_all(&mut me).await;
+    other_ends(&mut me).await;
+
+    // A RESTART is no end: the MCP agent and its question stand. The chat deleted, it goes
+    me.new_chat("m5").await;
+    me.answers("This chat has no AI yet", "Expose MCP").await;
+    let q = me.question().await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
+    drop(k);
+    let k = booted(&dir).await;
+    me.k = Arc::clone(&k);
+    me.last = q.re - 1;
+    assert_eq!(me.question().await.re, q.re);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    me.is_exposed("after a restart").await;
+    me.call("kernel", json!({"type": "delete_agent", "id": "m5"}))
+        .await;
+    me.goes("its chat is deleted").await;
+
+    // one a stopped process left behind goes at the start
+    let name = json!({"type": "update_agent", "id": "setup", "mcp_setup_id": MCP});
+    let left = json!({"type": "create_agent", "parent_id": "setup", "id": MCP, "handler_module": "web_mcp.tools"});
+    for made in [name, left] {
+        let r = me.call("kernel", made).await;
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    me.is_exposed("left behind").await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
+    drop(k);
+    let k = booted(&dir).await;
+    me.k = Arc::clone(&k);
+    me.goes("left behind").await;
 
     stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     std::env::set_current_dir(std::env::temp_dir()).unwrap();

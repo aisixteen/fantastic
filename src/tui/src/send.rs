@@ -28,6 +28,9 @@ use crate::local::MCP;
 
 const PREFIX: &str = "$env:";
 
+/// The name this command connects under: always to the everyday leg, whatever a setup put up.
+pub(crate) const CLIENT: &str = "fantastic send";
+
 /// Entry point, called from `main` before any runtime exists.
 pub fn main(argv: &[String]) -> ! {
     let (statedir, raw) = match argv {
@@ -199,7 +202,7 @@ impl Session {
         };
         s.write(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                "params": {"protocolVersion": "2025-11-25", "capabilities": {},
-                          "clientInfo": {"name": "fantastic send", "version": env!("CARGO_PKG_VERSION")}}}))
+                          "clientInfo": {"name": CLIENT, "version": env!("CARGO_PKG_VERSION")}}}))
             .await?;
         s.write(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
             .await?;

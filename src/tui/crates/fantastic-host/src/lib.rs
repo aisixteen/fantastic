@@ -53,6 +53,8 @@ pub mod find {
     pub const LEG: &str = "web_ws.tools";
     /// A web host's coding-CLI connection.
     pub const MCP_LEG: &str = "web_mcp.tools";
+    /// The field of a setup backend that names the MCP agent it put up.
+    pub const MCP_SETUP: &str = "mcp_setup_id";
     /// An exec agent (a terminal, when it sits on a canvas).
     pub const EXEC: &str = "exec_bridge.tools";
 
@@ -119,7 +121,35 @@ pub mod find {
 
     /// The one agent of bundle `bundle`, or why there is none (or several).
     pub fn one(kernel: &Kernel, bundle: &str) -> Result<String, String> {
-        match by_bundle(kernel, bundle).as_slice() {
+        only(&by_bundle(kernel, bundle), bundle)
+    }
+
+    /// The coding CLI's own leg, there every day, or why there is none (or several): the one MCP
+    /// agent no setup put up ([`setup_leg`]).
+    pub fn mcp_leg(kernel: &Kernel) -> Result<String, String> {
+        let mut legs = by_bundle(kernel, MCP_LEG);
+        legs.retain(|id| !of_setup(kernel, id));
+        only(&legs, MCP_LEG)
+    }
+
+    /// The MCP agent a setup put up and what holds it, while it is there (#1479).
+    #[must_use]
+    pub fn setup_leg(kernel: &Kernel) -> Option<(String, String)> {
+        let mut legs = by_bundle(kernel, MCP_LEG).into_iter();
+        let leg = legs.find(|id| of_setup(kernel, id))?;
+        let of = parent_of(kernel, &leg)?;
+        Some((leg, of))
+    }
+
+    /// Whether MCP agent `id` is a setup's: the agent it stands under names it as that.
+    fn of_setup(kernel: &Kernel, id: &str) -> bool {
+        parent_of(kernel, id)
+            .and_then(|p| kernel.resolve_target(&p))
+            .is_some_and(|p| p.record().meta.get(MCP_SETUP).and_then(Value::as_str) == Some(id))
+    }
+
+    fn only(found: &[String], bundle: &str) -> Result<String, String> {
+        match found {
             [one] => Ok(one.clone()),
             [] => Err(crate::text("find.none", &[("bundle", bundle)])),
             many => {

@@ -4,8 +4,9 @@ The shipped tree, a real Chrome on the shipped canvas page, and a stub model ser
 
 First time:
 
-1. `lead` speaks first: it has no AI yet, and asks who sets it up, with two buttons.
+1. `lead` speaks first: it has no AI yet, and asks who sets it up, with three buttons.
 2. A message in the chat's own input changes nothing: the chat says where the answer goes, the question stays open.
+   Then "Expose MCP" (2a): one MCP agent is there and the chat shows the command that connects to it; the next answer takes it away.
 3. "I do it here", then provider, address (typed) and key: each is the next question.
 4. "Show its models" lists what the server itself names; `lead` still runs on none.
 5. The summary names what was picked. "Apply" makes the provider, sends the server one request, puts `lead` on it and says that the model answered.

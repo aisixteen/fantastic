@@ -13,6 +13,7 @@
 #![deny(missing_docs)]
 
 mod draft;
+pub mod mcp;
 mod read;
 mod script;
 
@@ -49,6 +50,8 @@ pub struct SetupRecord {
     pub credential_store_id: String,
     /// The address leg another AI agent does the setup through (a web_rest agent). Left out, that way is not offered.
     pub web_rest_id: Option<String>,
+    /// The MCP agent `fantastic mcp` connects to while a chat is set up through it. Empty, unless a person picked that way; it goes, and this with it, when the last such setup is over.
+    pub mcp_setup_id: Option<String>,
     /// The memory store agent that keeps this agent's settings.
     pub memory_store_id: String,
 }
@@ -96,6 +99,11 @@ impl Handler for SetupBackendBundle {
     ) -> Result<Reply, BundleError> {
         // the chat that asks is the one it sets up
         let chat = fantastic_kernel::current_origin().filter(|c| c != agent_id);
+        match (&call, &chat) {
+            (provider::Call::Boot(_), _) => mcp::booted(kernel, agent_id).await,
+            (provider::Call::Complete(_), Some(c)) => mcp::hear(kernel, agent_id, c),
+            _ => {}
+        }
         let script = Script {
             cfg: chat.map(|c| cfg_of(agent_id, &c, kernel)),
             kernel: Arc::clone(kernel),
@@ -114,7 +122,17 @@ impl Handler for SetupBackendBundle {
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+        mcp::stop(kernel, agent_id);
         verbs::on_delete(agent_id, kernel).await;
+        Ok(())
+    }
+
+    async fn on_shutdown(
+        &self,
+        agent_id: &AgentId,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
+        mcp::stop(kernel, agent_id);
         Ok(())
     }
 
@@ -142,24 +160,21 @@ fn cfg_of(agent_id: &AgentId, chat: &AgentId, kernel: &Kernel) -> Cfg {
     let web = rest
         .as_ref()
         .and_then(|r| kernel.resolve_target(r)?.parent_id.clone());
-    let program = std::env::current_exe()
-        .ok()
+    let exe = std::env::current_exe().ok();
+    let program = exe
+        .as_ref()
         .and_then(|p| Some(p.file_name()?.to_string_lossy().to_string()));
     let state = kernel.state_dir().map(|p| p.to_string_lossy().to_string());
-    let makes: Vec<String> = meta
-        .get("can")
-        .and_then(|c| {
-            c.get(agent_id.as_str())?
-                .get("create")?
-                .get("what")?
-                .as_object()
-        })
-        .into_iter()
-        .flat_map(|what| what.keys())
-        .map(|m| m.strip_suffix(".tools").unwrap_or(m).to_string())
-        .collect();
+    let makes = makes(agent_id, &meta);
     let there = providers(agent_id, chat, &makes, kernel);
+    let mcp = mcp::named(kernel, agent_id);
     Cfg {
+        exposes: created(agent_id, &meta).any(|m| m == mcp::BUNDLE)
+            && kernel.bundles.get(mcp::BUNDLE).is_some(),
+        up: mcp.as_ref().is_some_and(|id| kernel.exists(id)),
+        mcp,
+        shared: mcp::others(kernel, agent_id, Some(chat)),
+        exe: exe.map_or_else(String::new, |p| p.to_string_lossy().to_string()),
         makes,
         there,
         me: agent_id.as_str().to_string(),
@@ -170,6 +185,25 @@ fn cfg_of(agent_id: &AgentId, chat: &AgentId, kernel: &Kernel) -> Cfg {
         program: program.unwrap_or_default(),
         state: state.unwrap_or_default(),
     }
+}
+
+/// The bundles the record's `create` line on itself names.
+fn created<'a>(
+    me: &AgentId,
+    meta: &'a Map<String, Value>,
+) -> impl Iterator<Item = &'a String> + use<'a> {
+    meta.get("can")
+        .and_then(|c| c.get(me.as_str())?.get("create")?.get("what")?.as_object())
+        .into_iter()
+        .flat_map(Map::keys)
+}
+
+/// The names of the provider bundles it may make.
+fn makes(me: &AgentId, meta: &Map<String, Value>) -> Vec<String> {
+    created(me, meta)
+        .filter(|m| *m != mcp::BUNDLE)
+        .map(|m| script::bundle_name(m).to_string())
+        .collect()
 }
 
 /// The providers in the tree: every agent of a bundle in `makes` or of the script's own list,
@@ -215,7 +249,7 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut out = verbs::reflect_base(agent_id, kernel, MAN, window);
     out.insert("model".into(), json!(MODEL));
     let meta = helpers::agent_meta(agent_id, kernel);
-    for k in ["credential_store_id", "web_rest_id"] {
+    for k in ["credential_store_id", "web_rest_id", mcp::FIELD] {
         out.insert(k.to_string(), meta.get(k).cloned().unwrap_or(Value::Null));
     }
     Value::Object(out)

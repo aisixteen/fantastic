@@ -54,7 +54,7 @@ pub async fn check(h: &Host, done: Done<Result<(), String>>) {
 /// record names (`file_bridge_id`, [`fantastic_web_mcp::CONFIG_BRIDGE_FIELD`]), or why there
 /// is none.
 pub fn leg_and_bridge(h: &Host) -> Result<(String, String), String> {
-    let leg = fantastic_host::find::one(&h.kernel, fantastic_host::find::MCP_LEG)?;
+    let leg = fantastic_host::find::mcp_leg(&h.kernel)?;
     let field = fantastic_web_mcp::CONFIG_BRIDGE_FIELD;
     let bridge = h
         .kernel

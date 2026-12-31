@@ -443,3 +443,132 @@ fn a_provider_that_must_have_a_key_gets_a_command_and_no_key() {
         "{command}"
     );
 }
+
+/// A chat with no provider whose setup may be done over MCP.
+fn exposing(mcp: Option<&str>, shared: bool) -> Talk {
+    let mut t = Talk::new();
+    t.cfg.exposes = true;
+    t.cfg.exe = "/opt/fantastic".into();
+    t.cfg.mcp = mcp.map(String::from);
+    t.cfg.shared = shared;
+    t
+}
+
+/// The question who does it, answered with `with`.
+fn who(t: &mut Talk, with: &str) {
+    t.call("reflect", &bare());
+    let (text, options) = t.asks();
+    assert!(text.contains("Who does it?"), "{text}");
+    assert_eq!(options, ["Expose MCP", "I do it here"]);
+    t.answer(with);
+}
+
+/// `Expose MCP` (#1479): the record names the agent, then the one agent is made; the chat shows
+/// the command and stays on it until the provider is there.
+#[test]
+fn an_mcp_agent_is_put_up_for_the_setup() {
+    let mut t = exposing(None, false);
+    who(&mut t, "Expose MCP");
+    // an agent of that id is somebody's
+    t.call("reflect", &json!({"tree": ["setup", "lead", "setup_mcp"]}));
+    let name = t.call("update_agent", &json!({"id": "setup"}));
+    assert_eq!(
+        name,
+        json!({"type": "update_agent", "id": "setup", "mcp_setup_id": "setup_mcp_2"})
+    );
+    let made = t.call("create_agent", &json!({"id": "setup_mcp_2"}));
+    assert_eq!(
+        made,
+        json!({"type": "create_agent", "parent_id": "setup", "handler_module": "web_mcp.tools", "id": "setup_mcp_2"})
+    );
+    let q = t.question();
+    assert_eq!(q["options"], json!(["Check", "I do it here"]));
+    let help = t.text();
+    assert!(
+        help.contains("'/opt/fantastic' mcp --statedir '/work/.fantastic'"),
+        "{help}"
+    );
+
+    // checked too early: the same question, on the agent that is there
+    t.cfg.mcp = Some("setup_mcp_2".into());
+    let ids = json!({"tree": ["setup", "lead", "setup_mcp_2"]});
+    t.answer("Check");
+    t.call("reflect", &bare());
+    t.call("reflect", &ids);
+    let (text, _) = t.asks();
+    assert!(
+        text.starts_with("There is no agent \"lead_provider\" yet.\nAn MCP server"),
+        "{text}"
+    );
+
+    // it is no provider: never offered as one
+    assert!(!t.cfg.makes.iter().any(|m| m.contains("mcp")));
+}
+
+/// What could not be made is said, and the record names nothing.
+#[test]
+fn an_mcp_agent_that_is_refused_is_named_no_more() {
+    let mut t = exposing(None, false);
+    who(&mut t, "Expose MCP");
+    t.call("reflect", &json!({"tree": ["setup", "lead"]}));
+    t.call("update_agent", &json!({"id": "setup"}));
+    t.call(
+        "create_agent",
+        &json!({"error": "no line", "reason": "not_allowed"}),
+    );
+    let back = t.call("update_agent", &json!({"id": "setup"}));
+    assert_eq!(back["mcp_setup_id"], Value::Null);
+    let (text, _) = t.asks();
+    assert!(
+        text.starts_with("The MCP server could not be put up: no line\n"),
+        "{text}"
+    );
+}
+
+/// Two chats that pick it in one moment make one: the one that came second goes on with it.
+#[test]
+fn an_mcp_agent_made_in_the_same_moment_serves_both() {
+    let mut t = exposing(None, false);
+    who(&mut t, "Expose MCP");
+    t.call("reflect", &json!({"tree": ["setup", "lead"]}));
+    t.call("update_agent", &json!({"id": "setup"}));
+    (t.cfg.mcp, t.cfg.up) = (Some("setup_mcp".into()), true);
+    t.call(
+        "create_agent",
+        &json!({"error": "taken", "reason": "invalid_arg"}),
+    );
+    assert_eq!(t.asks().1, ["Check", "I do it here"]);
+}
+
+/// `I do it here`: the MCP agent goes; not while another chat is in setup, and nothing is done
+/// where there is none.
+#[test]
+fn doing_it_here_takes_the_mcp_agent_away() {
+    for (mcp, shared) in [
+        (Some("setup_mcp"), false),
+        (Some("setup_mcp"), true),
+        (None, false),
+    ] {
+        let mut t = exposing(mcp, shared);
+        who(&mut t, "I do it here");
+        if mcp.is_some() && !shared {
+            t.call("reflect", &json!({"tree": ["setup", "lead", "setup_mcp"]}));
+            let gone = t.call("delete_agent", &json!({"deleted": true}));
+            assert_eq!(gone["id"], "setup_mcp");
+            let empty = t.call("update_agent", &json!({"id": "setup"}));
+            assert_eq!(empty["mcp_setup_id"], Value::Null);
+        }
+        t.call("reflect", &bare());
+        t.call("reflect", &json!({"bundles": ["ollama_backend"]}));
+        assert_eq!(t.asks().0, "Which provider?");
+    }
+}
+
+/// Neither an address nor an MCP agent may be offered: the setup begins with the provider.
+#[test]
+fn nobody_else_can_do_it_without_a_way_in() {
+    let mut t = Talk::new();
+    t.call("reflect", &bare());
+    t.call("reflect", &json!({"bundles": ["ollama_backend"]}));
+    assert_eq!(t.asks().0, "Which provider?");
+}

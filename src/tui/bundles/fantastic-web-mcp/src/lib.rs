@@ -485,6 +485,7 @@ pub struct McpCore {
     kernel: Arc<Kernel>,
     leg: AgentId,
     server_version: String,
+    instructions: String,
 }
 
 /// A JSON-RPC reply, or nothing for a notification.
@@ -496,7 +497,15 @@ impl McpCore {
             kernel,
             leg,
             server_version: server_version.to_string(),
+            instructions: INSTRUCTIONS.to_string(),
         }
+    }
+
+    /// The same, telling a client `instructions` in `initialize` in place of [`INSTRUCTIONS`].
+    #[must_use]
+    pub fn telling(mut self, instructions: String) -> Self {
+        self.instructions = instructions;
+        self
     }
 
     /// One message in. A tool call answers its ACK; `on_task` receives the call's pid
@@ -545,7 +554,7 @@ impl McpCore {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": { "tools": { "listChanged": false } },
             "serverInfo": { "name": "fantastic", "version": self.server_version },
-            "instructions": INSTRUCTIONS,
+            "instructions": self.instructions,
         })
     }
 
