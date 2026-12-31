@@ -234,3 +234,18 @@ async fn a_resumed_chat_still_waits_for_the_newer_call() {
     rig.third(&["REPLY old_b", "REPLY new_c"]).await;
     assert!(settle(&rig.kernel).await);
 }
+
+/// The calls of a chat deleted meanwhile end without a trace of it.
+#[tokio::test]
+async fn a_deleted_chat_is_not_brought_back_by_its_calls() {
+    let rig = Rig::new("late_gone", ask("new_c")).await;
+    rig.late().await;
+    let gone = json!({"type": "delete_agent", "id": rig.chat.as_str()});
+    let item = Item::new(AgentId::from("kernel_state"), gone);
+    let r = fantastic_kernel::test_support::send_settled(&rig.kernel, vec![item]).await;
+    assert_eq!(r[0].result["deleted"], json!(true), "{:?}", r[0].result);
+    rig.gates.open("new_c");
+    assert!(settle(&rig.kernel).await);
+    assert!(crate::state::existing(&rig.kernel, &rig.chat).is_none());
+    assert_eq!(rig.script.passes_served(), 2);
+}

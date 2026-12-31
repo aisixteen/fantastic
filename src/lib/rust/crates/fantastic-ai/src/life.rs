@@ -421,7 +421,10 @@ impl Asked {
 impl Drop for Asked {
     fn drop(&mut self) {
         let Self(kernel, me, row) = self;
-        let state = state_for(kernel, me);
+        // an agent deleted meanwhile has none
+        let Some(state) = crate::state::existing(kernel, me) else {
+            return;
+        };
         let mine = {
             let mut life = state.life.lock().expect("life poisoned");
             life.asked.take_if(|r| r == row).is_some()
@@ -443,9 +446,10 @@ fn behind(life: &crate::state::Life, self_id: &AgentId) -> bool {
 }
 
 /// WAKE: start ONE pass over everything unread, when no pass runs and the agent is
-/// not paused, more than late replies is there ([`behind`]) and the kernel is not stopping (a stop takes in no new pass: what is unread
-/// stays stored, and the next start reads it, [`restore_unread`]). Its first step runs as a task of the agent's own (a `ps` row while it
-/// assembles); it ends when the request is sent.
+/// not paused, more than late replies is there ([`behind`]) and the kernel is not stopping
+/// (a stop takes in no new pass: what is unread stays stored, and the next start reads it,
+/// [`restore_unread`]). Its first step runs as a task of the agent's own (a `ps` row while
+/// it assembles); it ends when the request is sent.
 pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
     let state = state_for(kernel, self_id);
     let next = {
