@@ -2513,6 +2513,24 @@ test("the setup button and /setup call the chat's setup; a chat that names no se
   }
 });
 
+test("the chat's robot wears the skin its record names (ui.robot), and another once that changes", async () => {
+  const pg = page();
+  const st = store();
+  const rf = { id: "lead", display_name: "Lead", provider_id: "p", parent_id: "home" };
+  let changed;
+  const v = pg.mount(st.answer, () => ({ ...rf }), { watch: (_, fn) => ((changed = fn), () => {}) });
+  await drain();
+  const robot = pg.root.getElementById("robot");
+  assert.equal(robot.dataset.skin, "generic");
+  for (const [ui, skin] of [[{ robot: "lead" }, "lead"], [{}, "generic"], [{ robot: "worker" }, "worker"], [null, "generic"]]) {
+    rf.ui = ui;
+    changed({ type: "agent_updated", id: "lead" });
+    await drain();
+    assert.equal(robot.dataset.skin, skin);
+  }
+  v.unmount();
+});
+
 test("a message whose row is gone by the drawing (the chat was cleared meanwhile) does not stay in the queue", async () => {
   const pg = page();
   const st = store();

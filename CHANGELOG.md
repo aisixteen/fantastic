@@ -5,6 +5,10 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Canvas page (#1481): a living robot, the one of the app's icon, stands beside the composer of every AI chat. A chat's record picks its skin, `ui: {robot: lead}` (also `worker`, `scout`, `guard`, `scribe`); without it, the icon's own. A new installation's `lead` has the first. It shows what the chat does (idle, listening, reading, thinking, writing, using tools, waiting, asking you, trying again, failed, done, asleep) and goes from one to the next from where it is.
+  - It is drawn by the page itself, in the colours of the page's skin; all robots of a page share one WebGL context. Its state is also its label for a screen reader.
+  - It draws only while it moves: at rest in short bursts, asleep, out of sight or in a page in the background not at all. With "reduce motion" set in the system there is one still picture of each state. A browser with no WebGL 2 shows no robot.
+  - Robots have skins (`@fantastic/robot/skins.js`: generic, lead, worker, scout, guard, scribe); every chat has the generic one for now.
 - A picture in the first message of a chat reaches a model that sees pictures. On a busy
   machine the message could go out before the chat had noted what its model can do.
 - Your own AI agent can set a chat up over MCP (#1479): the first question of a setup has one more answer, `Expose MCP`. It puts up one MCP agent, named in the new record field `mcp_setup_id` of the setup backend, and shows the command to connect (`fantastic mcp`, as before). That agent tells its client what this installation is, which agents there are and how to set up the chat; it may look at every agent and make the provider, and holds nothing on a key. It is off by default and goes, with its clients, when the last setup that uses it is over. An installation made before this gets the answer once the setup backend's own `create` line names `web_mcp.tools`, as the new blueprint's does.

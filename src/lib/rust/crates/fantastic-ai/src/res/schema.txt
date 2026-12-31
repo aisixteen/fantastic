@@ -145,6 +145,12 @@ Every stored row, in order, autofolded, with the provider's cache marks where th
 @@ record.ChatRecord.render_cache_bytes
 Bytes of RAM this chat keeps of its rows rendered for its model's call format; above it the least recently used rows go and are rendered again when needed.
 
+@@ record.ChatRecord.ui
+How its view on the page looks.
+
+@@ record.ChatRecord.ui.robot
+The skin of the robot in its view: `lead`, `worker`, `scout`, `guard` or `scribe`; left out, or a name the page does not know: the plain one.
+
 @@ record.ChatRecord.context_window
 Tokens the model sees per pass.
 

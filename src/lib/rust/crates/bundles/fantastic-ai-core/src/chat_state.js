@@ -38,7 +38,7 @@ export function cmNew(me) {
     cost: null, costRow: 0,
     // what the chat runs on, as its reflect says it ({backend, model, window}), and its newest answer's counts:
     // the request it was built from (`sent`) and the chat's sum (`used`); null while none is known
-    about: { backend: "", model: "", window: 0, setup: false }, sent: null, used: null, usedRow: 0,
+    about: { backend: "", model: "", window: 0, setup: false, robot: "" }, sent: null, used: null, usedRow: 0,
     following: true, scroll: 0, client: 0,
     draft: ""
   };

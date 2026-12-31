@@ -10,6 +10,7 @@
     "@fantastic/markdown/": "./bundles/markdown/",
     "@fantastic/skin/": "./bundles/skin/",
     "@fantastic/backgrounds/": "./bundles/backgrounds/",
+    "@fantastic/robot/": "./bundles/robot/",
     "@fantastic/file_head.mjs": "./shared/file_head.mjs"
   }
 }

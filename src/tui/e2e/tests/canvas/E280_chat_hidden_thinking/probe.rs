@@ -4,8 +4,8 @@
 //! Why whole product: every case drives the canvas page in a real browser over the packaged host
 //! and a stub model, and reads what it checks from the drawn DOM (each `case.rs` says what).
 //!
-//! The launch: one host on a fresh project, one stub model per case (Anthropic for E280 and E304,
-//! vLLM for E281, E298, E305, E307 and E350), and every case's chats with their providers seeded as records at once
+//! The launch: one host on a fresh project, one stub model per case (Anthropic for E280, E304 and E370,
+//! vLLM for E281, E298, E305, E307, E350 and E370's other chat), and every case's chats with their providers seeded as records at once
 //! (distinct ids: a chat's provider at a stub is a record no call makes). The cases are the
 //! `cases:` of its `test.yaml`, in that order, each under its own budget (its old
 //! `limits.seconds`), E307 last: it restarts the host. Each case is reset through calls, never by a restart: what the last case
@@ -21,6 +21,7 @@
 //! | E298 | a chat's embed cards for a terminal and a chat, live and after a socket drop; an agent the page may not view says one reason as a card and as a cell (#515) | chat_e298, other_e298; term_e298 made by a page `create`; sealed_e298, a store at the root |
 //! | E304 | each pass's cost and the head total; nothing for an unpriced chat (#970) | chat_e304, chat_e304u |
 //! | E305 | Markdown and math drawn in a message and in a file's preview (#1353), per run | chat_e305_wide, chat_e305_narrow, chat_e305_webkit; the file view md_e305 |
+//! | E370 | the chat's robot shows what the chat does and rests when it does nothing (#1481) | chat_e370, other_e370 |
 //! | E350 | an answer cut at the output limit with nothing dispatched: its words, then the error, also after a reload (#1320) | chat_e350 |
 //! | E307 | the files an answer names open from the chat, with a way back, also after a kernel restart (#1374), per run | chat_e307_wide, chat_e307_narrow, chat_e307_webkit; the file views its page makes |
 
@@ -38,6 +39,8 @@ mod e305;
 mod e307;
 #[path = "../E350_chat_cut_answer/case.rs"]
 mod e350;
+#[path = "../E370_living_robot/case.rs"]
+mod e370;
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
@@ -63,13 +66,14 @@ const CANVAS: &str = "canvas_root";
 /// The group's one launch state: the host with every case's chats seeded, a stub per case.
 const LAUNCH: &str = "chats";
 /// The cases of this group, each with its budget: its old `limits.seconds`.
-const CASES: [(&str, f64); 7] = [
+const CASES: [(&str, f64); 8] = [
     ("E280", 90.0),
     ("E281", 180.0),
     ("E298", 150.0),
     ("E304", 120.0),
     ("E305", 180.0),
     ("E350", 120.0),
+    ("E370", 240.0),
     ("E307", 240.0),
 ];
 
@@ -87,10 +91,12 @@ struct Stubs {
     e305: Mock,
     e307: Mock,
     e350: Mock,
+    e370: Mock,
+    e370_other: Mock,
 }
 
 impl Stubs {
-    fn all(&self) -> [(&'static str, &Mock); 7] {
+    fn all(&self) -> [(&'static str, &Mock); 9] {
         [
             ("E280", &self.e280),
             ("E281", &self.e281),
@@ -99,6 +105,8 @@ impl Stubs {
             ("E305", &self.e305),
             ("E307", &self.e307),
             ("E350", &self.e350),
+            ("E370", &self.e370),
+            ("E370-other", &self.e370_other),
         ]
     }
 }
@@ -128,6 +136,8 @@ async fn up(
         e305: e305::stub().await?,
         e307: e307::stub().await?,
         e350: Mock::vllm("stub").await?,
+        e370: Mock::anthropic("stub").await?,
+        e370_other: Mock::vllm("stub").await?,
     };
     rig.make_home()?;
     let seeds = [
@@ -138,6 +148,7 @@ async fn up(
         ("E305", e305::seeds(&stubs.e305)?),
         ("E307", e307::seeds(&stubs.e307)?),
         ("E350", e350::chats(&stubs.e350)),
+        ("E370", e370::chats(&stubs.e370, &stubs.e370_other)),
     ];
     let (mut cells, mut agents, mut own) = (Vec::new(), Vec::new(), BTreeMap::new());
     for (id, (c, a)) in seeds {
@@ -211,6 +222,7 @@ fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
             "E305" => e305::case(rig, &stubs.e305, r, info).await,
             "E307" => e307::case(rig, &stubs.e307, r, info).await,
             "E350" => e350::case(rig, &stubs.e350, r, info).await,
+            "E370" => e370::case(rig, &stubs.e370, &stubs.e370_other, r, info).await,
             other => Err(format!("{other}: no such case in this group").into()),
         }
     })

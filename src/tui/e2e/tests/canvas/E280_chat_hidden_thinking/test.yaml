@@ -1,10 +1,10 @@
 # WHAT to measure and HOW LONG to allow. Scripted: stub Anthropic and vLLM models (no key, no GPU).
 id: chat_hidden_thinking
 group: canvas
-title: "the chat view's cases on one host (#925): an empty thinking block shows as thinking, then words with no thought text (#973); a long unbroken string wraps and rows stay live after a remount (#1001, #994), the composer grows with its text and moves nothing else (#1365); embed cards of a terminal and a chat (#515); each pass's cost and the running total (#970); Markdown and math drawn in a message and in a file's preview (#1353); the files an answer names open from the chat, with a way back, also after a kernel restart (#1374); an answer cut at the output limit shows its words above the error, also after a reload (#1320)"
+title: "the chat view's cases on one host (#925): an empty thinking block shows as thinking, then words with no thought text (#973); a long unbroken string wraps and rows stay live after a remount (#1001, #994), the composer grows with its text and moves nothing else (#1365); embed cards of a terminal and a chat (#515); each pass's cost and the running total (#970); Markdown and math drawn in a message and in a file's preview (#1353); the files an answer names open from the chat, with a way back, also after a kernel restart (#1374); an answer cut at the output limit shows its words above the error, also after a reload (#1320); the chat's robot shows what the chat does and rests when it does nothing (#1481)"
 runner: probe.rs
 costs: free
 limits:
-  seconds: 1080   # the cases' budgets together (#925): E280 90, E281 180, E298 150, E304 120, E305 180, E350 120, E307 240
+  seconds: 1320   # the cases' budgets together (#925): E280 90, E281 180, E298 150, E304 120, E305 180, E350 120, E370 240, E307 240
 env: {}
-cases: [E280, E281, E298, E304, E305, E350, E307]   # E307 restarts the host: last
+cases: [E280, E281, E298, E304, E305, E350, E370, E307]   # E307 restarts the host: last

@@ -81,6 +81,9 @@ const STATE = [
   "bundles/preview/preview_model.js",
   "bundles/preview/header_model.js",
   "bundles/terminal_view/turns.js",
+  "bundles/robot/moods.js",
+  "bundles/robot/rig.js",
+  "bundles/robot/skins.js",
 ];
 
 /** The DOM binders of the canvas and the file tree, and their budget of decision points. */
