@@ -437,7 +437,7 @@ Public, on [the board](https://github.com/orgs/aisixteen/projects/1) and in
 
 AGPL-3.0-or-later ([`LICENSE`](LICENSE)). This repo, the Apple client and the relay
 (both in development) are one product family by
-Koreniuk Oleksandr (aisixteen, kvazis@gmail.com).
+Koreniuk Oleksandr ([aisixteen](https://github.com/aisixteen)).
 
 **Trademarks (AGPL §7):** **AISIXTEEN®** (U.S. Reg. No. 7,238,635; Int'l Reg. No.
 1720602) is a registered trademark of Koreniuk Oleksandr Vasylovych; "Aisixteen

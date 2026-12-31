@@ -6,7 +6,7 @@ authors:
   - family-names: Koreniuk
     given-names: Oleksandr
     alias: aisixteen
-    email: kvazis@gmail.com
+    website: "https://github.com/aisixteen"
 abstract: >-
   A medium that unifies humans and AIs into a single workspace: recursive Agent
   nodes with one primitive (send) and a universal discovery verb (reflect),
