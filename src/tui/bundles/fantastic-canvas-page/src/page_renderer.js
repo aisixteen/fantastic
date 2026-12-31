@@ -3,7 +3,8 @@
 //
 // The files are this agent's reflect. The canvases are the `canvases` of the canvas this view is shown on, read as the
 // page's own connection (`ctx.page.canvases`). They are read again when a canvas comes, goes or gets another name: each
-// listed canvas is followed, as only a canvas makes a canvas under it. The address is on the server this page came
+// listed canvas is followed, as only a canvas makes a canvas under it. The new name of a canvas is told to its parent, so
+// that of the main canvas shows at the next read. The address is on the server this page came
 // from: that one web host serves every agent of the kernel that has files.
 import { ReadingVM, el, empty, facts, head, mountView, pathText, reader, refusalOf, refused, section, stringsOf } from "@fantastic/client/agent_view.js";
 import { signal } from "@fantastic/client/vm.js";

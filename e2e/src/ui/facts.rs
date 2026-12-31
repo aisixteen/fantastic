@@ -76,7 +76,7 @@ impl<'p> Facts<'p> {
         for target in self.keys("right").await? {
             let lines = self
                 .right(&target)
-                .eval("(e) => [...e.querySelectorAll('.av-line')].map((l) => [...l.children].map((c) => c.textContent))")
+                .eval("(e) => [...e.querySelectorAll('.av-line')].map((l) => [l.firstElementChild, ...l.lastElementChild.children].map((c) => c.textContent))")
                 .await?;
             said.push(serde_json::json!([target, lines]));
         }

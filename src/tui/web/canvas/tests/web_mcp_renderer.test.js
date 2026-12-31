@@ -55,7 +55,7 @@ test("the view: filled, and it follows the record and its own agents", () =>
     assert.deepEqual(m.kernel.sent("cli", "reflect"), [{ type: "reflect", detail: "full" }]);
     assert.equal(says(body, "fact:protocol"), "MCP 2025-11-25");
     assert.equal(says(body, "config:.mcp.json"), ".mcp.json in the folder of its agent cfg");
-    assert.equal(says(body, "pill:config"), "Config ready");
+    assert.equal(says(body, "pill:config"), undefined, "no reflect says that it was written");
     assert.equal(says(body, "section-count"), "2");
     assert.equal(says(body, "right:board"), "may createfile_bridge.tools");
 
@@ -92,7 +92,7 @@ test("no config, a config that is not right, no right and a refused reading each
     m.page.reconnect();
     await flush();
     assert.equal(says(body, "pill:config"), "Config not written");
-    assert.equal(says(body, "view-refused"), "The config file could not be made right.the file is no object");
+    assert.equal(says(body, "view-refused"), "The config file could not be written.the file is no object");
     m.now.reflect = { error: "unknown agent" };
     m.page.reconnect();
     await flush();

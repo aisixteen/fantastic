@@ -72,9 +72,11 @@ test("the agent list of the tree tells of what changes further down; another lis
   const vm = new KernelVM(m.ctx);
   await vm.start();
   assert.equal(m.kernel.watching("list"), 1);
+  await flush();
+  assert.equal(reads(m), 2, "what changed before the list was followed is read");
   m.kernel.emit("list", { type: "status_changed" });
   await flush();
-  assert.equal(reads(m), 1, "only a change of the tree reads again");
+  assert.equal(reads(m), 2, "only a change of the tree reads again");
   m.now.reflect = rootOf([STORE, agent("side", "sidebar.tools", [agent("list2", "agents.tools", [agent("deep", "web.tools")])])]);
   m.kernel.emit("list", { type: "tree_changed" });
   await flush();

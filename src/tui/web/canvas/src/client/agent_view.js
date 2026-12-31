@@ -197,7 +197,7 @@ export const section = ({ key, title, count = null }, ...kids) =>
 /** The rights of `rightsOf`, by agent. */
 export function rights(list) {
   if (list.length === 0) return empty("It holds no right on another agent.");
-  const line = (word, names) => (names.length === 0 ? null : el("div", { class: "av-line" }, el("span", { class: "av-word" }, word), names.map((n) => el("span", { class: "av-pill" }, n))));
+  const line = (word, names) => (names.length === 0 ? null : el("div", { class: "av-line" }, el("span", { class: "av-word" }, word), el("span", { class: "av-names" }, names.map((n) => el("span", { class: "av-pill" }, n)))));
   return el("dl", { class: "av-card av-facts" }, list.map((r) => el("div", { class: "av-fact" }, el("dt", { class: "mono" }, r.target), el("dd", { part: `right:${r.target}` }, line("may call", r.call), line("may set", r.update), line("may create", r.create)))));
 }
 
@@ -272,8 +272,10 @@ const CSS = `
 .av h3{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:600;color:var(--fc-color-text-muted)}
 .av-count{padding:0 7px;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);font-size:11px;line-height:18px;font-variant-numeric:tabular-nums}
 .av-pills,.av-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.av-line{flex-wrap:nowrap;align-items:flex-start}
 .av-line+.av-line{margin-top:6px}
-.av-word{min-width:62px;color:var(--fc-color-text-muted);font:12px/1.5 var(--fc-font-family-sans)}
+.av-names{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.av-word{flex:none;min-width:62px;padding-top:2px;color:var(--fc-color-text-muted);font:12px/1.5 var(--fc-font-family-sans)}
 .av-pill{max-width:100%;padding:1px 10px;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-primary);font:12px/20px var(--fc-font-family-mono);overflow-wrap:anywhere}
 .av-pill.ok,.av-pill.warn,.av-pill.error{font-family:var(--fc-font-family-sans);font-weight:600}
 .av-pill.ok::before,.av-pill.warn::before,.av-pill.error::before{content:"";display:inline-block;width:7px;height:7px;margin-right:7px;border-radius:50%;background:currentColor;vertical-align:1px}

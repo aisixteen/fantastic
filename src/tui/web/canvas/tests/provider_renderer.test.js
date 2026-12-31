@@ -29,12 +29,13 @@ test("a provider that is configured: its address, its models, the key's store an
 });
 
 test("what is missing: the fields this backend needs and the record does not name", () => {
-  assert.deepEqual(providerShape(NOTHING, API).missing, ["endpoint", "model"]);
-  assert.deepEqual(providerShape(NOTHING, [...API, "credentials"]).missing, ["endpoint", "model", "credentials"]);
+  assert.deepEqual(providerShape(NOTHING, API).missing, ["endpoint"]);
+  assert.deepEqual(providerShape(NOTHING, [...API, "credentials"]).missing, ["endpoint", "credentials"]);
   assert.deepEqual(providerShape({ ...REFLECT, credentials: { store: "keys" } }, ["credentials"]).missing, ["credentials"], "a store with no ref names no key");
   assert.deepEqual(providerShape({ ...NOTHING, endpoint: " " }, SERVER).missing, ["endpoint"]);
-  assert.deepEqual(providerShape({ ...NOTHING, command: [" "], tokenizer: null }, ENGINE).missing, ENGINE);
-  assert.deepEqual(providerShape({ ...REFLECT, model: null }, API).missing, [], "a listed or default model serves a request");
+  assert.deepEqual(providerShape({ ...NOTHING, command: [" "], tokenizer: null }, ENGINE).missing, ["command", "tokenizer"]);
+  assert.deepEqual(providerShape({ ...REFLECT, model: null }, API).missing, []);
+  assert.deepEqual(providerShape({ ...NOTHING, endpoint: "http://h" }, API).missing, [], "a chat names its own model");
 });
 
 test("a local engine: its command as it is typed, its tokenizer, and no key", () => {
@@ -79,8 +80,8 @@ test("the view: empty, each missing thing is named; a server that names its own 
   withDom(async () => {
     const v = await open([...API, "credentials"], NOTHING);
     assert.equal(v.says("pill:state"), "Not configured");
-    assert.deepEqual(Object.keys(v.body.parts).filter((p) => p.startsWith("fact:missing:")), ["fact:missing:endpoint", "fact:missing:model", "fact:missing:credentials"]);
-    assert.equal(v.says("section:models"), undefined, "no model is said once");
+    assert.deepEqual(Object.keys(v.body.parts).filter((p) => p.startsWith("fact:missing:")), ["fact:missing:endpoint", "fact:missing:credentials"]);
+    assert.deepEqual([v.says("fact:missing:endpoint").startsWith("Not set. "), v.says("view-empty")], [true, "No model of its own: each chat names one."]);
     const s = await open(SERVER, { ...NOTHING, endpoint: "http://h" });
     assert.deepEqual([s.says("pill:state"), s.says("fact:key"), s.says("view-empty")], ["Configured", "none is named", "Its server names the model at the first request."]);
   }));

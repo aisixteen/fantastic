@@ -34,14 +34,12 @@ const EVENTS = ["agent_created", "agent_updated", "agent_deleted"];
 
 const file = (f) => el("div", { part: `config:${f.path}` }, el("span", { class: "mono" }, f.path), el("span", { class: "av-sub" }, ` in the folder of its agent ${f.by}`));
 
-const pill = (s) => {
-  if (s.broken !== "") return [{ key: "config", text: "Config not written", tone: "error" }];
-  return s.files.length === 0 ? [] : [{ key: "config", text: "Config ready", tone: "ok" }];
-};
+/** The leg tells a config it could not write, not one that it wrote: only the first is said. */
+const pill = (s) => (s.broken === "" ? [] : [{ key: "config", text: "Config not written", tone: "error" }]);
 
 export const draw = (s) => [
   head({ title: "Coding CLI", sub: "A coding CLI calls the agents as this agent, with the rights below.", pills: pill(s) }),
-  s.broken === "" ? null : refused("The config file could not be made right.", s.broken),
+  s.broken === "" ? null : refused("The config file could not be written.", s.broken),
   facts([
     { key: "protocol", label: "Protocol", value: s.protocol === "" ? "MCP" : `MCP ${s.protocol}` },
     { key: "config", label: "Config file", value: s.files.length === 0 ? "None of its own" : s.files.map(file), plain: true },

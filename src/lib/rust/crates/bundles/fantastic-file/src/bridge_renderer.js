@@ -96,6 +96,8 @@ export class BridgeVM extends ReadingVM {
   folder = computed(() => folderOf("", this.lists.value, this.open.value, this.most.value));
   /** the folders followed: what reads each */
   #held = new Map();
+  /** the last `watch_path` of each: an `unwatch_path` waits for its answer, or it could come first and undo nothing */
+  #asked = new Map();
   /** the folder and the allowed paths the listings are of */
   #of = "";
 
@@ -106,7 +108,7 @@ export class BridgeVM extends ReadingVM {
   start() {
     this.own(this.agent.on((ev) => this.heard(ev)));
     this.own(() => this.#letGo());
-    if (typeof this.page.onReconnect === "function") this.own(this.page.onReconnect(() => this.#follow()));
+    if (typeof this.page.onReconnect === "function") this.own(this.page.onReconnect(() => this.#back()));
     return super.start();
   }
 
@@ -134,6 +136,14 @@ export class BridgeVM extends ReadingVM {
     for (const p of again) void this.#held.get(p).read();
     // another `root` or `allow` is told as changes of the entries
     if (again.length > 0) void this.read();
+  }
+
+  /** A press on entry `path`: a folder opens or closes, a file opens on the page. What it is, is asked of the listing
+   *  now: the same name may have been the other when its row was first drawn. */
+  press(path) {
+    const f = this.lists.peek()[parentOf(path)]?.entries.find((e) => join(parentOf(path), e["name"]) === path);
+    if (f?.["type"] === "dir") this.toggle(path);
+    else if (f !== undefined) this.openFile(path);
   }
 
   /** Open folder `path` in place, or close it with what is open in it. */
@@ -177,16 +187,29 @@ export class BridgeVM extends ReadingVM {
   /** Followed first, then listed: what comes in between is in the listing. */
   #watch(path) {
     const list = this.#held.get(path);
-    return this.#call({ type: "watch_path", path: wire(path) }).then(() => (this.disposed ? undefined : list.anew()));
+    const on = this.#call({ type: "watch_path", path: wire(path) });
+    this.#asked.set(path, on);
+    return on.then(() => (this.disposed ? undefined : list.anew()));
   }
 
   #follow() {
     for (const p of this.#held.keys()) void this.#watch(p);
   }
 
+  /** The page's socket is back: the folders are followed again, and a place it did not hear of is asked again. */
+  #back() {
+    this.#follow();
+    const root = this.shown.peek()?.root;
+    if (this.place.peek() === null && root !== undefined) void this.#findPlace(root);
+  }
+
   #drop(path) {
     this.#held.delete(path);
-    if (this.agent.gone?.() !== true) void this.#call({ type: "unwatch_path", path: wire(path) });
+    const on = this.#asked.get(path);
+    this.#asked.delete(path);
+    void Promise.resolve(on).then(() => {
+      if (!this.#held.has(path) && this.agent.gone?.() !== true) void this.#call({ type: "unwatch_path", path: wire(path) });
+    });
   }
 
   #letGo() {
@@ -218,9 +241,9 @@ function glyph(path, cls) {
 function entry(row, vm, opens) {
   const inside = [row.dir ? glyph(TWISTY, "tw") : el("span", { class: "tw" }), glyph(row.dir ? FOLDER : FILE, "gl"), el("span", { class: "nm" }, row.name), row.size === "" ? null : el("span", { class: "sz", part: "entry-size" }, row.size)];
   const part = `entry:${row.path}`;
-  if (row.dir) return el("button", { class: "ent", type: "button", part, "aria-expanded": String(row.open), onclick: () => vm.toggle(row.path) }, inside);
-  if (opens) return el("button", { class: "ent", type: "button", part, title: `Open ${row.name}`, onclick: () => vm.openFile(row.path) }, inside);
-  return el("div", { class: "ent", part }, inside);
+  if (row.dir) return el("button", { class: "ent", type: "button", part, title: row.name, "aria-expanded": String(row.open), onclick: () => vm.press(row.path) }, inside);
+  if (opens) return el("button", { class: "ent", type: "button", part, title: `Open ${row.name}`, onclick: () => vm.press(row.path) }, inside);
+  return el("div", { class: "ent", part, title: row.name }, inside);
 }
 
 function folder(f, vm, opens) {
@@ -248,7 +271,7 @@ export function draw(s, vm) {
   };
   const known = s.broken === "" && s.count > 0 && f !== null && f.why === "";
   return [
-    head({ title: s.name, pills: [s.readonly ? { key: "access", text: "Read only", tone: "warn" } : { key: "access", text: "Read and write", tone: "ok" }] }),
+    head({ title: s.name, pills: [{ key: "access", text: s.readonly ? "Read only" : "Read and write" }] }),
     facts([
       { key: "root", label: "Folder", value: pathText(s.root) },
       { key: "allow", label: "Allowed", value: allowed(s) },

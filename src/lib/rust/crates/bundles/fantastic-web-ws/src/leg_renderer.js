@@ -32,7 +32,7 @@ export async function readLeg(agent) {
 // end pure
 
 export const draw = (s) => [
-  head({ title: "Open pages", sub: "Every page that is open here calls the agents as this agent, with the rights below." }),
+  head({ title: "Page connection", sub: "Every page that is open here calls the agents as this agent, with the rights below." }),
   facts([
     { key: "address", label: "Address", value: s.path === "" ? `Not known: ${s.why}` : pathText(s.path), plain: s.path === "" },
     ...(s.path === "" ? [] : [{ key: "serves", label: "Serves", value: s.any ? "The page of any agent, by its id" : "Pages at this address only", plain: true }]),

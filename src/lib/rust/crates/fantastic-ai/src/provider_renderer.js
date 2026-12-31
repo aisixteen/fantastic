@@ -2,11 +2,10 @@
 // local engine), its models, the key it names (the store and the ref, never the key), its settings, and what is missing
 // for a request.
 //
-// All of it is the agent's reflect. The backend's crate puts its own mount after this text (`fantastic_ai::provider_renderer`):
-//
-//   export const mount = mountWith(["endpoint", "model"]);   // the record fields no request goes out without
-//
-// A backend that is not told `model` reads it from its server. The view has no control: it shows, and follows the record.
+// All of it is the agent's reflect. The record fields a backend works with stand in the mount at the end, put there by
+// its crate (`fantastic_ai::provider_renderer`). A backend that does not name `model` there reads it from its server; no
+// event tells that it did, so the name shows at the next read. No event tells the end of a request either, so the view
+// does not say that one runs. The view has no control: it shows, and follows the record.
 import { ReadingVM, dictOf, el, empty, facts, head, mountView, pathText, section, stringsOf } from "@fantastic/client/agent_view.js";
 
 export const PARTS = ["model:", "model-images"];
@@ -18,7 +17,6 @@ const NEEDED = {
   endpoint: ["Endpoint", "The address its requests go to."],
   command: ["Command", "The program of the engine, and its arguments."],
   tokenizer: ["Tokenizer", "The tokenizer.json of the engine."],
-  model: ["Model", "None is known here. A chat may name its own."],
   credentials: ["Key", "The credential store and the ref its key is read from."],
 };
 
@@ -36,10 +34,10 @@ const SETTINGS = [
   ["effort", "Effort", plain],
   ["server_dialect", "Server", plain],
   ["kv.slots", "Conversations", count("at once")],
-  ["kv.overflow", "When full", plain],
+  ["kv.overflow", "When all are in use", plain],
   ["kv.ttl", "Kept idle for", count("s")],
-  ["connect_timeout", "To connect", count("s")],
-  ["read_timeout", "To answer", count("s")],
+  ["connect_timeout", "Connect limit", count("s")],
+  ["read_timeout", "Answer limit", count("s")],
   ["memory_store_id", "Memory store", plain],
 ];
 const at = (r, path) => path.split(".").reduce((v, k) => dictOf(v)[k], r);
@@ -60,7 +58,7 @@ export function providerShape(r, needs) {
   const key = text(c["store"]) !== "" && text(c["ref"]) !== "" ? { store: text(c["store"]), ref: text(c["ref"]) } : null;
   // the models it lists, its own and its default
   const models = Object.entries(dictOf(r["capabilities"])).map(([name, can]) => ({ name, images: dictOf(can)["images"] === true }));
-  const has = { endpoint: endpoint !== "", command: text(stringsOf(r["command"])[0]) !== "", tokenizer: tokenizer !== "", model: model !== "" || models.length > 0, credentials: key !== null };
+  const has = { endpoint: endpoint !== "", command: text(stringsOf(r["command"])[0]) !== "", tokenizer: tokenizer !== "", credentials: key !== null };
   return {
     endpoint,
     command,
@@ -72,7 +70,8 @@ export function providerShape(r, needs) {
     keyed: !needs.includes("command"),
     // its server names the model when the record does not
     served: !needs.includes("model"),
-    missing: needs.filter((n) => !has[n]),
+    // (a request takes the model its chat names, so none here is no fault)
+    missing: needs.filter((n) => has[n] === false),
     settings: SETTINGS.map(([path, label, say]) => ({ key: path, label, value: say(at(r, path)) })).filter((s) => s.value !== ""),
   };
 }
@@ -87,16 +86,13 @@ export function draw(s) {
     s.endpoint === "" ? null : { key: "endpoint", label: "Endpoint", value: pathText(s.endpoint) },
     s.command === "" ? null : { key: "command", label: "Command", value: pathText(s.command) },
     s.tokenizer === "" ? null : { key: "tokenizer", label: "Tokenizer", value: pathText(s.tokenizer) },
-    !s.keyed || s.missing.includes("credentials") ? null : s.key === null ? { key: "key", label: "Key", value: "none is named", plain: true } : { key: "key", label: "Key", value: `${s.key.ref} in ${s.key.store}` },
+    !s.keyed || s.missing.includes("credentials") ? null : s.key === null ? { key: "key", label: "Key", value: "none is named", plain: true } : { key: "key", label: "Key", value: [el("span", { class: "mono" }, s.key.ref), " in ", el("span", { class: "mono" }, s.key.store)], plain: true },
   ].filter((f) => f !== null);
   return [
     head({ title: s.model === "" ? "No model of its own" : s.model, pills: [ready ? { key: "state", text: "Configured", tone: "ok" } : { key: "state", text: "Not configured", tone: "warn" }] }),
-    ready ? null : section({ key: "missing", title: "Missing", count: s.missing.length }, facts(s.missing.map((n) => ({ key: `missing:${n}`, label: NEEDED[n][0], value: NEEDED[n][1], plain: true })))),
+    ready ? null : section({ key: "missing", title: "Missing", count: s.missing.length }, facts(s.missing.map((n) => ({ key: `missing:${n}`, label: NEEDED[n][0], value: `Not set. ${NEEDED[n][1]}`, plain: true })))),
     where.length === 0 ? null : facts(where),
-    // with no model at all, and none its server names, it stands under what is missing
-    s.models.length === 0 && !s.served
-      ? null
-      : section({ key: "models", title: "Models", count: s.models.length }, s.models.length > 0 ? el("ul", { class: "av-card mods" }, s.models.map(modelRow)) : empty("Its server names the model at the first request.")),
+    section({ key: "models", title: "Models", count: s.models.length }, s.models.length > 0 ? el("ul", { class: "av-card mods" }, s.models.map(modelRow)) : empty(s.served ? "Its server names the model at the first request." : "No model of its own: each chat names one.")),
     s.settings.length === 0 ? null : section({ key: "settings", title: "Settings" }, facts(s.settings)),
   ];
 }
@@ -109,7 +105,9 @@ const CSS = `
 .mods .av-pill{font-family:var(--fc-font-family-sans)}
 `;
 
-/** The mount of a backend: `needs`, the record fields no request goes out without. A new default model is told by the
+/** The mount of a backend: `needs`, the record fields it works with. A new default model is told by the
  *  call that sets it, all else by the record. */
 export const mountWith = (needs) => (ctx) =>
   mountView(ctx, new ReadingVM(ctx, { shape: (r) => providerShape(r, needs), args: { tree: "none" }, events: ["set_default_model"] }), draw, CSS);
+
+export const mount = mountWith([/* needs */]);

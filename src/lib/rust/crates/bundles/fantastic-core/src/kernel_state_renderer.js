@@ -80,6 +80,8 @@ export class KernelVM extends ReadingVM {
     this.#off = id === "" || typeof this.page.watch !== "function" ? null : this.page.watch(id, (ev) => {
       if (ev?.type === "tree_changed") void this.read();
     });
+    // what changed before it was followed is in the next reading
+    if (this.#off !== null) void this.read();
   }
 }
 
@@ -89,7 +91,7 @@ export function rowsOf(s) {
   return [
     { key: "id", label: "Id", value: s.id === s.name ? "" : s.id },
     { key: "work", label: "Work folder", value: s.work },
-    { key: "store", label: "Store", value: s.store },
+    { key: "store", label: "Calls kept by", value: s.store },
     { key: "keeper", label: "Records kept by", value: s.ram ? "nobody: they are in memory only" : s.keeper, plain: s.ram },
     { key: "folder", label: "Records kept in", value: own ? "the state folder" : s.folder, plain: own },
   ].filter((f) => f.value !== "");

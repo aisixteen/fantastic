@@ -83,9 +83,34 @@ test("the folder is followed, then listed; a folder opens in place, is followed 
   assert.deepEqual(paths(kernel, "watch_path"), [".", "docs", "docs/deep"]);
   vm.toggle("docs");
   assert.equal(vm.folder.value.rows[0].inside, null);
+  await flush();
   assert.deepEqual(paths(kernel, "unwatch_path"), ["docs", "docs/deep"]);
   vm.dispose();
+  await flush();
   assert.deepEqual(paths(kernel, "unwatch_path"), ["docs", "docs/deep", "."]);
+});
+
+test("a folder opened and shut at once: its watch is answered before it is let go; opened again, it stays", async () => {
+  const m = make();
+  const asked = [];
+  m.ctx.agent = { ...m.ctx.agent, call: (p) => (p.type === "watch_path" && p.path === "docs" ? (m.kernel.call("fb", p), new Promise((ok) => asked.push(ok))) : m.kernel.call("fb", p)) };
+  const vm = new BridgeVM(m.ctx);
+  void vm.start();
+  await flush();
+  vm.toggle("docs");
+  vm.toggle("docs");
+  await flush();
+  assert.deepEqual(paths(m.kernel, "unwatch_path"), []);
+  asked[0]({});
+  await flush();
+  assert.deepEqual(paths(m.kernel, "unwatch_path"), ["docs"]);
+  vm.toggle("docs");
+  vm.toggle("docs");
+  vm.toggle("docs");
+  for (const ok of asked) ok({});
+  await flush();
+  assert.deepEqual(paths(m.kernel, "unwatch_path"), ["docs"], "the open folder is not let go");
+  vm.dispose();
 });
 
 test("a change on disk is listed again; a watch another page let go is asked for again", async () => {
@@ -131,6 +156,23 @@ test("the page's socket came back: the folders are followed and listed again", a
   assert.equal(kernel.watching("fb") + kernel.watching("p") + page.listening(), 0);
 });
 
+test("the page's place of the folder was not heard: it is asked again when the socket is back", async () => {
+  const m = make();
+  const answers = [null, { path: "served", dir: true }];
+  m.page.stat = async () => [answers.shift()];
+  const vm = new BridgeVM(m.ctx);
+  void vm.start();
+  await flush();
+  assert.equal(vm.place.value, null);
+  m.page.reconnect();
+  await flush();
+  assert.equal(vm.place.value, "served");
+  m.page.reconnect();
+  await flush();
+  assert.equal(vm.place.value, "served", "known: not asked again");
+  vm.dispose();
+});
+
 test("a deleted agent is asked nothing more", async () => {
   const m = make();
   m.ctx.agent.gone = () => true;
@@ -167,6 +209,23 @@ test("the view: the facts and the entries; a folder's button opens it, a file's 
     assert.deepEqual(m.opened, [{ path: "served/docs/x.md" }]);
     unmount();
     assert.equal(body.childNodes.length, 0);
+  }));
+
+test("a file that became a folder of the same name: a press opens the folder in place", () =>
+  withDom(async () => {
+    const m = make();
+    const { body } = await open(m);
+    body.parts["entry:a.txt"].click();
+    assert.deepEqual(m.opened, [{ path: "served/a.txt" }]);
+    m.now.files["."] = [{ name: "a.txt", type: "dir" }];
+    m.now.files["a.txt"] = [{ name: "in.md", type: "file", size: 1 }];
+    m.kernel.emit("fb", { type: "changed", path: "a.txt" });
+    await flush();
+    body.parts["entry:a.txt"].click();
+    await flush();
+    assert.equal(m.opened.length, 1);
+    assert.ok(body.parts["entry:a.txt/in.md"]);
+    assert.equal(body.parts["entry:a.txt"].getAttribute("title"), "a.txt", "a cut name is whole in its title");
   }));
 
 test("a folder the page's own files do not hold: its files are no buttons", () =>

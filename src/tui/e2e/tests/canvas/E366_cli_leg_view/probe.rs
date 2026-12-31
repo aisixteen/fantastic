@@ -61,15 +61,22 @@ async fn set(rig: &Rig, can: Value) -> Result<Option<Value>> {
     Ok(r.get("error").cloned())
 }
 
-/// The config file written as `text`, the leg booted, its lines set to `can`: the view's pill comes to say `pill`.
-async fn booted(rig: &Rig, ui: &Ui<'_>, text: &str, can: Value, pill: &str) -> Result<Value> {
+/// The config file written as `text`, the leg booted, its lines set to `can`: the view's pill comes to say `pill` (none: it
+/// goes).
+async fn booted(
+    rig: &Rig,
+    ui: &Ui<'_>,
+    text: &str,
+    can: Value,
+    pill: Option<&str>,
+) -> Result<Value> {
     std::fs::write(config(rig), text)?;
     let boot = rig.cell_call(LEG, json!({"type": "boot"})).await?;
     let refused = set(rig, can).await?;
     let view = ui.facts(LEG);
     let ok = ui
         .until(10.0, || async {
-            Ok(view.pill("config").text().await?.as_deref() == Some(pill))
+            Ok(view.pill("config").text().await?.as_deref() == pill)
         })
         .await?;
     let why = rig.cell_call(LEG, json!({"type": "reflect"})).await?["mcp_config_error"].clone();
@@ -92,7 +99,7 @@ async fn view(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
     let pill = ui.facts(LEG).pill("config").text().await?;
     r.set(
         "1 the protocol, the config file and the rights are what the agent answers",
-        ok && first["view"]["count"] == json!("2") && pill.as_deref() == Some("Config ready"),
+        ok && first["view"]["count"] == json!("2") && pill.is_none(),
     );
     info.insert("first".into(), first);
     let small = sized(rig, &ui, LEG, SMALL).await?;
@@ -112,11 +119,11 @@ async fn view(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
         &ui,
         "[]\n",
         json!({"files": {"call": ["list"]}, "skin": {"update": ["skin"]}}),
-        "Config not written",
+        Some("Config not written"),
     )
     .await?;
     pictures(rig, pg, &ui, LEG, "web-mcp-refused").await?;
-    let right = booted(rig, &ui, &written, lines, "Config ready").await?;
+    let right = booted(rig, &ui, &written, lines, None).await?;
     r.set(
         "3 a config the leg could not write is said in its words, and that it is right again",
         broken["ok"] == json!(true) && broken["agent"].is_string() && right["ok"] == json!(true),

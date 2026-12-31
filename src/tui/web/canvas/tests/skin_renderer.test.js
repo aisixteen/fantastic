@@ -84,6 +84,20 @@ test("a refused pick is said and changes nothing; it is past with the next pick,
   assert.equal(vm.failed.value, null);
 });
 
+test("a press back to the pick that was there, while another is on its way, is written too", async () => {
+  const { kernel, ctx } = make("dark");
+  const vm = new SkinViewVM(ctx);
+  await vm.start();
+  void vm.pick("day");
+  void vm.pick("dark");
+  await flush();
+  assert.deepEqual(picks(kernel).map((p) => p.skin), ["day", "dark"]);
+  assert.equal(vm.shown.value.picked, "dark", "the last press is the one that stays");
+  await vm.pick("dark");
+  assert.equal(picks(kernel).length, 2);
+  vm.dispose();
+});
+
 test("only the last pick's refusal is said", async () => {
   const kernel = fakeKernel({ replies: { reflect: { skin: "dark", stock: STOCK } } });
   const vm = new SkinViewVM({ id: "skin", agent: fakeAgent(kernel, "skin"), page: fakePage(), reflect: {} });

@@ -2,7 +2,7 @@
 // use marked. A press picks one: its name goes into the agent's record, and the page, which follows the agent, wears it.
 //
 // The list and the pick are the agent's reflect. The colours of a skin are its own tokens, set as the same custom
-// properties on its sample only: nothing here writes a colour. What the page's own skin does with the reflect
+// properties on its sample only: nothing here writes a colour. The line around a sample is of the text it stands in. What the page's own skin does with the reflect
 // (`skin_vm.js`) is used, not repeated.
 import { el, empty, mountView, section } from "@fantastic/client/agent_view.js";
 import { PICK_CSS, PickVM, inUse, pickButton, pickHead } from "@fantastic/client/pick_view.js";
@@ -56,7 +56,7 @@ export function draw(s, vm) {
 }
 
 const CSS = `
-.sk{flex:none;display:block;width:84px;height:60px;padding:9px 9px 0;border-radius:var(--fc-radius-control);background:var(--fc-color-page-bg);box-shadow:inset 0 0 0 1px var(--fc-color-line-button);overflow:hidden}
+.sk{flex:none;display:block;width:84px;height:60px;padding:9px 9px 0;border-radius:var(--fc-radius-control);background:var(--fc-color-page-bg);box-shadow:inset 0 0 0 1px var(--fc-color-line-button);outline:1px solid color-mix(in srgb,currentColor 25%,transparent);overflow:hidden}
 .sk-cell{display:block;height:100%;padding:8px;border-radius:var(--fc-radius-control) var(--fc-radius-control) 0 0;background:linear-gradient(158deg,var(--fc-color-surface-cell-lit) 0,var(--fc-color-surface-cell) 100%);box-shadow:0 0 0 1px var(--fc-color-line-button)}
 .sk i{display:block;border-radius:var(--fc-radius-pill)}
 .sk-title{width:30px;height:4px;background:var(--fc-color-text-bright)}

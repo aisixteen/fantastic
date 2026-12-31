@@ -80,15 +80,11 @@
 pub const PROVIDER_RATATUI: &str = include_str!("provider_ratatui.json");
 
 /// THE PAGE'S VIEW every provider backend ships ([`fantastic_kernel::Handler::renderer`], #1461), with the backend's own
-/// mount after it: `needs` are the record fields no request of it goes out without, which the view names when they are
-/// missing.
+/// `needs` in its mount: the record fields it works with, which the view names when they are missing.
 #[must_use]
 pub fn provider_renderer(needs: &[&str]) -> String {
-    format!(
-        "{}\nexport const mount = mountWith({});\n",
-        include_str!("provider_renderer.js"),
-        serde_json::json!(needs)
-    )
+    include_str!("provider_renderer.js")
+        .replace("[/* needs */]", &serde_json::json!(needs).to_string())
 }
 
 pub mod agent_loop;

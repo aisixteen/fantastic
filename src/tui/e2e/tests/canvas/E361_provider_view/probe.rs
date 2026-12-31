@@ -104,8 +104,7 @@ async fn wanted(rig: &Rig, id: &str, missing: &[&str]) -> Result<Value> {
         "title": r["model"].as_str().unwrap_or("No model of its own"),
         "state": if missing.is_empty() { "Configured" } else { "Not configured" },
         "models": models,
-        // with no model it is said once, under what is missing
-        "count": (!missing.contains(&"model")).then(|| models.len().to_string()),
+        "count": models.len().to_string(),
         "facts": facts_of(&r, missing),
     }))
 }
@@ -239,10 +238,10 @@ async fn view(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
             && seen["view"]["models"] == json!(["small-model", "large-model"]),
     );
     info.insert("server".into(), seen);
-    let (ok, seen) = agrees(rig, &ui, ENGINE, &["tokenizer", "model"]).await?;
+    let (ok, seen) = agrees(rig, &ui, ENGINE, &["tokenizer"]).await?;
     r.set(
         "2 a local engine that is not configured names what is missing, and no key",
-        ok && ui.facts(ENGINE).count("missing").text().await?.as_deref() == Some("2"),
+        ok && ui.facts(ENGINE).count("missing").text().await?.as_deref() == Some("1"),
     );
     info.insert("engine".into(), seen);
     let (ok, seen) = agrees(rig, &ui, PLAIN, &[]).await?;
@@ -278,7 +277,7 @@ async fn view(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
     ui.expect("the engine's view again", 10.0, || title.present())
         .await?;
     let large = enlarge(rig, &ui, ENGINE).await?;
-    let (engine_ok, _) = agrees(rig, &ui, ENGINE, &["tokenizer", "model"]).await?;
+    let (engine_ok, _) = agrees(rig, &ui, ENGINE, &["tokenizer"]).await?;
     fit.push(json!([ENGINE, "large", large]));
     pictures(rig, pg, &ui, "large", &shots[1..]).await?;
 

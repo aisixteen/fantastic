@@ -17,6 +17,9 @@ export const PARTS = ["pick:", "in-use"];
 export class PickVM extends ReadingVM {
   failed = signal(null);
   #last = 0;
+  /** the writes on their way, and the last name written that no reading showed yet */
+  #going = 0;
+  #written = null;
 
   /** `field`: the record's field that holds the pick. */
   constructor(ctx, { field, shape }) {
@@ -24,25 +27,29 @@ export class PickVM extends ReadingVM {
     this.field = field;
   }
 
-  /** A reading with another pick than the last one: what was refused before it is past. */
+  /** A reading. With another pick than the last one: what was refused before it is past. */
   took(reply) {
     const was = this.shown.peek()?.picked;
     batch(() => {
       super.took(reply);
+      if (this.#going === 0 || this.shown.peek()?.picked === this.#written) this.#written = null;
       if (this.shown.peek()?.picked !== was) this.failed.value = null;
     });
   }
 
-  /** Write `name` into the agent's record, unless it is there. */
+  /** Write `name` into the agent's record, unless it is there and no other pick is on its way. */
   pick(name) {
-    if (this.shown.peek()?.picked === name) return Promise.resolve();
+    if (this.#written === null && this.#going === 0 && this.shown.peek()?.picked === name) return Promise.resolve();
     const mine = ++this.#last;
+    this.#going++;
+    this.#written = name;
     this.failed.value = null;
     return this.agent
       .update({ [this.field]: name })
       .catch((e) => ({ error: String(e?.message ?? e) }))
       .then((reply) => {
         const why = refusalOf(reply);
+        this.#going--;
         if (!this.disposed && mine === this.#last && why !== "") this.failed.value = { name, why };
       });
   }
