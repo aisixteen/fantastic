@@ -153,7 +153,10 @@ export class WatchHub {
   async again(p) {
     const arm = this.arm(p);
     this.arming.set(p, arm);
-    await arm.catch((e) => console.error(`[files] ${e.message}`));
+    await arm.catch((e) => {
+      // let go meanwhile, or the agent went with its watches: nothing here is unwatched
+      if (this.ledger.held().includes(p) && this.bridge.gone?.() !== true) console.error(`[files] ${e.message}`);
+    });
     if (this.arming.get(p) === arm) this.arming.delete(p);
     this.tell(p, { path: p, kind: "watched" });
   }

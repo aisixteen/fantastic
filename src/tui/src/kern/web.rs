@@ -850,6 +850,70 @@ mod blueprint_grant_tests {
         assert_eq!(who("get", "cli_credentials"), ["canvas_root", ROOT]);
         assert_eq!(who("set", "page_credentials"), ["canvas_ws", ROOT, "web"]);
         assert_eq!(who("set", "cli_credentials"), [ROOT, "mcp", "web"]);
+        // the names of its keys, for its view on the page (#1469)
+        for store in ["page_credentials", "cli_credentials"] {
+            assert_eq!(who("list", store), ["canvas_ws", ROOT, "web"], "{store}");
+        }
+    }
+
+    /// #1469: the person opens any agent on the page: the page's leg reads (`reflect`) and follows
+    /// (`watch`) every agent of the seeded tree, and holds the reads the stock views ask beside
+    /// them. Outside the canvases, the sidebar and its own tree it holds no verb that changes one.
+    #[test]
+    fn the_page_opens_every_agent_and_changes_none_by_it() {
+        let k = blueprint_kernel();
+        let ids = k.agent_ids();
+        assert!(ids.len() > 20, "the walk saw the tree: {}", ids.len());
+        for id in &ids {
+            for verb in ["reflect", "watch"] {
+                assert!(may(&k, "canvas_ws", verb, id.as_str()), "{verb} on {id:?}");
+            }
+        }
+        for (verb, target) in [
+            ("list", "home"),
+            ("list", "files"),
+            ("list", "store"),
+            ("list", "mcp_config"),
+            ("watch_path", "files"),
+            ("watch_path", "store"),
+            ("watch_path", "mcp_config"),
+            ("read", "prompt_file"),
+        ] {
+            assert!(may(&k, "canvas_ws", verb, target), "{verb} on {target}");
+        }
+        for target in [
+            "store",
+            "files",
+            "prompt_file",
+            "mcp_config",
+            "home",
+            "memory",
+            "kernel_memory",
+        ] {
+            for verb in [
+                "write",
+                "edit",
+                "delete",
+                "append",
+                "put_bytes",
+                "set",
+                "update_agent",
+            ] {
+                assert!(!may(&k, "canvas_ws", verb, target), "no {verb} on {target}");
+            }
+        }
+        for verb in [
+            "update_agent",
+            "delete_agent",
+            "create_agent",
+            "kernel_stop",
+        ] {
+            assert!(!may(&k, "canvas_ws", verb, ROOT), "no {verb} on the root");
+        }
+        assert!(
+            !may(&k, "mcp", "reflect", ROOT),
+            "the coding leg gets none of it"
+        );
     }
 
     /// The page's leg reads the exec agents the agent list shows (`status`, `watch`: the job
@@ -1094,16 +1158,6 @@ mod blueprint_grant_tests {
         ] {
             assert!(!may(&k, "canvas_ws", "send", target), "send on {target}");
             assert!(!may(&k, "canvas_ws", "state", target), "state on {target}");
-            assert!(
-                !may(&k, "canvas_ws", "reflect", target),
-                "reflect on {target}"
-            );
-            // `exec` is read and followed for its job count (#1002)
-            assert_eq!(
-                may(&k, "canvas_ws", "watch", target),
-                target == "exec",
-                "watch on {target}"
-            );
         }
     }
 }

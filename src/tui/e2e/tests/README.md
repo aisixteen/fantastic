@@ -37,7 +37,7 @@ folder's `test.yaml` lists the cases; a member keeps its folder with a `case.rs`
 | E280 `chat_hidden_thinking` | E280, E281, E298, E304, E305, E350, E307 |
 | E285 `state_capture` | E285 (its states are named runs) |
 | E286 `view_group` | E286, E287, E69 |
-| E353 `page_details` | E353_newest, E353_finished, E353_steady, E353_icon, E353_hidden, E353_folders |
+| E353 `page_details` | E353_newest, E353_finished, E353_steady, E353_icon, E353_hidden, E353_folders, E353_opens |
 
 | id | capability | inferred from | kind |
 |---|---|---|---|

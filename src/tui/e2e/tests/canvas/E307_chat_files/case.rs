@@ -19,6 +19,7 @@
 //! i) a reload with a file open leaves no file open and the history off the file's entry; the buttons are there again;
 //! j) a folder's button shows the folder in the page's file list;
 //! l) a path written with a line opens the file at that line;
+//! n) in columns, another cell that comes to the page and goes leaves the chat where the reader scrolled it (#1470);
 //! m) the kernel restarted under the open page: the answer's Open button still opens the file, as it is on the disk now
 //!    (it is written again while the kernel is down).
 //!
@@ -194,7 +195,7 @@ async fn fit(at: &At<'_>, tag: &str) -> Result<Value> {
     at.shows(&format!("the answer in fit ({tag})"), |v| v["answer"].as_str().is_some_and(|t| t.ends_with(LAST)) && v["opens"].as_array().is_some_and(|o| o.len() == 6) && v["card"].as_array().is_some_and(|c| c.len() == 5)).await
 }
 
-/// b) to j), l) and m) on a page that shows the run's chat, answered. m) restarts the host.
+/// b) to j) and l) to n) on a page that shows the run's chat, answered. m) restarts the host.
 async fn play(rig: &mut Rig, at: &At<'_>, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
     let name = |what: &str| format!("E307: {tag}: {what}");
     let wide = tag != "narrow";
@@ -240,6 +241,27 @@ async fn play(rig: &mut Rig, at: &At<'_>, r: &mut Checks, info: &mut Map<String,
     at.js("the browser's Back", "(history.back(), true)").await?;
     let own = at.shows("the chat after the browser's Back", |v| closed(v) && v["entry"] == json!(false)).await?;
     r.set(&name("g) the browser's own Back closes the file the same way"), same(&own) && own["entry"] == json!(false));
+    // n) in columns another cell comes to the page and goes: the columns are built again (a phone's page has no such switch)
+    if wide {
+        let id = format!("chat_e307_{tag}");
+        let other = format!("e307_other_{tag}");
+        let in_col = |id: String, on: bool| async move { kernel_fx::until(Duration::from_secs(30), || async { Ok(at.js("the columns", &files::in_columns(&id)).await? == json!(on)) }).await };
+        at.click("view:col", 0).await?;
+        let mut ok = in_col(id, true).await?;
+        at.shows("the chat in its column", |v| v["chat"]["seen"] == json!(true) && v["answer"].as_str().is_some_and(|t| t.ends_with(LAST)) && v["opens"].as_array().is_some_and(|o| o.len() == 6)).await?;
+        at.js("scroll the column", &files::place(PLACE)).await?;
+        rig.page_call(CANVAS, "kernel", json!({"type": "create_agent", "handler_module": "view_group.tools", "parent_id": CANVAS, "id": other})).await?;
+        ok &= in_col(other.clone(), true).await?;
+        let beside = at.js("the chat beside the other cell", STATE).await?;
+        rig.page_call(CANVAS, "kernel", json!({"type": "delete_agent", "id": other})).await?;
+        ok &= in_col(other, false).await?;
+        let left = at.js("the chat left alone", STATE).await?;
+        info.insert(name("another cell"), json!([ok, beside["chat"], left["chat"]]));
+        r.set(&name("n) in columns another cell comes and goes: the chat stays at its place"), ok && [&beside, &left].iter().all(|v| (v["chat"]["top"].as_i64().unwrap_or(-99) - PLACE).abs() <= 2));
+        at.click("view:fit", 0).await?;
+        at.shows("the chat in fit again", |v| closed(v) && v["answer"].as_str().is_some_and(|t| t.ends_with(LAST)) && v["opens"].as_array().is_some_and(|o| o.len() == 6)).await?;
+        at.js("scroll back", &files::place(PLACE)).await?;
+    }
     // l) the path in the code block is written with a line
     at.js("the code block in view", &files::into_view("file-open", 5)).await?;
     at.click("file-open", 5).await?;

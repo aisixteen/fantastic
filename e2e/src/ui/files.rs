@@ -61,6 +61,44 @@ pub fn place(top: i64) -> String {
     format!("(() => {{ one([{dialog}]).scrollTop = {top}; return true; }})()")
 }
 
+/// Whether agent `id` has its column in the page's columns view.
+#[must_use]
+pub fn in_columns(id: &str) -> String {
+    format!(
+        "opt(() => all([{}]))?.some((e) => e.dataset.agent === {}) ?? false",
+        lit(&Q::part("leaf").css()),
+        lit(id)
+    )
+}
+
+/// The agents with a row in the agents list, in its order: a JS expression.
+pub const AGENT_ROWS: &str =
+    r#"(opt(() => all(['[data-part^="agent-row:"]'])) ?? []).map((e) => e.dataset.agent)"#;
+
+/// A press on agent `id`'s row in the agents list, brought into view first.
+#[must_use]
+pub fn press_agent_row(id: &str) -> String {
+    format!(
+        r#"(() => {{ const row = all(['[data-part^="agent-row:"]']).find((e) => e.dataset.agent === {}); const b = row.querySelector('[data-part="row-main"]') ?? row; b.scrollIntoView({{block: 'center'}}); hit(b); b.click(); return true; }})()"#,
+        lit(id)
+    )
+}
+
+/// What the page's frame of agent `id` shows: null until its view is drawn, else `text`, how much it says, and `refused`,
+/// the refusal it shows ("" for none).
+#[must_use]
+pub fn opened(id: &str) -> String {
+    format!(
+        r#"(() => {{
+  const frame = (opt(() => all(['.agent-frame'])) ?? []).find((e) => e.dataset.agent === {} && e.offsetWidth > 0);
+  const root = [...(frame?.querySelectorAll('*') ?? [])].map((e) => e.shadowRoot).find(Boolean);
+  const drawn = root?.querySelector('.view, .name-only');
+  return drawn ? {{refused: root.querySelector('.refused-why')?.textContent ?? '', text: root.textContent.length}} : null;
+}})()"#,
+        lit(id)
+    )
+}
+
 /// The chat scrolled to `top`, with `draft` typed in its input and not sent.
 #[must_use]
 pub fn place_and_draft(top: i64, draft: &str) -> String {

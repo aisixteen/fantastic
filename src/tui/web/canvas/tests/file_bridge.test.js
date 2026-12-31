@@ -181,3 +181,28 @@ test("the hub: a path another page let go is watched again while it is held here
   await settle();
   assert.deepEqual([...b.watched], [], "the last page lets go of it");
 });
+
+// a view that closes while the page's socket comes back: the watch sent again finds no agent
+test("the hub: a watch sent again that finds the agent gone, or its path let go, is no error; one refused while it is held is", async () => {
+  const errors = [];
+  const said = console.error;
+  console.error = (...a) => errors.push(a.join(" "));
+  try {
+    for (const meanwhile of ["gone", "let go", "held"]) {
+      const b = new FakeBridge();
+      const page = fakePage();
+      let gone = false;
+      const bridge = { call: (p) => b.call(p), gone: () => gone };
+      const hub = new WatchHub(bridge, b.subscribe, page.onReconnect);
+      await hub.hold("src", "tree", () => {});
+      b.call = async () => ({ error: "no agent 'v'" });
+      page.reconnect();
+      if (meanwhile === "gone") gone = true;
+      if (meanwhile === "let go") hub.drop("src", "tree");
+      await settle();
+      assert.equal(errors.filter((e) => e.includes("] watch src")).length, meanwhile === "held" ? 1 : 0, meanwhile);
+    }
+  } finally {
+    console.error = said;
+  }
+});

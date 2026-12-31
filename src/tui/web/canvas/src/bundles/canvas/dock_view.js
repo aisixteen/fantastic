@@ -13,11 +13,12 @@
 //
 // A leaf stays mounted while its tab is not the one shown (hidden, not unmounted), so a terminal
 // keeps streaming: only a change of the tree's SHAPE builds the boxes again, and the leaves'
-// own elements are moved, not made again.
+// own elements are moved, not made again, each scroller in them put back where it stood.
 
 import { members, resize, show } from "./dock.js";
 import { DOCK_CSS } from "./dock_styles.js";
 import { faceHtml, put } from "../../client/face.js";
+import { inPlace } from "./scroll_places.js";
 
 /** The parts this draws (a keyed part is its name and a colon). */
 export const PARTS = ["dock", "leaf", "leaf-head", "leaf-title", "leaf-line", "leaf-body", "tab:", "dock-handle"];
@@ -217,7 +218,13 @@ export function mountDock(o) {
         const empty = make("div", "dock-empty");
         empty.textContent = o.empty;
         top.replaceChildren(empty);
-      } else top.replaceChildren(build(tree, [], false));
+      } else {
+        inPlace([...panes.values()].map((p) => p.el), () => {
+          top.replaceChildren(build(tree, [], false));
+          // the tabs shown are on: what is not drawn takes no scroll place
+          patch();
+        });
+      }
     }
     patch();
   };

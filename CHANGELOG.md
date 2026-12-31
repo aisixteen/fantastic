@@ -5,6 +5,9 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Canvas page (#1469): the person can open every agent of the tree. In a new installation the page's connection holds `reflect` and `watch` on the root, so on every agent, and the reads some views ask beside them: `list` on the home, the file agents and the key stores (names of keys only), `read` on the prompt file. It changes no agent by these, and no key's value comes to the page. An existing installation keeps its own lines.
+- Fixed, canvas page (#1470): a cell that comes or goes no longer scrolls the others to their top. The page puts frames and columns in order by moving them, and a moved element loses its scroll place: a chat stood at its first message and stopped following. The places are read before a move and put back after it.
+- Fixed, canvas page: a file view closed while the page's socket comes back logs no error for the watch it sent again.
 - Fixed, static Linux builds (#1206): the checks of the grants made on the program's main thread all failed ("recursion limit reached"), so agents were no grant entities and calls were refused. The check now runs on a stack of its own where the system reports too little.
 - Releases (#1206): the targets are in one file, `scripts/build/targets.json`: Linux x86-64 and arm64 (static), macOS arm64 and Windows x86-64. The build scripts, the container images and the workflows read it. Each archive holds both programs, `fantastic` and `fantastic_kernel`, with `fantastic_agent.py`, a README (version and commit) and the LICENSE; `scripts/build/release.sh` makes one, and `scripts/build/smoke.sh` tries it before CI keeps it. There is no archive for Intel Macs any more.
 - Fixed, CI (#1206): the check of the server image calls agents on the page's own socket and makes its terminal on the main canvas. It called through the agent `user`, which is gone, and could not pass.

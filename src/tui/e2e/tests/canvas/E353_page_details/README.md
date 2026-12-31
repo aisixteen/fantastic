@@ -19,5 +19,6 @@ Scripted (a stub vLLM model, no key), with a browser (`costs: free`).
 | `E353_folders` (#222) | 1 | two of three folders are open in a file tree; after a reload the same two are open and the third is closed |
 | | 2 | one of the two is deleted while no page is open; the page opened again shows the other one open and no row for the deleted one |
 | | 3 | that page logs no error |
+| `E353_opens` (#1469) | 3 | every agent of the shipped tree answers the page's `reflect` and gives it its view; no key store gives it a key; a click on each row of the agents list opens that agent, none shows a refusal |
 
 The old rows are messages sent to the chat before any page is open, until the history the view reads comes in three pages. What new rows do to a view that is open is E157's (`12c` and the scroll checks after it). The order in which the pages are put together is a JS unit too (`src/tui/web/canvas/tests/`), as is how an end message that holds no JSON is shown. In `E353_steady` the element is marked, not pictured: a row drawn anew is another element, and its animation starts again. That a row redrawn for another reason takes its animation up where it was is a JS unit. What the tree's view-model restores and saves is a JS unit too; `E353_folders` reads whether the page gives it a place to save to.

@@ -16,7 +16,8 @@
 //! h) the second chat is deleted while its card is on show: the card says `deleted` at once (#339);
 //!    the person presses the card's ✕: the chat's `unembed` is called by the page, the card goes, and the
 //!    chat's history holds the `unembed` row (so it stays out after a reload);
-//! i) a missing grant is refused with one reason in both paths: [`SEALED`] is a store seeded at
+//! i) a missing grant is refused with one reason in both paths, on a tree where the page may not open every agent (its
+//!    line on the root is taken out, [`narrowed`]; the shipped tree has it, #1469): [`SEALED`] is a store seeded at
 //!    the root, outside the canvas, so the page's leg holds no line on it and the kernel refuses
 //!    it the store's `renderer`. The chat's `embed` of it draws a card that says its name and
 //!    that refusal, word for word;
@@ -180,9 +181,19 @@ async fn place(rig: &Rig, mut rec: Value) -> Result<()> {
     Ok(())
 }
 
+/// The page's leg without its line on the root: it reaches the agents its other lines name, and no other.
+async fn narrowed(rig: &mut Rig) -> Result<()> {
+    let mut can = rig.host_record("canvas_ws").ok_or("no record of the page's leg")?["can"].clone();
+    can.as_object_mut().and_then(|c| c.shift_remove("kernel_state")).ok_or("the page's leg holds no line on the root")?;
+    rig.stop().await;
+    rig.patch_host_agent("canvas_ws", &json!({"can": can}))?;
+    rig.start().await
+}
+
 /// The case on the group's host: its chats seeded at launch and the only cells shown; the terminal made live by the page;
 /// its page closed with the origin's storage cleared.
 pub async fn case(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    narrowed(rig).await?;
     let rp = rig.page(1900, 1000, &[]).await?;
     place(rig, json!({"id": TERM, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "x": 1000, "y": 40, "w": 480, "h": 320})).await?;
     let st = rig.cell_call(TERM, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
