@@ -1,4 +1,4 @@
-//! E370 living_robot (#1481): beside a chat's composer lives its robot. It shows what the chat does, each
+//! E370 living_robot (#1481): a chat's picture is its robot, wherever the page shows it. It shows what the chat does, each
 //! mood from the chat's own events, says it in words, and draws nothing when nothing moves.
 //!
 //! Why whole product: the moods come from the live events of a real chat on a stub model, the picture from
@@ -13,7 +13,8 @@
 //! h) at rest it moves in short bursts, falls asleep, and asleep draws nothing; a pointer over the chat wakes it;
 //! i) with less motion asked for, one picture of the new mood and no more;
 //! k) it wears the skin its chat's record names (`ui.robot`), and another once that changes;
-//! j) on a wide and on a phone-wide page it stands left of the composer's field, inside the view.
+//! j) it is the picture in the window's head and in the agents list, and nothing of it stands by the composer; on a
+//!    phone-wide page it is in the head there.
 //!
 //! Runs as a case of E280's group (#925): [`chats`] is seeded at the group's launch, and [`case`] plays on that
 //! host with its own stub; every check is named `E370: <its name>`.
@@ -26,7 +27,7 @@ use fantastic_e2e::browser::rig::{chat_cells, exec_line, Rig, FOLDER};
 use fantastic_e2e::capture::png;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan};
-use fantastic_e2e::ui::Ui;
+use fantastic_e2e::ui::{Part, Ui, Q};
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -125,28 +126,29 @@ fn went(moods: &[String], want: &[&str]) -> bool {
     want.iter().all(|w| at.any(|m| m == w))
 }
 
-/// The robot stands left of the field, both inside the view.
-fn beside(v: &Value) -> bool {
-    let n = |a: &str, b: &str| v[a][b].as_f64().unwrap_or(-1.0);
-    n("box", "w") >= 40.0
-        && n("box", "x") + 0.5 >= n("view", "x")
-        && n("box", "x") + n("box", "w") <= n("field", "x")
-        && n("field", "x") + n("field", "w") <= n("view", "x") + n("view", "w") + 0.5
-        && n("box", "y") + n("box", "h") <= n("view", "y") + n("view", "h") + 0.5
+/// Chat `id`'s picture in its window's head, where its robot stands.
+fn face<'p>(ui: &Ui<'p>, id: &str) -> Part<'p> {
+    ui.cell(id).part("frame-face")
+}
+
+/// A robot is drawn: a square of at least `size`, with a picture in it.
+fn stands(v: &Value, size: f64) -> bool {
+    let n = |k: &str| v["box"][k].as_f64().unwrap_or(-1.0);
+    n("w") >= size && (n("w") - n("h")).abs() < 1.0 && v["colours"].as_u64() > Some(20)
 }
 
 async fn mood(ui: &Ui<'_>, id: &str, want: &str, secs: f64) -> Result<bool> {
-    let chat = ui.chat_of(id);
-    ui.until(secs, || async { Ok(chat.robot().await?["mood"] == want) })
+    let robot = face(ui, id);
+    ui.until(secs, || async { Ok(robot.robot().await?["mood"] == want) })
         .await
 }
 
 /// The drawings of the next `WATCH` seconds.
 async fn drawings(ui: &Ui<'_>) -> Result<u64> {
-    let chat = ui.chat_of(CHAT);
-    let from = chat.robot_seen().await?.1;
+    let robot = face(ui, CHAT);
+    let from = robot.robot_seen().await?.1;
     tokio::time::sleep(Duration::from_secs(WATCH)).await;
-    Ok(chat.robot_seen().await?.1 - from)
+    Ok(robot.robot_seen().await?.1 - from)
 }
 
 /// The page as it is now, as `robot-<name>.png` beside the run's other files.
@@ -171,18 +173,21 @@ async fn drive(
 ) -> Result<()> {
     let ui = Ui::new(pg);
     let (chat, other) = (ui.chat_of(CHAT), ui.chat_of(OTHER));
-    for (id, c) in [(CHAT, &chat), (OTHER, &other)] {
+    let (robot, others) = (face(&ui, CHAT), face(&ui, OTHER));
+    for (id, c, robot) in [(CHAT, &chat, &robot), (OTHER, &other, &others)] {
         if !c.wait_drawn(30.0).await? {
             return Err(format!("the chat view {id} never drew").into());
         }
-        c.watch_robot().await?;
-    }
-    let drawn = ui
-        .until(20.0, || async {
-            Ok(chat.robot().await?["colours"].as_u64() > Some(100))
+        ui.expect(&format!("{id}'s robot"), 20.0, || async {
+            Ok(!robot.robot().await?.is_null())
         })
         .await?;
-    let first = chat.robot().await?;
+        robot.watch_robot().await?;
+    }
+    let drawn = ui
+        .until(20.0, || async { Ok(stands(&robot.robot().await?, 20.0)) })
+        .await?;
+    let first = robot.robot().await?;
     info.insert("E370: first".into(), first.clone());
     picture(pg, art, "idle").await?;
     r.set(
@@ -193,14 +198,19 @@ async fn drive(
                 .as_str()
                 .is_some_and(|l| l.ends_with(": idle")),
     );
+    // the chat's own view: what stands beside its field, and its own head, which the window's stands for
+    let within = chat
+        .part("text")?
+        .eval("(e) => [...e.getRootNode().querySelectorAll('canvas')].filter((c) => c.getBoundingClientRect().width > 0).length")
+        .await?;
     r.set(
-        "E370: j) it stands left of the composer's field, inside the view",
-        beside(&first),
+        "E370: j) the chat's own part of the window shows none: nothing stands by the composer",
+        within == 0,
     );
 
     r.set(
         "E370: k) each wears its record's skin; one that names none is the plain one",
-        first["skin"] == "generic" && other.robot().await?["skin"] == "worker",
+        first["skin"] == "generic" && others.robot().await?["skin"] == "worker",
     );
     let set = page_call(
         port,
@@ -211,7 +221,7 @@ async fn drive(
     )
     .await?;
     let worn = ui
-        .until(10.0, || async { Ok(chat.robot().await?["skin"] == "lead") })
+        .until(10.0, || async { Ok(robot.robot().await?["skin"] == "lead") })
         .await?;
     tokio::time::sleep(Duration::from_secs(2)).await;
     picture(pg, art, "skins").await?;
@@ -225,7 +235,7 @@ async fn drive(
     );
     chat.key("Enter", false).await?;
     let done = mood(&ui, CHAT, "done", 30.0).await?;
-    let seen = chat.robot_seen().await?.0;
+    let seen = robot.robot_seen().await?.0;
     r.set(
         "E370: c) an answer thought over: it reads, thinks and is done",
         done && went(&seen, &["listening", "reading", "thinking", "done"]),
@@ -255,7 +265,7 @@ async fn drive(
     let reads = ui
         .until(20.0, || async {
             Ok(went(
-                &other.robot_seen().await?.0,
+                &others.robot_seen().await?.0,
                 &["idle", "reading", "writing", "done"],
             ))
         })
@@ -270,7 +280,7 @@ async fn drive(
         "E370: f) a question to the person is open: it asks",
         mood(&ui, CHAT, "asks", 20.0).await?,
     );
-    let asks = chat.robot().await?;
+    let asks = robot.robot().await?;
     tokio::time::sleep(Duration::from_secs(1)).await;
     picture(pg, art, "asks").await?;
     r.set(
@@ -327,18 +337,18 @@ async fn drive(
     )
     .await?;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let before = chat.robot_seen().await?.1;
+    let before = robot.robot_seen().await?.1;
     chat.part("text")?.type_text("x").await?;
     let still = mood(&ui, CHAT, "listening", 10.0).await?;
     tokio::time::sleep(Duration::from_secs(3)).await;
-    let drew = chat.robot_seen().await?.1 - before;
+    let drew = robot.robot_seen().await?.1 - before;
     info.insert("E370: less motion".into(), json!(drew));
     // the pointer's touch and the new mood: a picture each
     r.set(
         "E370: i) less motion asked for: a still picture of the new mood and no more",
         still && (1..=3).contains(&drew),
     );
-    info.insert("E370: moods".into(), json!(chat.robot_seen().await?.0));
+    info.insert("E370: moods".into(), json!(robot.robot_seen().await?.0));
     Ok(())
 }
 
@@ -361,15 +371,13 @@ pub async fn case(
     let ui = Ui::new(&rp);
     // so narrow a page is one column: it shows the list's first chat, whichever it is
     let chat = ui.chat(0);
+    let robot = ui.at(&[Q::part("leaf-head")]);
     let ok = chat.wait_drawn(30.0).await?
         && ui
-            .until(20.0, || async {
-                Ok(chat.robot().await?["colours"].as_u64() > Some(100))
-            })
+            .until(20.0, || async { Ok(stands(&robot.robot().await?, 20.0)) })
             .await?;
-    let v = chat.robot().await?;
-    info.insert("E370: narrow".into(), v.clone());
+    info.insert("E370: narrow".into(), robot.robot().await?);
     picture(&rp, &rig.art, "narrow").await?;
-    r.set("E370: j2) on a phone-wide page too", ok && beside(&v));
+    r.set("E370: j2) on a phone-wide page it stands in the head there", ok);
     reset::clear_page(rig, rp).await
 }

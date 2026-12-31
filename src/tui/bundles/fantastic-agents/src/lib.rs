@@ -144,6 +144,7 @@ async fn reflect(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
             "phases": follow::phases(k, me),
             "line_summaries": follow::lines(k, me),
             "open": follow::open_questions(k),
+            "robots": follow::robots(k),
             "files_root": root,
             // the files agent the record names (`files_id`): the renderer nests the file tree under it
             "files_id": follow::named(k, me).files,
@@ -458,6 +459,34 @@ mod tests {
         );
         let r = reflect(&kernel).await;
         assert_eq!(r["files_id"], "docs", "{r}");
+    }
+
+    /// The renderer is handed the colour of each AI chat's robot whose record names one (`ui.robot`); a chat that names none, and
+    /// an agent that is no chat, are not there.
+    #[tokio::test]
+    async fn reflect_hands_the_renderer_the_robots_the_chats_records_name() {
+        let kernel = world();
+        let mut add = |id: &str, handler: &str, ui: Value| {
+            let mut meta = Map::new();
+            meta.insert("ui".to_string(), ui);
+            fantastic_kernel::test_support::register(
+                &kernel,
+                fantastic_kernel::Agent::new(
+                    AgentId::from(id),
+                    Some(handler.to_string()),
+                    Some(AgentId::from("root")),
+                    meta,
+                    std::path::PathBuf::new(),
+                    false,
+                ),
+            );
+        };
+        add("agents", HANDLER_MODULE, json!({}));
+        add("boss", "ai_chat.tools", json!({"robot": "lead"}));
+        add("plain", "ai_chat.tools", json!({}));
+        add("tool", "exec_bridge.tools", json!({"robot": "guard"}));
+        let r = reflect(&kernel).await;
+        assert_eq!(r["robots"], json!({"boss": "lead"}), "{r}");
     }
 
     /// The agent list's renderer: an ES module the page mounts, keeping the DOM the twins read.

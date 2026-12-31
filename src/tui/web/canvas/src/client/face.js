@@ -1,6 +1,6 @@
 // WHO A CELL IS, AT A GLANCE (#1366): the small picture in its head, the word under its name, and how it does.
-// Pure: strings in, strings out. A chat has a face, its shape and colour fixed by its id, so the same agent looks
-// the same everywhere; any other agent has the line icon of its kind. What a view says of itself
+// Pure: strings in, strings out. A chat's picture is its robot, in the colour its record names (`ui.robot`), which
+// does what the chat does (`face_view.js` puts it there); any other agent has the line icon of its kind. What a view says of itself
 // (`ctx.page.head({state, label})`) is the word under the name and the badge on the picture.
 
 import { tok } from "../bundles/skin/css.js";
@@ -60,52 +60,30 @@ export function kindOf(handler) {
   return { icon: "box", word: handler.replace(/\.tools$/, "").replaceAll("_", " ") };
 }
 
-/** Eyes and mouth of each of the five faces. */
-const FACES = [
-  [7, 13, "M8 13.2q2 1.6 4 0"],
-  [6.5, 12.5, "M8 13.4h4"],
-  [7.5, 13.5, "M8.4 13q1.6 1.4 3.2 0"],
-  [7, 13, "M8.6 13.3q1.4 1.8 2.8 0"],
-  [6, 14, "M7.5 13q2.5 2 5 0"],
-];
-
-/** Which of the five faces agent `id` has: always the same one. */
-export function toneOf(id) {
-  let h = 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  return h % FACES.length;
-}
-
 /** The states a badge is drawn for, and its sign (working: a turning ring). */
 const BADGE = { asks: "?", done: "✓", failed: "×", working: "" };
 
 /** Whether an agent is a chat by its handler alone; a bundle over the chat says so itself (`ctx.page.head({chat})`). */
 const isChat = (handler) => handler === "ai_chat.tools";
 
-/** The picture of agent `id` of `handler`, with the badge of `state` (none when idle or unknown). */
-export function faceHtml(id, handler, state = "", chat = isChat(handler)) {
-  const badge = state in BADGE ? `<i class="bdg ${state}">${BADGE[state]}</i>` : "";
-  if (!chat) return `<i class="face tool">${icon(kindOf(handler).icon)}${badge}</i>`;
-  const n = toneOf(id);
-  const [l, r, mouth] = FACES[n];
-  return `<i class="face t${n}"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="${l}" cy="9" r="1.35"/><circle cx="${r}" cy="9" r="1.35"/><path d="${mouth}"/></svg>${badge}</i>`;
-}
+/** The badge of `state`: its class and its sign, both empty when idle or unknown. */
+export const badgeOf = (state) => (state in BADGE ? { cls: `bdg ${state}`, sign: BADGE[state] } : { cls: "", sign: "" });
+
+/** The class of an agent's picture. In a chat's stands its robot (`face_view.js`); its icon shows in a browser that draws none. */
+export const faceClass = (chat) => `face ${chat ? "bot" : "tool"}`;
 
 const WORD = { asks: "Asks you", done: "Done", failed: "Failed", working: "Working" };
 
-/** The same picture as one drawing with nothing of the page's style in it, for a view in its own shadow root. */
-export function faceSvg(id, handler, chat = isChat(handler)) {
-  if (!chat) return iconSvg(kindOf(handler).icon);
-  const n = toneOf(id);
-  const [l, r, mouth] = FACES[n];
-  const ink = tok("color.face.ink");
-  return `<svg viewBox="0 0 20 20" aria-hidden="true"><rect width="20" height="20" rx="7" style="fill:${tok(`color.face.${"abcde"[n]}`)}"/><g style="fill:${ink}"><circle cx="${l}" cy="9" r="1.35"/><circle cx="${r}" cy="9" r="1.35"/></g><path d="${mouth}" style="fill:none;stroke:${ink};stroke-width:1.4;stroke-linecap:round"/></svg>`;
-}
+/** The picture other views stand by an agent's name (`ctx.page.face`): a chat's robot, by its colour, or the icon of a kind. */
+export const faceOf = (handler, chat, robot) => (chat ? { robot } : iconSvg(kindOf(handler).icon));
 
-/** Who answers a view's question for an agent's picture (`ctx.page.face`) on a page with no agents list: the cells there. */
-export const faceIn = (cells) => (id) => {
+/** Who answers a view's question for an agent's picture (`ctx.page.face`) on a page with no agents list: the cells there, and
+ *  what their views said of them (`heads`). */
+export const faceIn = (cells, heads) => (id) => {
   const c = cells().get(id);
-  return c === undefined ? null : faceSvg(id, c.handler_module);
+  if (c === undefined) return null;
+  const said = heads().get(id);
+  return faceOf(c.handler_module, said?.chat === true || isChat(c.handler_module), said?.robot ?? "generic");
 };
 
 const upper = (t) => t.slice(0, 1).toUpperCase() + t.slice(1);
@@ -131,11 +109,14 @@ export const put = (el, key, html) => {
 export const FACE_CSS = `
   .face { position: relative; flex: none; display: grid; place-items: center; width: var(--fs, 34px); height: var(--fs, 34px); border-radius: ${tok("radius.card")};
     background: ${tok("color.surface.button")}; color: ${tok("color.text.muted")}; font-style: normal; }
-  .face > svg:not(.ic) { width: 100%; height: 100%; fill: currentColor; }
-  .face > svg:not(.ic) path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
   .ic { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .face > .ic { width: 56%; height: 56%; }
-  ${[0, 1, 2, 3, 4].map((n) => `.face.t${n} { background: ${tok(`color.face.${"abcde"[n]}`)}; color: ${tok("color.face.ink")}; }`).join("\n  ")}
+  .face.bot { background: ${tok("color.face.ink")}; }
+  .face.bot > .robot { width: 100%; height: 100%; border-radius: ${tok("radius.card")}; }
+  .face.bot > .robot.none, .face.bot > .ic { display: none; }
+  .face.bot:has(> .none) > .ic { display: block; color: ${tok("color.face.c")}; }
+  [data-drawn]:has(> .face) { position: relative; flex: none; display: grid; }
+  [data-drawn] > i:not([class^="face"], .bdg) { display: none; }
   .bdg { position: absolute; right: -5px; bottom: -4px; box-sizing: border-box; width: 17px; height: 17px; display: grid; place-items: center; border-radius: 50%;
     font: 750 11px/1 ${tok("font.family.sans")}; font-style: normal; box-shadow: 0 0 0 2.5px ${tok("color.surface.cell-lit")}; }
   .bdg.asks { background: ${tok("color.status.warn")}; color: ${tok("color.status.warn-on")}; }

@@ -16,7 +16,7 @@ test("paused: the II badge, the word paused", () => {
 
 test("paused is drawn muted: the badge on text-subtle, the face grey", () => {
   assert.match(src, /\.badge\.paused\{display:grid;background:var\(--fc-color-text-subtle\);color:var\(--fc-color-accent-on\)\}/);
-  assert.match(src, /\.gl\.paused>svg\{filter:grayscale\(1\) opacity\(\.6\)\}/);
+  assert.match(src, /\.gl\.paused>\.face\{filter:grayscale\(1\) opacity\(\.6\)\}/);
 });
 
 test("a question outranks the pause; with no phase the chat is at rest", () => {

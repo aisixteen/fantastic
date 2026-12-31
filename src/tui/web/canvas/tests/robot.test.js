@@ -198,7 +198,7 @@ async function page({ calm = false, webgl = true } = {}) {
   const gl = () => new Proxy({ isContextLost: () => false, getProgramParameter: () => true, getExtension: () => ({ loseContext: () => count.freed++ }), drawArrays: () => count.draws++ }, { get: (o, k) => o[k] ?? (/^[A-Z_]+$/.test(String(k)) ? 1 : () => ({})) });
   const pen = () => ({ fillRect() {}, getImageData: () => ({ data: [120, 90, 200, 255] }), drawImage: () => count.copies++ });
   const canvas = () => ({
-    width: 1, height: 1, dataset: {}, classList: { on: new Set(), toggle(c, on) { on ? this.on.add(c) : this.on.delete(c); } },
+    width: 1, height: 1, isConnected: true, dataset: {}, classList: { on: new Set(), toggle(c, on) { on ? this.on.add(c) : this.on.delete(c); } },
     getContext(kind) {
       if (kind !== "webgl2") return pen();
       count.contexts++;
@@ -329,6 +329,19 @@ test("what another robot does does not keep a resting one awake", async () => {
   }
 });
 
+test("a resting one is drawn for its own acts only, not for each frame of one at work", async () => {
+  const p = await page();
+  try {
+    const working = p.mountRobot(p.canvas(), { mood: "writing" }), alone = during(p, () => p.run(60)).draws;
+    const resting = p.mountRobot(p.canvas()), both = during(p, () => p.run(60)).draws;
+    assert.ok(both - alone > 0 && both - alone < 900, `${both - alone} drawings more in a minute`);
+    working.off();
+    resting.off();
+  } finally {
+    p.off();
+  }
+});
+
 test("out of sight or in a page behind another it draws nothing, and goes on from there when it is seen", async () => {
   const p = await page();
   try {
@@ -358,6 +371,41 @@ test("less motion asked for: one still picture of each mood", async () => {
       r.feel(m);
       assert.equal(during(p, () => p.run(30)).draws, 1, m);
     }
+    r.off();
+  } finally {
+    p.off();
+  }
+});
+
+test("a still one is one picture and stays it, beside one that lives", async () => {
+  const p = await page();
+  try {
+    const moods = [], still = p.mountRobot(p.canvas(), { still: true, told: (m) => moods.push(m) });
+    assert.equal(during(p, () => p.run(300)).draws, 1);
+    assert.deepEqual(moods, ["idle"], "it does not fall asleep");
+    still.wear("guard");
+    assert.equal(during(p, () => p.run(300)).draws, 1, "another colour: another picture");
+    const other = p.mountRobot(p.canvas(), { mood: "writing" }), alone = during(p, () => p.run(2)).draws;
+    assert.equal(p.count.copies - 2, alone, "the living one moves, and it is not drawn again");
+    other.off();
+    still.off();
+  } finally {
+    p.off();
+  }
+});
+
+test("a picture that left the page is let go, its context with the last one; back and told something, it lives again", async () => {
+  const p = await page();
+  try {
+    const el = p.canvas(), r = p.mountRobot(el);
+    p.run(1);
+    el.isConnected = false;
+    p.see(el, false);
+    assert.equal(p.count.freed, 1);
+    assert.equal(during(p, () => p.run(30)).draws, 0);
+    el.isConnected = true;
+    r.feel("writing");
+    assert.ok(during(p, () => p.run(1)).draws > 0);
     r.off();
   } finally {
     p.off();

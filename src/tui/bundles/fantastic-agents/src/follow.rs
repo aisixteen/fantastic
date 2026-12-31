@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use fantastic_kernel::{AgentId, Kernel, SubscriberToken};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 /// The event types the agent list publishes on its own inbox.
 pub const TREE_CHANGED: &str = "tree_changed";
@@ -266,6 +266,17 @@ pub fn asked(kernel: &Kernel) -> Vec<Value> {
         ts(a).total_cmp(&ts(b))
     });
     all
+}
+
+/// The colour of each AI chat's robot whose record names one (`ui.robot`), by chat.
+#[must_use]
+pub fn robots(kernel: &Kernel) -> Map<String, Value> {
+    let named = |id: &AgentId| {
+        let meta = kernel.resolve_target(id.as_str())?.record().meta;
+        let robot = meta.get("ui")?.get("robot")?.as_str()?.to_string();
+        Some((id.as_str().to_string(), Value::String(robot)))
+    };
+    chats(kernel).iter().filter_map(named).collect()
 }
 
 /// How many questions the AI chats hold open now.

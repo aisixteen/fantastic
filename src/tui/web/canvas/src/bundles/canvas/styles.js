@@ -144,7 +144,7 @@ export const CANVAS_CSS = `
   .far-card { position: absolute; inset: 0; z-index: 3; display: none; place-content: center; justify-items: center; gap: 0.35em; padding: 4%; box-sizing: border-box;
     text-align: center; cursor: grab; user-select: none; -webkit-user-select: none; color: ${tok("color.text.bright")};
     font: calc(15px * var(--iz, 2)) / 1.25 ${tok("font.family.sans")}; --fs: 2.7em; }
-  .far-card .face { border-radius: ${tok("radius.bezel")}; }
+  .far-card .face, .far-card .robot { border-radius: ${tok("radius.bezel")}; }
   .far-card b, .far-card small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .far-card b { font-weight: 680; }
   .far-card small { font-size: 0.8em; color: ${tok("color.text.muted")}; }

@@ -1,7 +1,8 @@
 // A CELL'S FRAME ON THE CANVAS (#1366): its markup, and its head and far card drawn from what the page knows of the
 // agent (`headOf`, canvas_state.js). The page (canvas.js) binds the controls.
 
-import { faceHtml, icon, put } from "../../client/face.js";
+import { icon, put } from "../../client/face.js";
+import { drawFace } from "../../client/face_view.js";
 import { headOf } from "./canvas_state.js";
 
 /** The parts this draws (a keyed part is its name and a colon). */
@@ -35,18 +36,17 @@ export const frameHtml = () => `
 export function drawFrameHead(el, c, said) {
   const h = headOf(c, said);
   const part = (name) => el.querySelector(`:scope > [data-part="${name}"], :scope > .frame-head [data-part="${name}"]`);
-  const key = `${c.id} ${c.handler_module} ${h.state} ${h.locked} ${h.chat}`;
-  const face = faceHtml(c.id, c.handler_module, h.state, h.chat);
-  put(part("frame-face"), key, face);
-  put(part("far-card"), key, `${face}<b></b><small class="${h.state}"></small>`);
-  put(part("lock"), key, icon(h.locked ? "lock" : "unlock"));
-  const [farName, farLine] = part("far-card").querySelectorAll("b, small");
+  const far = part("far-card");
+  put(far, "far", `<span></span><b></b><small></small>`);
+  const [farFace, farName, farLine] = far.children;
+  for (const box of [part("frame-face"), farFace]) drawFace(box, { ...h, robot: said?.robot, mood: said?.mood, handler: c.handler_module, near: el });
+  put(part("lock"), `${h.locked}`, icon(h.locked ? "lock" : "unlock"));
   const title = part("frame-title");
   const line = part("frame-line");
   title.textContent = farName.textContent = h.name;
   title.title = h.tip;
   line.textContent = farLine.textContent = h.sub;
-  line.className = h.state;
+  line.className = farLine.className = h.state;
   el.classList.toggle("locked", h.locked);
   el.classList.toggle("chat", h.chat);
   const lock = part("lock");

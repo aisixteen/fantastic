@@ -5,6 +5,7 @@
 //   wake()        a person is near: one that fell asleep wakes
 //   off()         it is gone
 //   told(mood)    given with the options: each mood it comes to, by the chat or by itself (it falls asleep)
+//   still         given with the options: it is one picture of its mood, and never moves
 //
 // ALL ROBOTS OF A PAGE SHARE ONE WebGL CONTEXT (a browser gives a page about sixteen) and one loop: each is drawn there
 // and copied into its own canvas, which keeps its picture. The loop runs while a robot moves, at most `FPS` a second,
@@ -92,7 +93,11 @@ class Stage {
       this.run();
     }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-skin", "data-backdrop"] });
     this.eyes = new IntersectionObserver((seen) => {
-      seen.forEach((s) => { s.target.robot.seen = s.isIntersecting; });
+      seen.forEach(({ target, isIntersecting }) => {
+        target.robot.seen = isIntersecting;
+        // one whose picture left the page is gone; back in the page, it is told something and comes again
+        if (!target.isConnected) this.remove(target.robot);
+      });
       this.run();
     });
     // its size is told, never asked for: a question in the middle of a frame would lay the page out then
@@ -103,6 +108,7 @@ class Stage {
   }
 
   add(robot) {
+    if (this.robots.has(robot)) return;
     this.robots.add(robot);
     robot.canvas.robot = robot;
     this.eyes.observe(robot.canvas);
@@ -146,7 +152,7 @@ class Stage {
     const moves = shown.filter((r) => r.draw(this, Math.max(dt, 0), this.calm.matches));
     if (moves.length > 0) return;
     this.stop();
-    const rest = Math.min(Infinity, ...shown.map((r) => r.rig.rest()));
+    const rest = Math.min(Infinity, ...shown.map((r) => (r.still ? Infinity : r.rig.rest())));
     if (rest < Infinity) this.timer = setTimeout(() => this.run(), rest * 1000);
   }
 
@@ -164,9 +170,12 @@ class Robot {
   seen = false;
   dressed = false;
   fresh = true;
+  // its last picture is of it at rest
+  stands = false;
   wide = 0;
-  constructor(canvas, skin, mood, told) {
+  constructor(canvas, skin, mood, told, still) {
     this.canvas = canvas;
+    this.still = still;
     this.pen = canvas.getContext("2d");
     this.skin = skin;
     // the mood the chat is in: the rig may have gone on from it by itself
@@ -193,20 +202,25 @@ class Robot {
 
   /** One frame, `dt` seconds after the last; returns whether there is more to come. */
   draw(on, dt, calm) {
-    const { rig, canvas } = this, was = rig.mood;
-    rig.calm = calm;
+    const { rig, canvas } = this, was = rig.mood, px = Math.round(this.wide * FINE);
+    const told = !this.dressed || canvas.height !== px;
+    rig.calm = calm || this.still;
     on.colour ??= theme();
     if (!this.dressed) this.dress(on.colour);
     // the first picture: it stands there as it is
     if (this.fresh) rig.snap();
     this.fresh = false;
-    const more = rig.step(dt) && !calm;
+    const more = rig.step(this.still ? 0 : dt) && !rig.calm;
     if (rig.mood !== was) {
       this.dress(on.colour);
       this.told(rig.mood);
     }
-    if (calm) rig.snap();
-    const px = Math.round(this.wide * FINE), from = px > 0 ? on.picture(rig.pose(), px) : null;
+    if (rig.calm) rig.snap();
+    // it stands as it was last drawn, while another one moves
+    const stands = this.stands && !more && !told && rig.mood === was;
+    this.stands = !more;
+    if (stands) return false;
+    const from = px > 0 ? on.picture(rig.pose(), px) : null;
     canvas.classList.toggle("none", on.broken);
     if (from === null) return false;
     if (canvas.height !== px) canvas.width = canvas.height = px;
@@ -216,14 +230,15 @@ class Robot {
 }
 
 /** The robot of `canvas` (see above); one that does nothing where there is no canvas to draw on. */
-export function mountRobot(canvas, { skin = "generic", mood = "idle", told = () => {} } = {}) {
+export function mountRobot(canvas, { skin = "generic", mood = "idle", still = false, told = () => {} } = {}) {
   if (typeof canvas.getContext !== "function") return { feel() {}, wear() {}, wake() {}, off() {} };
   stage ??= new Stage();
-  const robot = new Robot(canvas, skin, mood, told);
+  const robot = new Robot(canvas, skin, mood, told, still);
   stage.add(robot);
   let soon = 0;
   return {
     feel(next) {
+      stage.add(robot);
       if (next === robot.asked) return;
       robot.asked = next;
       clearTimeout(soon);
