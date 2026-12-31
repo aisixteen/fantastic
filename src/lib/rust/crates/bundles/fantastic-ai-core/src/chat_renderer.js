@@ -3,6 +3,7 @@ import { parseMarkdown, renderMarkdown, selectedSource, unread } from "@fantasti
 import { markdownCss } from "@fantastic/markdown/styles.js";
 import { MOODS, moodOf } from "@fantastic/robot/moods.js";
 import { mountRobot } from "@fantastic/robot/robot.js";
+import { stand } from "@fantastic/robot/stand.js";
 
 // THE CHAT'S RENDERER (`ai_chat.tools`): the conversation, drawn in the chat's frame. An ES module
 // the page mounts (`export function mount(ctx)`, no build): its DOM lives in the frame's shadow
@@ -31,7 +32,6 @@ button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--fc-color-accent-base);outline-offset:2px}
 .head{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:14px var(--pad);border-bottom:1px solid var(--fc-color-line-button)}
 .avatar{position:relative;flex:none;width:44px;height:44px;border-radius:var(--fc-radius-panel);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);display:flex;align-items:center;justify-content:center}
-.avatar .face{display:block;width:28px;height:auto}
 .badge{position:absolute;right:-5px;bottom:-5px;width:18px;height:18px;border-radius:var(--fc-radius-pill);box-shadow:0 0 0 2px var(--fc-color-surface-raised);background:var(--fc-color-text-subtle);color:var(--fc-color-accent-on);font:700 11px/18px var(--fc-font-family-sans);text-align:center}
 .badge[hidden]{display:none}
 .badge[data-state=asks]{background:var(--fc-color-status-warn)}
@@ -68,6 +68,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .meta{font:600 12px/1.4 var(--fc-font-family-sans);color:var(--fc-color-text-muted)}
 .meta .pic{display:inline-block;width:18px;height:18px;margin-right:6px;vertical-align:-5px}
 .meta .pic>*{display:block;width:18px;height:18px;object-fit:contain}
+.meta .pic:has(>.robot:not(.none))>:not(.robot),.meta .pic>.robot.none{display:none}
 .earlier{align-self:center;height:28px;padding:0 12px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:12px}
 .earlier[hidden]{display:none}
 .earlier:disabled{opacity:.5;cursor:default}
@@ -178,10 +179,9 @@ details.report .n{color:var(--fc-color-status-warn)}
 /* the open questions of this chat, counted over the composer; a press goes to the next one */
 .asks{flex:none;align-self:center;height:30px;margin:4px 0;padding:0 14px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line);color:var(--fc-color-status-warn-text);font-size:13px;font-weight:600}
 .asks[hidden]{display:none}
-/* the living robot beside the composer; where the page has room beside the conversation, it stands there */
-.desk{flex:none;display:flex;align-items:flex-end;gap:12px;padding:0 var(--pad) 16px}
-.desk>div{flex:1;min-width:0}
-.robot{flex:none;display:block;width:72px;height:72px;border-radius:var(--fc-radius-panel);background:var(--fc-color-face-ink)}
+.desk{flex:none;padding:0 var(--pad) 16px}
+/* the chat's robot is its picture */
+.robot{display:block;width:100%;height:100%;border-radius:inherit;background:var(--fc-color-face-ink)}
 .robot.none{display:none}
 .foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px;padding:2px 0;font-size:12px;color:var(--fc-color-text-muted)}
 .foot .about{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-width:0}
@@ -230,14 +230,10 @@ details.report .n{color:var(--fc-color-status-warn)}
 @keyframes m-pop{from{opacity:0;transform:scale(.4)}60%{opacity:1;transform:scale(1.2)}}
 @keyframes m-done{from{opacity:.8}}
 @keyframes m-fail{from,50%{opacity:1}25%{opacity:.2}}
-@container (min-width:1000px){.robot:not(.none){margin-left:-84px}}
-@container (max-width:400px){.robot{width:56px;height:56px}}
 @container (max-width:520px){
 .view{--pad:14px}
-.desk{gap:10px}
 .head{flex-wrap:nowrap;gap:12px;padding:10px 12px 10px 16px}
 .avatar{width:38px;height:38px}
-.avatar .face{width:24px}
 .badge{width:16px;height:16px;line-height:16px;right:-4px;bottom:-4px}
 .titles{flex:1 1 0;gap:0}
 .titles .line{flex-direction:column;align-items:flex-start;gap:0}
@@ -280,7 +276,7 @@ details.tools>summary,details.think>summary{min-height:40px}
 // draws it (#1312), a placeholder for a sender that list has no row for.
 // A stored message carries `rewind`, its "back to here" (#1355); pressed, `rewind-ask` asks with `rewind-yes` and
 // `rewind-no`. The rows a rewind set aside are one `aside`: its line `aside-line`, the rows it shows `aside-rows`.
-// Beside the composer lives the chat's robot, `robot` (`data-mood`: how the chat does, `data-skin`: its skin, #1481).
+// The chat's picture is its robot, `robot` (`data-mood`: how the chat does, `data-skin`: its skin, #1481).
 // An embedded agent's card is `card` (`data-agent`); `card-remove` is its ✕, which takes the card out (#339).
 var PARTS = ["card", "card-remove", "dialog", "msg:", "sender", "sender-face", "tools", "tools-name", "tools-verbs", "report", "report-line", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-text", "inquiry-answer", "inquiry-status", "inquiry-count", "code", "state", "backend", "model", "context", "tokens", "cache", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "setup", "clear", "live-status", "robot", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
 // a sender the page's agents list has no row for (#1312): a plain head and shoulders, in the line's own colour
@@ -291,7 +287,7 @@ var CARD_REMOVE = "take this card out of the chat";
 var CARD_PICTURES = 8;
 var MARKUP = `
 <div class="head">
-<div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
+<div class="avatar"><canvas class="robot" id="robot" data-part="robot" role="img" width="1" height="1"></canvas><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
 <div class="titles"><div class="line"><h1 class="name" id="name" data-part="name"></h1><span class="state" id="state" data-part="state" data-state="idle" hidden></span></div></div>
 </div>
 <div class="dialog" id="dialog" data-part="dialog"><button class="earlier" id="earlier" data-part="earlier" type="button" hidden></button><div class="live-status" id="livestatus" data-part="live-status" role="status" hidden></div></div>
@@ -299,10 +295,10 @@ var MARKUP = `
 <div class="queue" id="queue"></div>
 <button class="asks" id="asks" data-part="inquiry-count" type="button" title="go to the next open question (Alt+N)" hidden></button>
 <div class="runs-list" id="runslist" data-part="jobs-list" hidden></div>
-<div class="desk"><canvas class="robot" id="robot" data-part="robot" role="img" width="1" height="1"></canvas><div>
+<div class="desk">
 <div class="foot"><span class="about"><button class="runs" id="runs" data-part="jobs" type="button" aria-expanded="false" title="the jobs and monitors this chat's own calls run" hidden></button><span class="on" id="on"></span><span class="cost" id="cost" data-part="cost" hidden></span></span><button class="clear" id="setup" data-part="setup" type="button" title="this chat's AI backend, key, model and settings" hidden>setup</button><button class="clear" id="clear" data-part="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
 <div class="input"><div class="field"><div class="grow" id="grow"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea></div><button class="sendnow" id="sendnow" data-part="send-now" type="button" hidden>Send now</button><button class="stop" id="stop" data-part="stop" type="button" title="stop" hidden>Stop</button><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
-</div></div>
+</div>
 `;
 
 // WHAT IS SHOWN: the rows and events shaped for the view (no DOM, no calls but the ones handed in)
@@ -2329,7 +2325,13 @@ export function render(root, vm) {
     }
     return effect(() => {
       const f = vm.page.face(e.sender);
-      if (f !== undefined) pic.innerHTML = typeof f === "string" ? f : NOBODY;
+      if (f === undefined) return;
+      // a chat's is its robot, one still picture of it
+      if (f !== null && f.robot !== undefined) {
+        if (pic.childElementCount === 0) pic.innerHTML = NOBODY;
+        return stand(pic, { skin: f.robot, still: true });
+      }
+      pic.innerHTML = typeof f === "string" ? f : NOBODY;
     });
   };
   const msgNode = (e) => {
@@ -2768,7 +2770,7 @@ export function render(root, vm) {
     // what a head over this view says of the agent (`ctx.page.head`), and how the page's next key steps through its questions
     effect(() => {
       const h = vm.head.value, asks = vm.asks.value;
-      if (vm.page && typeof vm.page.head === "function") vm.page.head({ state: h.state === "idle" ? "" : h.state, label: h.label, chat: true, since: asks.length ? asks[0].q.ts : 0, next: () => toAsk(vm.nextAsk(false)) });
+      if (vm.page && typeof vm.page.head === "function") vm.page.head({ state: h.state === "idle" ? "" : h.state, label: h.label, chat: true, robot: vm.skin.value, mood: vm.mood.value, since: asks.length ? asks[0].q.ts : 0, next: () => toAsk(vm.nextAsk(false)) });
     }),
   );
   $("asks").onclick = () => toAsk(vm.nextAsk(true));

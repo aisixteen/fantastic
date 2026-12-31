@@ -12,9 +12,9 @@ const flush = async () => {
   for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
 };
 
-// an element that takes any property and any call, and draws nothing
+// an element that takes any property and any call, and draws nothing (it has no canvas for a robot)
 function fakeEl() {
-  const own = {};
+  const own = { getContext: undefined };
   return new Proxy(own, {
     get: (t, k) => (typeof k === "string" && k in t ? t[k] : () => fakeEl()),
     set: (t, k, v) => {

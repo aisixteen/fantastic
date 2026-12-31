@@ -257,7 +257,7 @@ export function headOf(c, said = undefined) {
  *  its id alone. */
 export function leafHead(maps, id, said) {
   const c = maps.map((m) => m.get(id)).find((x) => x !== undefined);
-  return c === undefined ? { name: id, sub: "", state: "", chat: false, handler: "" } : { ...headOf(c, said), handler: c.handler_module };
+  return c === undefined ? { name: id, sub: "", state: "", chat: false, handler: "" } : { ...headOf(c, said), robot: said?.robot, mood: said?.mood, handler: c.handler_module };
 }
 
 /** Whether a press on the "add here" button adds: its second one (`detail`, two taps as on the bare canvas), or one by

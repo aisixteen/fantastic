@@ -488,9 +488,10 @@ test("the page shows a folder: the files turn on, its folders are read and watch
 // #1312: an agent's picture is picked in one place, and the list answers the page's other views with it
 test("an agent's picture: an AI agent's, the files agent's, any other agent's; the list answers for the agents its short form has a row for, once it read them", async () => {
   const row = (id, tag, chat) => ({ id, tag, chat });
-  const [ai, folder, tool] = [api.faceOf(row("lead", "ai_chat", true), false), api.faceOf(row("files", "file_bridge", false), true), api.faceOf(row("mem", "sqlite_store", false), false)];
+  const [ai, folder, tool] = [api.pictureOf(row("lead", "ai_chat", true), false, "generic"), api.pictureOf(row("files", "file_bridge", false), true), api.pictureOf(row("mem", "sqlite_store", false), false)];
   assert.equal(new Set([ai, folder, tool]).size, 3, "three pictures");
-  assert.equal(api.faceOf(row("lead", "ai_chat", true), true), ai, "an AI agent is drawn as one whatever else it is");
+  assert.deepEqual(ai, { robot: "generic" }, "an AI agent's is its robot");
+  assert.deepEqual(api.pictureOf(row("lead", "ai_chat", true), true, "generic"), ai, "an AI agent is drawn as one whatever else it is");
   let of = null, off = 0;
   const kernel = fakeKernel({ replies: REPLIES });
   const page = { faces: (fn) => ((of = fn), () => void off++) };
@@ -508,6 +509,18 @@ test("an agent's picture: an AI agent's, the files agent's, any other agent's; t
   assert.equal(off, 1, "the list that went answers no more");
 });
 
+// #1487: a chat's picture is its robot
+test("a chat's robot has the colour the list's agent names, the plain one without it, and the mood of the row's state", async () => {
+  let of = null;
+  const kernel = fakeKernel({ replies: { ...REPLIES, reflect: { robots: { lead: "guard" } } } });
+  const vm = new api.AgentsVM({ agent: fakeAgent(kernel, "agents"), bus: bus(), id: "agents", page: { faces: (fn) => ((of = fn), () => {}) }, clock: fakeClock(30000) });
+  await flush();
+  assert.deepEqual(of("lead"), { robot: "guard" });
+  vm.dispose();
+  const moods = [null, { kind: "ask" }, { kind: "active", label: "writing" }, { kind: "active", label: "retrying" }, { kind: "active", label: "thinking" }, { kind: "done" }, { kind: "failed" }, { kind: "paused" }].map(api.moodOf);
+  assert.deepEqual(moods, ["idle", "asks", "writing", "retrying", "thinking", "done", "failed", "idle"]);
+});
+
 // #1312: a list whose reflect was refused still answers, with no files agent to pin
 test("the list answers for its rows when its reflect was refused: the tree alone, no files agent", async () => {
   let of = null;
@@ -515,6 +528,6 @@ test("the list answers for its rows when its reflect was refused: the tree alone
   const vm = new api.AgentsVM({ agent: fakeAgent(kernel, "agents"), bus: bus(), id: "agents", page: { faces: (fn) => ((of = fn), () => {}) }, clock: fakeClock(30000) });
   assert.equal(of("lead"), undefined);
   await flush();
-  assert.deepEqual(["lead", "mem"].map(of), [api.faceOf({ id: "lead", tag: "ai_chat", chat: true }, false), null]);
+  assert.deepEqual(["lead", "mem"].map(of), [{ robot: "generic" }, null]);
   vm.dispose();
 });

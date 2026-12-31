@@ -47,7 +47,8 @@
 //                               reads one (#1374): → Promise<{url, free()} | null>; `url` is an
 //                               object URL, `free()` lets the bytes go (call it when the picture
 //                               leaves). Null: no picture, too large, not read, or no canvas page
-//   ctx.page.face(id)           agent `id`'s picture as the page's short agents list draws it (#1312): its markup;
+//   ctx.page.face(id)           agent `id`'s picture as the page's short agents list draws it (#1312): its markup,
+//                               for a chat `{robot}`, the colour of its robot (`@fantastic/robot/stand.js` draws it);
 //                               null (a page with no list, an agent that list has no row for); undefined while
 //                               it is not known yet (the host waits for its list, `Renderers.awaitList`, or the
 //                               list has not read its rows). Read inside an effect it is read again when the
@@ -67,9 +68,9 @@
 //                               (its own line) → Promise<data>
 //   ctx.page.canvases()         the canvases of the kernel: the page's leg's `canvases` on the canvas it opened
 //                               (its own line) → Promise<data>
-//   ctx.page.head({state, label, chat, since, next})  what the head over this view says of its agent (#1366): `label` a
+//   ctx.page.head({state, label, chat, robot, mood, since, next})  what the head over this view says of its agent (#1366): `label` a
 //                               few words, `state` asks | working | done | failed | "" (nothing to mark), `chat`: it is
-//                               a chat (its picture is a face). A page
+//                               a chat, whose picture is its robot: `robot` its colour, `mood` how it does. A page
 //                               with a head of its own over the view (its host has `data-host-head`) draws it.
 //                               `since`: when its oldest open question was asked; `next()` goes to its next one,
 //                               false past the last (the page's key for the next question, #1260)
@@ -217,10 +218,10 @@ export class Renderers {
   /** Agent `id`'s view says `h` ({state, label}) of it; null: it says nothing any more. */
   said(id, h) {
     const was = this.heads.peek().get(id);
-    if (h === null ? was === undefined : was !== undefined && was.state === h.state && was.label === h.label && was.since === h.since && was.chat === (h.chat === true)) return;
+    if (h === null ? was === undefined : was !== undefined && was.state === h.state && was.label === h.label && was.since === h.since && was.chat === (h.chat === true) && was.robot === h.robot && was.mood === h.mood) return;
     const next = new Map(this.heads.peek());
     if (h === null) next.delete(id);
-    else next.set(id, { state: String(h.state ?? ""), label: String(h.label ?? ""), chat: h.chat === true, since: h.since, next: h.next });
+    else next.set(id, { state: String(h.state ?? ""), label: String(h.label ?? ""), chat: h.chat === true, robot: h.robot, mood: h.mood, since: h.since, next: h.next });
     this.heads.value = next;
   }
 

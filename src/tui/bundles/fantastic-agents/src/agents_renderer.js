@@ -1,5 +1,7 @@
 import { ViewModel, batch, computed, signal, untracked, view } from "@fantastic/client/vm.js";
-import { FACE_CSS, faceHtml, faceSvg, icon, iconSvg, kindOf } from "@fantastic/client/face.js";
+import { stand } from "@fantastic/robot/stand.js";
+import { FACE_CSS, faceOf, icon, iconSvg, kindOf } from "@fantastic/client/face.js";
+import { faceBox } from "@fantastic/client/face_view.js";
 
 // THE AGENT LIST'S RENDERER (`agents.tools`): the agent tree with each chat's state, what waits for
 // the person, and the project's files. ONE served file (`export function mount(ctx)`): its DOM lives
@@ -86,7 +88,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .badge.paused{display:grid;background:var(--fc-color-text-subtle);color:var(--fc-color-accent-on)}
 .badge.active{display:grid;border:2px solid var(--fc-color-status-info);border-top-color:transparent;background:var(--fc-color-surface-cell);animation:spin 1100ms linear infinite;animation-delay:var(--sd,0ms)}
 .gl>svg{display:block;width:100%;height:100%}
-.gl.paused>svg{filter:grayscale(1) opacity(.6)}
+.gl.paused>.face{filter:grayscale(1) opacity(.6)}
 /* the project's files */
 .pins{flex:none;max-height:40%;overflow-y:auto;scrollbar-width:none}
 .pins[hidden]{display:none}
@@ -591,6 +593,8 @@ var RESTORED = ["selected", "selPath", "first", "folded", "open", "filesOn", "fu
 export class AgentsVM extends ViewModel {
   tree = signal(null);
   chats = signal({});
+  // the colour of each chat's robot that has one of its own ({id: name}); null: not read yet
+  robots = signal(null);
   status = signal({});
   lines = signal({});
   inq = signal([]);
@@ -635,10 +639,10 @@ export class AgentsVM extends ViewModel {
   faces = computed(() => {
     var tree = this.tree.value, out = {};
     if (!tree || !this.asked.value) return null;
-    var chats = this.chats.value, filesId = this.filesId.value;
+    var chats = this.chats.value, filesId = this.filesId.value, robots = this.robots.value || {};
     var rows = treeRows(tree, chats, {}, {}, {}, null, { tools: true, pinned: true, filesId: filesId });
     rows.concat(pinRows(tree, chats, {}, {}, {}, null, "", { filesId: filesId })).forEach(function (r) {
-      if (r.kind === "agent") out[r.id] = faceOf(r, filesId !== "" && r.id === filesId);
+      if (r.kind === "agent") out[r.id] = pictureOf(r, filesId !== "" && r.id === filesId, robots[r.id] || "generic");
     });
     return out;
   });
@@ -647,7 +651,7 @@ export class AgentsVM extends ViewModel {
   face(id) {
     var all = this.faces.value;
     if (all === null) return undefined;
-    return typeof all[id] === "string" ? all[id] : null;
+    return all[id] === undefined ? null : all[id];
   }
 
   rows = computed(() => {
@@ -905,7 +909,7 @@ export class AgentsVM extends ViewModel {
     var id = typeof r.files_id === "string" ? r.files_id : "";
     var moved = this.#filesRead && (root !== this.filesRoot.peek() || id !== this.filesId.peek());
     this.#filesRead = true;
-    batch(() => { this.filesRoot.value = root; this.filesId.value = id; this.named.value = true; this.asked.value = true; });
+    batch(() => { this.filesRoot.value = root; this.filesId.value = id; this.named.value = true; this.asked.value = true; this.robots.value = r.robots || {}; });
     if (moved) this.#rereadDirs();
   }
   #rereadDirs() { return Promise.all(Object.keys(this.#watching).map((p) => this.#watchDir(p).then(() => this.#readDir(p)))); }
@@ -1076,8 +1080,29 @@ function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.cl
 // the picture of the agent of `row` as one drawing (what other views stand by its name): a chat's face, the files agent's tree,
 // any other agent's kind; and the same in the list's own row
 var handlerOf = function (row) { return row.tag + ".tools"; };
-export function faceOf(row, files) { return files && !row.chat ? iconSvg("tree") : faceSvg(row.id, handlerOf(row), row.chat); }
-function rowFace(row, files) { return row.chat ? faceOf(row, files) : files ? '<i class="face tool">' + icon("tree") + "</i>" : faceHtml(row.id, handlerOf(row), "", false); }
+export function pictureOf(row, files, robot) { return files && !row.chat ? iconSvg("tree") : faceOf(handlerOf(row), row.chat, robot); }
+// A CHAT'S ROBOT IS KEPT OVER THE REBUILDS: each list (`host`) has the box of every chat it drew, and puts it into the new row
+var boxes = new WeakMap();
+var MOOD = { thinking: "thinking", writing: "writing", retrying: "retrying" };
+export function moodOf(state) {
+  if (!state) return "idle";
+  if (state.kind === "ask") return "asks";
+  if (state.kind === "active") return MOOD[state.label] || "thinking";
+  return state.kind === "done" || state.kind === "failed" ? state.kind : "idle";
+}
+function rowFace(host, vm, row, files) {
+  if (!row.chat) {
+    var tool = faceBox(handlerOf(row), false);
+    if (files) tool.innerHTML = icon("tree");
+    return tool;
+  }
+  var kept = boxes.get(host), robots = vm.robots.value;
+  if (!kept) boxes.set(host, kept = new Map());
+  var box = kept.get(row.id);
+  if (!box) kept.set(row.id, box = faceBox(handlerOf(row), true));
+  if (robots) stand(box, { skin: robots[row.id] || "generic", mood: moodOf(row.state) });
+  return box;
+}
 function glyph(inner, cls) { var g = el("span", "gl" + (cls ? " " + cls : "")); g.innerHTML = inner; return g; }
 function foldButton(row, foldable, folded, onFold) {
   var tw = el("button", "tw" + (foldable ? " hov" : " none") + (foldable && !folded ? " open" : ""));
@@ -1108,7 +1133,7 @@ function askedBy(waiting, id) {
   for (var i = 0; i < waiting.length; i++) if (waiting[i].asker === id) return waiting[i].text;
   return "";
 }
-function agentRow(vm, row, moves) {
+function agentRow(host, vm, row, moves) {
   var selected = vm.selected.value, filesId = vm.filesId.value, inGroup = vm.inGroup.value;
   var w = el("div", "r a" + (row.chat ? "" : " t") + (selected === row.id ? " sel" : ""));
   w.setAttribute("role", "treeitem"); w.dataset.id = row.id;
@@ -1117,7 +1142,8 @@ function agentRow(vm, row, moves) {
   // `data-whole`: what the page shows of the row when the pointer rests on it (#1364)
   var b = el("button", "main hov"); b.type = "button"; b.dataset.part = "row-main"; if (row.name !== row.id) b.dataset.whole = row.name + "\n" + row.id;
   var state = row.chat && row.state ? row.state : null;
-  var g = glyph(rowFace(row, filesId !== "" && row.id === filesId), state ? state.kind : "");
+  var g = glyph("", state ? state.kind : "");
+  g.appendChild(rowFace(host, vm, row, filesId !== "" && row.id === filesId));
   g.dataset.part = "row-face";
   // ONE CLOCK for the animations: a rebuilt row carries on where every running spin is
   if (state && state.kind === "active") g.style.setProperty("--sd", animDelay(vm.clock.now(), 1100));
@@ -1192,7 +1218,7 @@ function treeRowsInto(host, vm, body) {
   var filesId = vm.filesId.value, base = 0, moves = motions(host, vm);
   vm.rows.value.forEach(function (row) {
     if (row.kind === "file") host.appendChild(fileRow(vm, row, base, body, moves));
-    else { if (filesId !== "" && row.id === filesId) base = row.depth; host.appendChild(agentRow(vm, row, moves)); }
+    else { if (filesId !== "" && row.id === filesId) base = row.depth; host.appendChild(agentRow(host, vm, row, moves)); }
   });
   if (vm.treeNote.value) host.appendChild(el("div", "note", "reading the files…"));
 }
@@ -1205,7 +1231,7 @@ function pinRowsInto(host, vm, body) {
   rows.forEach(function (row) {
     if (row.kind === "file") host.appendChild(fileRow(vm, row, 1, body, moves));
     else if (row.kind === "project") host.appendChild(projectRow(vm, row, moves));
-    else host.appendChild(agentRow(vm, row, moves));
+    else host.appendChild(agentRow(host, vm, row, moves));
   });
   if (vm.pinsNote.value) host.appendChild(el("div", "note", "reading the files…"));
 }

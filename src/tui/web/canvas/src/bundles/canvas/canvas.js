@@ -420,7 +420,7 @@ export async function mountCanvas(o) {
   // ─── the sidebar: the agent the presets name, its own renderer, when the page may draw it ───
   // until it is known whether a list comes, a view that asks for an agent's picture (`ctx.page.face`) is told nothing yet
   // with no list the canvas's own pictures stand by a sender's name
-  const faces = faceIn(() => vm.model.value.cells);
+  const faces = faceIn(() => vm.model.value.cells, () => renderers.heads.value);
   renderers.awaitList();
   void (async () => {
     const id = LISTS ? (await presets())?.sidebar : undefined;

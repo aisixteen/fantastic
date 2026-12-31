@@ -51,7 +51,7 @@ impl<'p> AgentsList<'p> {
         Ok(v.as_str().map(str::to_string))
     }
 
-    /// The picture agent `id`'s row draws, as its markup; `None` when the row is absent.
+    /// The picture agent `id`'s row draws: `robot <skin>`, or an icon's markup; `None` when the row is absent.
     ///
     /// # Errors
     /// The page's.
@@ -59,7 +59,7 @@ impl<'p> AgentsList<'p> {
         let v = self
             .row(id)
             .part("row-face")
-            .eval("(g) => g.querySelector('svg')?.outerHTML ?? ''")
+            .eval("(g) => { const c = g.querySelector('canvas'); return c ? 'robot ' + c.dataset.skin : g.querySelector('svg')?.outerHTML ?? ''; }")
             .await?;
         Ok(v.as_str().map(str::to_string))
     }

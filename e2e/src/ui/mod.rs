@@ -925,6 +925,43 @@ impl<'p> Part<'p> {
         self.read("eval", &format!("({f})(e)")).await
     }
 
+    /// The robot that stands in it (#1481): `{mood, skin, label, colours, box}`: its mood, its skin, its accessible label, how many
+    /// colours its picture has (one: nothing is drawn), and where it stands (`{x, y, w, h}`). `Null` when none does.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn robot(&self) -> crate::Result<Value> {
+        self.eval("(e) => { const c = e.querySelector('canvas'); if (!c) return null; const b = c.getBoundingClientRect(); const px = new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer); return {mood: c.dataset.mood, skin: c.dataset.skin, label: c.getAttribute('aria-label'), colours: new Set(px).size, box: {x: b.x, y: b.y, w: b.width, h: b.height}}; }")
+            .await
+    }
+
+    /// Keep, from now on, each mood its robot comes to and count its drawings; [`Part::robot_seen`] reads them.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn watch_robot(&self) -> crate::Result<()> {
+        self.eval("(e) => { const c = e.querySelector('canvas'), w = c.watched = {moods: [c.dataset.mood], draws: 0}; const pen = c.getContext('2d'), draw = pen.drawImage; pen.drawImage = function (...a) { w.draws++; return draw.apply(this, a); }; new MutationObserver((all) => { all.slice(1).forEach((m) => w.moods.push(m.oldValue)); w.moods.push(c.dataset.mood); }).observe(c, {attributes: true, attributeFilter: ['data-mood'], attributeOldValue: true}); return true; }")
+            .await
+            .map(|_| ())
+    }
+
+    /// What [`Part::watch_robot`] kept: the moods in their order, and the drawings so far.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn robot_seen(&self) -> crate::Result<(Vec<String>, u64)> {
+        let v = self
+            .eval("(e) => e.querySelector('canvas').watched")
+            .await?;
+        let moods = v["moods"].as_array().into_iter().flatten();
+        Ok((
+            moods
+                .filter_map(|m| m.as_str().map(str::to_string))
+                .collect(),
+            v["draws"].as_u64().unwrap_or(0),
+        ))
+    }
+
     /// Click it, as a person does: it must be drawn, in the viewport and the top element at
     /// its centre.
     ///
