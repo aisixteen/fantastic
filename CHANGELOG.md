@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- The `readme.md` of a state folder names the files that are there: `kernel_memory.db` is listed, `web/` is gone, `bundles/` is said to exist only when you made a bundle, and it says where keys are kept.
 - Canvas page (#1481): a living robot, the one of the app's icon, stands beside the composer of every AI chat. A chat's record picks its colour, `ui: {robot: lead}` (violet; `worker` yellow, `scout` green, `guard` red, `scribe` pink); without it, the icon's blue. A new installation's `lead` has the first. It shows what the chat does (idle, listening, reading, thinking, writing, using tools, waiting, asking you, trying again, failed, done, asleep) and goes from one to the next from where it is.
   - It is drawn by the page itself, in the colours of the page's skin; all robots of a page share one WebGL context. Its state is also its label for a screen reader.
   - It draws only while it moves: at rest in short bursts, asleep, out of sight or in a page in the background not at all. With "reduce motion" set in the system there is one still picture of each state. A browser with no WebGL 2 shows no robot.
