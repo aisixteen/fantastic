@@ -10,6 +10,8 @@ description = "The user's home (`user_store.tools`): the stored fantastic locati
 # API, next to the other base bundles, so every host depends on this crate.
 [dependencies]
 fantastic-kernel = { path = "../../fantastic-kernel" }
+# `off`: the disk work off the agents' threads
+fantastic-fs = { path = "../../fantastic-fs" }
 async-trait = "0.1"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
@@ -28,6 +30,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# a disk that does not answer
+fantastic-fs = { path = "../../fantastic-fs", features = ["test-support"] }
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
 tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time"] }
 tempfile = "3"

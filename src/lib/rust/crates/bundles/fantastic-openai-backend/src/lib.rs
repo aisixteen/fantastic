@@ -500,12 +500,11 @@ impl Handler for OpenAiBackendBundle {
         let call = match call.provider() {
             Ok(call) => call,
             Err(a) => {
-                return Ok(Some(fantastic_ai::usage::reply(
-                    kernel,
-                    agent_id.as_str(),
-                    BACKEND,
-                    a.reset == Some(true),
-                )))
+                let reset = a.reset == Some(true);
+                let counts = fantastic_ai::usage::off(kernel, agent_id, move |k, id| {
+                    fantastic_ai::usage::reply(k, id, BACKEND, reset)
+                });
+                return Ok(Some(counts.await));
             }
         };
         fantastic_ai::remote_provider::handle(
@@ -553,13 +552,13 @@ impl Handler for OpenAiBackendBundle {
         agent_id: &AgentId,
         kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
-        fantastic_ai::usage::flush(kernel, agent_id.as_str());
+        fantastic_ai::usage::off(kernel, agent_id, fantastic_ai::usage::flush).await;
         Ok(())
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         // this agent's counts go with it: an id re-created later starts clean
-        fantastic_ai::usage::forget(kernel, agent_id.as_str());
+        fantastic_ai::usage::off(kernel, agent_id, fantastic_ai::usage::forget).await;
         verbs::on_delete(agent_id, kernel).await;
         Ok(())
     }

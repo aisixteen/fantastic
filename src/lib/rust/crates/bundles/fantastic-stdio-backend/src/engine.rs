@@ -93,13 +93,17 @@ impl Session {
         let (program, args) = command.split_first().ok_or_else(|| {
             ProviderError::value_error(REFUSALS.render("no_program", &[("backend", BACKEND)]))
         })?;
-        let mut child = tokio::process::Command::new(program)
+        let mut start = tokio::process::Command::new(program);
+        start
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
+            .kill_on_drop(true);
+        // the OS reads the program first: off the threads the agents share
+        let started = tokio::task::spawn_blocking(move || start.spawn()).await;
+        let mut child = started
+            .unwrap_or_else(|e| Err(std::io::Error::other(e)))
             .map_err(|e| {
                 ProviderError::permanent(
                     REFUSALS.render(

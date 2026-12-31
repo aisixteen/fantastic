@@ -649,20 +649,26 @@ fn usage_of(kernel: &Kernel, agent_id: &AgentId) -> Arc<Mutex<Usage>> {
     )
 }
 
-/// The agent's base counts, read from its sidecar the first time this process asks.
+/// The agent's base counts, read from its sidecar the first time this process asks
+/// ([`preload_base`] asks first, off the threads the agents share).
 fn base_of(agent_id: &AgentId, kernel: &Kernel) -> Arc<Mutex<Usage>> {
     let shared = shared(kernel);
-    let mut table = shared.base.lock().expect("usage base poisoned");
-    if let Some(base) = table.get(agent_id.as_str()) {
-        return Arc::clone(base);
+    let known = shared
+        .base
+        .lock()
+        .expect("usage base poisoned")
+        .get(agent_id.as_str())
+        .cloned();
+    if let Some(base) = known {
+        return base;
     }
     // a file that cannot be read is the file's own error: the base is then this process's
     let loaded = Sidecar::of(agent_id, kernel)
         .and_then(|f| f.read())
         .map_or_else(Usage::default, |v| Usage::from_json(&v));
-    let base = Arc::new(Mutex::new(loaded));
-    table.insert(agent_id.as_str().to_string(), Arc::clone(&base));
-    base
+    let mut table = shared.base.lock().expect("usage base poisoned");
+    let base = table.entry(agent_id.as_str().to_string());
+    Arc::clone(base.or_insert_with(|| Arc::new(Mutex::new(loaded))))
 }
 
 /// Before the agent's counts are first read: with no sidecar, the base is what its
@@ -674,13 +680,22 @@ where
     F: FnOnce(R) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    if shared(kernel)
+    let known = shared(kernel)
         .base
         .lock()
         .expect("usage base poisoned")
-        .contains_key(agent_id.as_str())
-        || Sidecar::of(agent_id, kernel).is_some_and(|f| f.path().is_file())
-    {
+        .contains_key(agent_id.as_str());
+    let (me, k) = (agent_id.clone(), Arc::clone(kernel));
+    let known = known
+        || fantastic_fs::off(move || {
+            let file = Sidecar::of(&me, &k).is_some_and(|f| f.path().is_file());
+            if file {
+                base_of(&me, &k);
+            }
+            file
+        })
+        .await;
+    if known {
         return next(rec).await;
     }
     let id = agent_id.as_str().to_string();
@@ -1542,7 +1557,7 @@ where
     }
     let zero = Usage::default().to_json();
     if let Some(file) = Sidecar::of(agent_id, kernel) {
-        file.flush(&zero);
+        fantastic_fs::off(move || file.flush(&zero)).await;
         return next(rec).await;
     }
     fantastic_ai::remote_provider::keep_usage(
@@ -1866,7 +1881,8 @@ impl Handler for AnthropicBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
         if let Some(file) = Sidecar::of(agent_id, kernel) {
-            file.flush(&total_counts(agent_id, kernel).to_json());
+            let (me, k) = (agent_id.clone(), Arc::clone(kernel));
+            fantastic_fs::off(move || file.flush(&total_counts(&me, &k).to_json())).await;
         }
         Ok(())
     }
@@ -1874,7 +1890,8 @@ impl Handler for AnthropicBundle {
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         // this agent's counts go with it: an id re-created later starts clean
         forget_counts(kernel, agent_id.as_str());
-        Sidecar::forget(agent_id, kernel);
+        let (me, k) = (agent_id.clone(), Arc::clone(kernel));
+        fantastic_fs::off(move || Sidecar::forget(&me, &k)).await;
         verbs::on_delete(agent_id, kernel).await;
         Ok(())
     }

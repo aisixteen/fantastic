@@ -32,3 +32,59 @@ pub fn mode_of(path: impl AsRef<Path>) -> std::io::Result<u32> {
 pub fn own_uid() -> u32 {
     crate::sys::own_uid()
 }
+
+/// A named pipe in a file's place: whoever opens it waits until [`Self::free`] — a disk
+/// that does not answer. Nobody frees it in time: it frees itself, and `free` says so.
+#[cfg(unix)]
+pub struct Stuck {
+    path: std::path::PathBuf,
+    held: Option<std::sync::mpsc::Sender<()>>,
+    end: Option<std::thread::JoinHandle<bool>>,
+}
+
+#[cfg(unix)]
+impl Stuck {
+    /// The pipe at `path`.
+    ///
+    /// # Panics
+    /// The OS makes none there.
+    #[must_use]
+    pub fn at(path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref().to_path_buf();
+        crate::sys::mkfifo(&path).expect("a pipe");
+        let (held, told) = std::sync::mpsc::channel::<()>();
+        let at = path.clone();
+        let end = std::thread::spawn(move || {
+            let in_time = told.recv_timeout(std::time::Duration::from_secs(3)).is_ok();
+            // both ends: every opener that waits goes on, a reader reads an end; the name
+            // goes first, so nobody opens it again
+            let both = std::fs::OpenOptions::new().read(true).write(true).open(&at);
+            let _ = std::fs::remove_file(&at);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            drop(both);
+            in_time
+        });
+        Self {
+            path,
+            held: Some(held),
+            end: Some(end),
+        }
+    }
+
+    /// Where it is.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Let the openers go on. `false`: it had freed itself before.
+    ///
+    /// # Panics
+    /// Its thread did.
+    #[must_use]
+    pub fn free(mut self) -> bool {
+        let told = self.held.take().is_some_and(|h| h.send(()).is_ok());
+        let in_time = self.end.take().expect("freed once").join();
+        told && in_time.expect("the pipe's thread")
+    }
+}

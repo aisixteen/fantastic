@@ -35,6 +35,8 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# a disk that does not answer
+fantastic-fs = { path = "../../fantastic-fs", features = ["test-support"] }
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
 fantastic-ratatui = { path = "../../fantastic-ratatui" }
 tempfile = "3"

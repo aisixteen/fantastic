@@ -187,3 +187,23 @@ fn the_private_helpers_name_the_path_they_failed_on() {
     private_dirs(&home, &folder).unwrap();
     refused(read_private(&folder).unwrap_err(), &folder);
 }
+
+/// A home that the disk does not hand over holds up its own `list` alone.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_home_the_disk_does_not_hand_over_holds_up_no_other_call() {
+    let td = tempfile::tempdir().unwrap();
+    let home = td.path().join("home");
+    let k = kernel(&home);
+    let dir = home.join("fantastics/other");
+    private_dirs(&home, &dir).unwrap();
+    let stuck = fantastic_fs::test_support::Stuck::at(dir.join("fantastic.yaml"));
+    let k2 = Arc::clone(&k);
+    let waits = tokio::spawn(async move { call(&k2, "user", json!({"type": "list"})).await });
+    tokio::task::yield_now().await;
+    let r = call(&k, "user", json!({"type": "reflect"})).await;
+    assert_eq!(r["handler_module"], user_store::HANDLER_MODULE, "{r}");
+    assert!(!waits.is_finished(), "the list did not wait on the disk");
+    assert!(stuck.free(), "the answer came only once the disk did");
+    waits.await.unwrap();
+}

@@ -9,6 +9,7 @@
 use crate::{allow_list, clamped, gate_path, norm, readonly_refusal, verbs};
 use fantastic_bundle::quote_str;
 use fantastic_kernel::refusal as rf;
+use fantastic_kernel::{body_at, Blob};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -52,7 +53,7 @@ impl TextState {
     // edit takes its locks in sorted order so overlapping transactions cannot
     // deadlock. Entries are pruned once nobody but the map holds them.
 
-    async fn hold(&self, bridge: &str, paths: &[String]) -> Held<'_> {
+    async fn hold(self: &Arc<Self>, bridge: &str, paths: &[String]) -> Held {
         let mut keys: Vec<Key> = paths
             .iter()
             .map(|p| (bridge.to_string(), p.clone()))
@@ -70,7 +71,7 @@ impl TextState {
             guards.push(a.lock_owned().await);
         }
         Held {
-            map: &self.locks,
+            state: Arc::clone(self),
             keys,
             guards,
         }
@@ -78,16 +79,20 @@ impl TextState {
 }
 
 /// The held document locks — released (and pruned) on drop.
-struct Held<'a> {
-    map: &'a LockMap,
+struct Held {
+    state: Arc<TextState>,
     keys: Vec<Key>,
     guards: Vec<tokio::sync::OwnedMutexGuard<()>>,
 }
 
-impl Drop for Held<'_> {
+impl Drop for Held {
     fn drop(&mut self) {
         self.guards.clear();
-        let mut m = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut m = self
+            .state
+            .locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         for k in &self.keys {
             if m.get(k).is_some_and(|a| Arc::strong_count(a) == 1) {
                 m.remove(k);
@@ -202,9 +207,47 @@ fn not_found(root: &std::path::Path, path: &str) -> Value {
     v
 }
 
-/// One text verb. `blob` is the binary channel's body (`None` on the text
-/// channel).
+/// The documents a verb writes: what it locks before it reads.
+fn written(call: &verbs::Call) -> Vec<String> {
+    use verbs::Call;
+    match call {
+        Call::Write(a) => vec![key_of(a.path.as_deref().unwrap_or_default())],
+        Call::Append(a) => vec![key_of(&a.path)],
+        Call::Edit(a) => a.edits.iter().map(|e| key_of(&e.path)).collect(),
+        Call::Undo(a) => vec![key_of(&a.path)],
+        _ => Vec::new(),
+    }
+}
+
+/// One text verb of the bridge `at`. `body` is the binary channel's (`None` on the text
+/// channel). The document's lock is taken here, without a thread; the work on the disk runs
+/// off the agents' threads and holds the lock to its end.
 pub(crate) async fn dispatch(
+    st: &Arc<TextState>,
+    at: crate::At,
+    call: verbs::Call,
+    body: Option<Blob>,
+) -> Value {
+    let held = st.hold(&at.id.0, &written(&call)).await;
+    let st = Arc::clone(st);
+    fantastic_fs::off(move || {
+        let _held = held;
+        let blob = body_at(body.as_ref(), "bytes");
+        run(
+            &st,
+            &at.id.0,
+            &at.meta,
+            &at.root(),
+            &call,
+            blob,
+            at.readonly,
+        )
+    })
+    .await
+}
+
+/// [`dispatch`]'s work, its documents locked by the caller.
+fn run(
     st: &TextState,
     bridge: &str,
     meta: &Map<String, Value>,
@@ -216,10 +259,10 @@ pub(crate) async fn dispatch(
     use verbs::Call;
     match call {
         Call::Read(a) => read(bridge, meta, root, a),
-        Call::Write(a) => write(st, bridge, meta, root, a, blob, readonly).await,
-        Call::Append(a) => append(st, bridge, meta, root, a, blob, readonly).await,
-        Call::Edit(a) => edit(st, bridge, meta, root, a, blob, readonly).await,
-        Call::Undo(a) => undo(st, bridge, meta, root, a, readonly).await,
+        Call::Write(a) => write(st, bridge, meta, root, a, blob, readonly),
+        Call::Append(a) => append(st, bridge, meta, root, a, blob, readonly),
+        Call::Edit(a) => edit(st, bridge, meta, root, a, blob, readonly),
+        Call::Undo(a) => undo(st, bridge, meta, root, a, readonly),
         _ => unreachable!("only the text verbs are dispatched here"),
     }
 }
@@ -418,7 +461,7 @@ impl Utf8 {
     }
 }
 
-async fn write(
+fn write(
     st: &TextState,
     bridge: &str,
     meta: &Map<String, Value>,
@@ -442,7 +485,6 @@ async fn write(
         Err(e) => return e,
     };
     let key = key_of(path);
-    let _held = st.hold(bridge, std::slice::from_ref(&key)).await;
     let before = match current(root, path) {
         Ok(b) => b,
         Err(e) => return transport(e),
@@ -459,7 +501,7 @@ async fn write(
     json!({"path": path, "size": data.len(), "version": version_of(&data)})
 }
 
-async fn append(
+fn append(
     st: &TextState,
     bridge: &str,
     meta: &Map<String, Value>,
@@ -483,7 +525,6 @@ async fn append(
         Err(e) => return e,
     };
     let key = key_of(path);
-    let _held = st.hold(bridge, std::slice::from_ref(&key)).await;
     let before = match current(root, path) {
         Ok(b) => b,
         Err(e) => return transport(e),
@@ -600,7 +641,7 @@ struct Edit {
     new: Vec<u8>,
 }
 
-async fn edit(
+fn edit(
     st: &TextState,
     bridge: &str,
     meta: &Map<String, Value>,
@@ -766,8 +807,6 @@ async fn edit(
         Ok(r) => r,
         Err(e) => return e,
     };
-    let keys: Vec<String> = plan.iter().map(|e| key_of(&e.path)).collect();
-    let _held = st.hold(bridge, &keys).await;
     edit_txn(st, bridge, root, plan, a.dry_run)
 }
 
@@ -880,7 +919,7 @@ fn edit_txn(
     })
 }
 
-async fn undo(
+fn undo(
     st: &TextState,
     bridge: &str,
     meta: &Map<String, Value>,
@@ -894,7 +933,6 @@ async fn undo(
         Err(e) => return e,
     };
     let key = key_of(path);
-    let _held = st.hold(bridge, std::slice::from_ref(&key)).await;
     let slot_key = (bridge.to_string(), key);
     let Some(slot) = st.slots().get(&slot_key).cloned() else {
         let mut v = rf::refusal_hint(

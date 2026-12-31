@@ -10,6 +10,8 @@ description = "Process edge of the io family — a general-purpose COMMAND runne
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 fantastic-exec = { path = "../../fantastic-exec" }
+# `off`: a job's start off the agents' threads
+fantastic-fs = { path = "../../fantastic-fs" }
 async-trait = { workspace = true }
 serde = { workspace = true }
 schemars = { workspace = true }

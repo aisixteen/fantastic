@@ -1169,3 +1169,57 @@ fn no_refusal_prose_stays_in_the_code() {
     let problems = fantastic_kernel::refusal::check::inline_prose(&root);
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+/// A record that the disk does not hand over holds up `load_tree` alone: with one thread for
+/// every agent, the loader still answers the next call.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_record_the_disk_does_not_hand_over_holds_up_no_other_call() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = booted(&tmp);
+    let dir = tmp.path().join(".fantastic/agents/slow");
+    std::fs::create_dir_all(&dir).unwrap();
+    let stuck = fantastic_fs::test_support::Stuck::at(dir.join("agent.yaml"));
+    let root = kernel.root().expect("root").id.clone();
+    let (k, r) = (Arc::clone(&kernel), root.clone());
+    let waits = tokio::spawn(async move {
+        let item = Item::new(r, json!({"type": "load_tree"}));
+        fantastic_kernel::test_support::send_settled(&k, vec![item]).await
+    });
+    tokio::task::yield_now().await;
+    let r = root_reflect(&kernel, json!({"type": "reflect"})).await;
+    assert_eq!(r["id"], json!("kernel_state"), "{r}");
+    assert!(!waits.is_finished(), "the load did not wait on the disk");
+    assert!(stuck.free(), "the answer came only once the disk did");
+    waits.await.unwrap();
+}
+
+/// Records made at the same moment each take a place in their folder's order file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn records_written_at_once_are_all_in_the_order() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = booted(&tmp);
+    let root = kernel.root().expect("root").id.clone();
+    let made = (0..24).map(|i| {
+        let record = json!({"id": format!("r{i}"), "handler_module": "file_bridge.tools",
+                            "parent_id": "kernel_state"});
+        let item = Item::new(
+            root.clone(),
+            json!({"type": "persist_record", "record": record}),
+        );
+        let k = Arc::clone(&kernel);
+        tokio::spawn(
+            async move { fantastic_kernel::test_support::send_settled(&k, vec![item]).await },
+        )
+    });
+    for m in made.collect::<Vec<_>>() {
+        assert_eq!(m.await.unwrap()[0].result["ok"], json!(true));
+    }
+    let order = std::fs::read_to_string(tmp.path().join(".fantastic/children.yaml")).unwrap();
+    for i in 0..24 {
+        assert!(
+            order.lines().any(|l| l.ends_with(&format!(" r{i}"))),
+            "r{i} in {order}"
+        );
+    }
+}

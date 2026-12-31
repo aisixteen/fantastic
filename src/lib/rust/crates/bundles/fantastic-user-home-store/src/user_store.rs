@@ -78,8 +78,18 @@ fn io(p: &Path) -> impl Fn(std::io::Error) -> Value + '_ {
     move |e| refusal(BAD_ARG, format!("user_store: {}: {e}", p.display()))
 }
 
+/// `work` on the home, off the threads the agents share.
+async fn at_home<T: Send + 'static>(
+    place: &Arc<Place>,
+    work: impl FnOnce(&Place) -> T + Send + 'static,
+) -> T {
+    let place = Arc::clone(place);
+    fantastic_fs::off(move || work(&place)).await
+}
+
 /// This fantastic as the kernel says it is, read per call: the root's `guid`,
 /// and the switch and name off the agent's own record.
+#[derive(Clone)]
 struct Me {
     guid: Option<String>,
     on: bool,
@@ -481,11 +491,15 @@ impl UserStore {
             on,
             name: me.name.clone(),
         };
-        let at = if on {
-            self.place.place(&set)?.1
-        } else {
-            self.place.find(set.guid()?)?
-        };
+        let wanted = set.clone();
+        let at = at_home(&self.place, move |p| {
+            if wanted.on {
+                Ok(p.place(&wanted)?.1)
+            } else {
+                p.find(wanted.guid()?)
+            }
+        })
+        .await?;
         let d = kernel.defer()?;
         let (place, id, k, was) = (
             Arc::clone(&self.place),
@@ -499,13 +513,16 @@ impl UserStore {
             SWITCH,
             Value::Bool(on),
             move || async move {
-                let done = if on {
-                    place.write_here(&set).map(|s| json!({"stored": s}))
-                } else {
-                    at.as_deref()
-                        .map_or(Ok(()), Place::remove_folder)
-                        .map(|()| json!({"unstored": at.is_some()}))
-                };
+                let done = at_home(&place, move |p| {
+                    if on {
+                        p.write_here(&set).map(|s| json!({"stored": s}))
+                    } else {
+                        at.as_deref()
+                            .map_or(Ok(()), Place::remove_folder)
+                            .map(|()| json!({"unstored": at.is_some()}))
+                    }
+                })
+                .await;
                 match done {
                     Ok(mut out) => {
                         with(&mut out, SWITCH, Value::Bool(on));
@@ -543,7 +560,8 @@ impl UserStore {
         };
         let mut out = json!({"name": name, "folder": named.folder()?});
         if me.on {
-            self.place.place(&named)?;
+            let me = named.clone();
+            at_home(&self.place, move |p| p.place(&me).map(drop)).await?;
         }
         let d = kernel.defer()?;
         let (place, id, k, on, was) = (
@@ -562,7 +580,7 @@ impl UserStore {
                 if !on {
                     return Self::settle(&k, d, Ok(out));
                 }
-                match place.write_here(&named) {
+                match at_home(&place, move |p| p.write_here(&named)).await {
                     Ok(s) => {
                         with(&mut out, "stored", s);
                         Self::settle(&k, d, Ok(out));
@@ -621,9 +639,9 @@ impl Handler for UserStore {
     ) -> Result<Reply, BundleError> {
         let me = Me::of(agent_id, kernel);
         let out = match call {
-            verbs::Call::Boot(_) => return Ok(self.place.boot(&me)),
+            verbs::Call::Boot(_) => return Ok(at_home(&self.place, move |p| p.boot(&me)).await),
             verbs::Call::Reflect(_) => return Ok(Some(self.place.reflect(&me))),
-            verbs::Call::List(_) => self.place.list(&me),
+            verbs::Call::List(_) => at_home(&self.place, move |p| p.list(&me)).await,
             verbs::Call::RegisterHomeFolder(a) => {
                 self.register_home_folder(agent_id, kernel, &me, a.value)
                     .await
@@ -631,10 +649,14 @@ impl Handler for UserStore {
             verbs::Call::NameHomeFolder(a) => {
                 self.name_home_folder(agent_id, kernel, &me, a.name).await
             }
-            verbs::Call::SetCanvas(a) => self.place.set_canvas(&me, a.url),
-            verbs::Call::Unstore(a) => self.place.unstore(&me, &a.guid),
-            verbs::Call::UnstoreOthers(_) => self.place.unstore_others(&me),
-            verbs::Call::Shutdown(_) => self.place.shutdown(&me),
+            verbs::Call::SetCanvas(a) => {
+                at_home(&self.place, move |p| p.set_canvas(&me, a.url)).await
+            }
+            verbs::Call::Unstore(a) => at_home(&self.place, move |p| p.unstore(&me, &a.guid)).await,
+            verbs::Call::UnstoreOthers(_) => {
+                at_home(&self.place, move |p| p.unstore_others(&me)).await
+            }
+            verbs::Call::Shutdown(_) => at_home(&self.place, move |p| p.shutdown(&me)).await,
         };
         Ok(Some(out.unwrap_or_else(|r| r)))
     }

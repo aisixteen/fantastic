@@ -460,21 +460,6 @@ async fn reveal_refuses_a_path_that_climbs_out_of_its_folder() {
     );
 }
 
-/// `open_view` on a bridge that is gone names it, and makes nothing.
-#[tokio::test]
-async fn open_view_on_a_bridge_that_is_gone_names_it() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let k = mk(&tmp).await;
-    let r = views::open_view_verb(
-        &k,
-        &Map::new(),
-        &AgentId::from("gone"),
-        &args(json!({"kind": "folder", "path": "."})),
-    )
-    .await;
-    assert_eq!(r, json!({"error": "no agent gone"}));
-}
-
 /// A source that never moves on, and a bridge that answers with no reply at all.
 struct Stuck;
 
@@ -610,4 +595,29 @@ async fn a_view_that_names_no_bridge_says_which_field_is_empty() {
         "{r}"
     );
     assert!(r.get("files").is_none(), "{r}");
+}
+
+/// A disk that does not answer holds up the call that asked it, and no other: with one
+/// thread for every agent, a bridge that waits on the disk still answers the next call.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_disk_that_does_not_answer_holds_up_no_other_call() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk(&tmp).await;
+    let stuck = fantastic_fs::test_support::Stuck::at(served(&tmp).join("stuck"));
+    let k2 = Arc::clone(&k);
+    let waits = tokio::spawn(async move {
+        ask(
+            &k2,
+            "fb",
+            json!({"type": "write_stream", "path": "stuck", "truncate": true}),
+        )
+        .await
+    });
+    tokio::task::yield_now().await;
+    let r = ask(&k, "fb", json!({"type": "list", "path": "."})).await;
+    assert!(r["files"].is_array(), "{r}");
+    assert!(!waits.is_finished(), "the write did not wait on the disk");
+    assert!(stuck.free(), "the answer came only once the disk did");
+    waits.await.unwrap();
 }

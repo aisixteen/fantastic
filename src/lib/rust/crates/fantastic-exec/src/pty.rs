@@ -255,7 +255,7 @@ async fn end(
     }
     let pasted = pty.lock().paste_dir.take();
     if let Some(dir) = pasted {
-        let _ = fantastic_fs::remove(&dir, "", true);
+        let _ = fantastic_fs::off(move || fantastic_fs::remove(&dir, "", true)).await;
     }
     jobs::settle_run(kernel, owner, job_id);
     kernel
@@ -469,6 +469,33 @@ pub fn paste_image_text(kernel: &Kernel, owner: &AgentId, job_id: i64) -> Value 
     }
 }
 
+/// The pasted image as a file of the terminal's scratch folder, made with the first one.
+fn pasted(pty: &Pty, owner: &AgentId, mime: Mime, data: &[u8]) -> Result<PathBuf, String> {
+    let known = pty.lock().paste_dir.clone();
+    let dir = match known {
+        Some(d) => d,
+        None => {
+            let made =
+                sys::mkdtemp(&format!("fantastic_paste_{owner}_")).map_err(|e| e.to_string())?;
+            // two first pastes at once: one folder stays
+            let kept = pty
+                .lock()
+                .paste_dir
+                .get_or_insert_with(|| made.clone())
+                .clone();
+            if kept != made {
+                let _ = fantastic_fs::remove(&made, "", true);
+            }
+            kept
+        }
+    };
+    let name = format!("paste_{}.{}", crate::rand_hex8(), mime.ext());
+    // The scratch dir is a system temp dir (outside cwd by design) — written
+    // through `fs`, the one disk module.
+    fantastic_fs::write_bytes(&dir, &name, data, false, None)?;
+    Ok(dir.join(&name))
+}
+
 /// `paste_image {job_id, data:bytes, mime}` — the BINARY channel: `data` IS the blob.
 pub async fn paste_image_reply(
     kernel: &Kernel,
@@ -488,35 +515,17 @@ pub async fn paste_image_reply(
             &crate::REFUSALS.render("at_most", &[("max", &MAX_PASTE_IMAGE.to_string())]),
         );
     }
-    let ext = mime.ext();
-    let dir = {
-        let existing = pty.lock().paste_dir.clone();
-        match existing {
-            Some(d) => d,
-            None => match sys::mkdtemp(&format!("fantastic_paste_{owner}_")) {
-                Ok(d) => {
-                    pty.lock().paste_dir = Some(d.clone());
-                    d
-                }
-                Err(e) => {
-                    return refusal(
-                        TRANSPORT_ERROR,
-                        crate::REFUSALS.render("paste_failed", &[("e", &e.to_string())]),
-                    )
-                }
-            },
-        }
-    };
-    let name = format!("paste_{}.{ext}", crate::rand_hex8());
-    // The scratch dir is a system temp dir (outside cwd by design) — written
-    // through `fs`, the one disk module.
-    if let Err(e) = fantastic_fs::write_bytes(&dir, &name, data, false, None) {
-        return refusal(
+    let failed = |e: &str| {
+        refusal(
             TRANSPORT_ERROR,
-            crate::REFUSALS.render("paste_failed", &[("e", &e.to_string())]),
-        );
-    }
-    let path = dir.join(&name).to_string_lossy().to_string();
+            crate::REFUSALS.render("paste_failed", &[("e", e)]),
+        )
+    };
+    let (at, by, image) = (Arc::clone(&pty), owner.clone(), data.to_vec());
+    let path = match fantastic_fs::off(move || pasted(&at, &by, mime, &image)).await {
+        Ok(p) => p.to_string_lossy().to_string(),
+        Err(e) => return failed(&e),
+    };
     let _guard = pty.write_lock.lock().await;
     // the path at the cursor with a trailing space, no newline — pasting must not submit
     if let Err(e) = write_all(&pty, format!("{path} ").as_bytes()).await {

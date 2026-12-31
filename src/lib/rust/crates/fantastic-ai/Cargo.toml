@@ -10,6 +10,8 @@ description = "The AI agent machinery (state, verbs, the pass, prompt assembly, 
 # text helpers (`py_strip`, `quote_str`, ...)
 fantastic-bundle = { path = "../fantastic-bundle" }
 fantastic-kernel = { path = "../fantastic-kernel" }
+# `off`: the usage file off the agents' threads
+fantastic-fs = { path = "../fantastic-fs" }
 async-trait = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }

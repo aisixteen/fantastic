@@ -16,8 +16,12 @@ async-trait = { workspace = true }
 serde = { workspace = true }
 schemars = { workspace = true }
 serde_json = { workspace = true }
+# a loader's writes, one after another
+tokio = { workspace = true }
 
 [dev-dependencies]
+# a disk that does not answer
+fantastic-fs = { path = "../../fantastic-fs", features = ["test-support"] }
 # the file bridge a loader test registers
 fantastic-file = { path = "../fantastic-file" }
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }

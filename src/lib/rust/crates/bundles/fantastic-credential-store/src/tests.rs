@@ -14,6 +14,8 @@ use fantastic_kernel::test_support::as_agent;
 use fantastic_kernel::test_support::register_root_loader;
 use fantastic_kernel::test_support::symlink;
 use fantastic_kernel::{Item, Outcome};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 const KEY: &str = "sk-live-0123456789abcdef";
 const KEY2: &str = "sk-live-rotated-fedcba98";
@@ -1544,4 +1546,53 @@ async fn a_keychain_failure_is_raised_and_changes_no_record() {
             assert_eq!(store_meta(&k, "refs"), declared, "{payload}");
         }
     }
+}
+
+/// A keychain that answers only when told (a person is asked for their password), or by
+/// itself after a while.
+struct AskingKeychain(Mutex<std::sync::mpsc::Receiver<()>>, Arc<AtomicBool>);
+
+impl Keychain for AskingKeychain {
+    fn get_password(&self, _service: &str, _account: &str) -> Result<Option<String>, String> {
+        let told = self.0.lock().unwrap();
+        let in_time = told.recv_timeout(std::time::Duration::from_secs(3)).is_ok();
+        self.1.store(in_time, Ordering::SeqCst);
+        Ok(None)
+    }
+
+    fn set_password(&self, _service: &str, _account: &str, _password: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn delete_password(&self, _service: &str, _account: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// While the keychain asks a person, the calls of every other agent are answered: with one
+/// thread for all of them, only the `get` that needs the secret waits.
+#[tokio::test]
+async fn a_keychain_that_waits_for_a_person_holds_up_no_other_call() {
+    let (answer, told) = std::sync::mpsc::channel();
+    let in_time = Arc::new(AtomicBool::new(false));
+    let keychain = Arc::new(AskingKeychain(Mutex::new(told), Arc::clone(&in_time)));
+    let (k, _tmp) = mk_on(keychain, json!({"backend": "keychain"})).await;
+    seed(&k).await;
+    let k2 = Arc::clone(&k);
+    let waits = tokio::spawn(async move {
+        let get = json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"});
+        call(&k2, get, Some("alice")).await
+    });
+    tokio::task::yield_now().await;
+    let r = call(&k, json!({"type": "reflect"}), Some("bob"))
+        .await
+        .result;
+    assert_eq!(r["id"], json!("creds"), "{r}");
+    assert!(!waits.is_finished(), "the get did not wait on the keychain");
+    answer.send(()).unwrap();
+    waits.await.unwrap();
+    assert!(
+        in_time.load(Ordering::SeqCst),
+        "the answer came only once the keychain did"
+    );
 }

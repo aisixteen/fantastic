@@ -107,7 +107,7 @@ pub(crate) fn own_uid() -> u32 {
 }
 
 /// `mkfifo(path, 0o600)` — a FIFO, which only POSIX has.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn mkfifo(path: &Path) -> io::Result<()> {
     let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
     // SAFETY: a valid NUL-terminated path; mkfifo has no other preconditions.

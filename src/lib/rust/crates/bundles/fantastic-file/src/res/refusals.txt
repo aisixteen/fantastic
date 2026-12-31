@@ -196,9 +196,6 @@ a root-relative path inside the root
 @@ file_path
 a file path (the root is a folder)
 
-@@ no_agent_id
-no agent {agent_id}
-
 @@ view_kind
 view must be `file` or `folder` — a view of one path on this bridge; open one with open_view
 

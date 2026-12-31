@@ -80,6 +80,33 @@ pub struct Spawned {
     pub ctrl: CtrlStream,
 }
 
+/// A job that runs and that no row holds yet. Dropped so (the call that started it was cut
+/// while the OS made it), it is killed: nobody else knows of it.
+pub struct Unheld(Option<Spawned>);
+
+impl Unheld {
+    /// The caller holds the job from here.
+    #[must_use]
+    pub fn hold(mut self) -> Spawned {
+        self.0.take().expect("held once")
+    }
+}
+
+impl From<Spawned> for Unheld {
+    fn from(s: Spawned) -> Self {
+        Self(Some(s))
+    }
+}
+
+impl Drop for Unheld {
+    fn drop(&mut self) {
+        let pid = self.0.as_ref().and_then(|s| s.child.id());
+        if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) {
+            kill_session(pid);
+        }
+    }
+}
+
 /// Spawn `argv` AS GIVEN (already gated by the caller's regex allowlist on the
 /// shell-joined line — the bridge's `command_permitted` is the ONLY path here, which is
 /// what makes the allowlist unbypassable) with a control socket on an inherited fd.
@@ -198,5 +225,32 @@ mod tests {
         let ended = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await;
         kill_session(pid);
         assert!(ended.is_ok(), "cat waits on the kernel's stdin");
+    }
+
+    /// A job no row holds is killed when it is dropped; one that is held runs on.
+    #[tokio::test]
+    async fn a_job_nobody_holds_is_killed() {
+        let argv = ["/bin/sleep".to_string(), "30".to_string()];
+        let start = || spawn_job(&argv, "a", &Map::new(), "/").expect("spawned");
+        let pid_of = |s: &Spawned| s.child.id().expect("a pid") as i32;
+        // SAFETY: signal 0 only asks whether the process is there.
+        let there = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+        let job = start();
+        let kept = pid_of(&job);
+        let mut job = Unheld::from(job).hold();
+        assert!(matches!(job.child.try_wait(), Ok(None)), "a held job runs");
+        kill_session(kept);
+        let job = start();
+        let lost = pid_of(&job);
+        drop(Unheld::from(job));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while there(lost) && std::time::Instant::now() < end {
+            // the runtime reaps a dropped child when the next one ends
+            let _ = tokio::process::Command::new("/bin/sleep")
+                .arg("0")
+                .status()
+                .await;
+        }
+        assert!(!there(lost), "the job outlived its lost start");
     }
 }
