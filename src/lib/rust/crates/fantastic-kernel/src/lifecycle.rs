@@ -621,9 +621,6 @@ fn stage(
     // shared entry (the declared shape of `can` included); the kernel only routes
     // the refusal. Then the `can` lines against the legal shape.
     let mut meta = bundle.check_write("create_agent", &meta, &Map::new(), None)?;
-    if let Some(why) = bundle.validate_in(kernel, &meta) {
-        return Err(crate::refusal::refusal(crate::refusal::INVALID_META, why));
-    }
     if let Some(why) = bad_can(&meta) {
         return Err(crate::refusal::refusal(crate::refusal::INVALID_META, &why));
     }
@@ -850,6 +847,16 @@ pub(crate) async fn create_agent(
             }
         }
     }
+    for s in &staged {
+        let why = match &s.agent.handler_module {
+            Some(hm) => misplaced(kernel, hm, s.agent.record().meta).await,
+            None => None,
+        };
+        if let Some(why) = why {
+            unstage(kernel, &staged);
+            return crate::refusal::refusal(crate::refusal::INVALID_META, why);
+        }
+    }
     let mut reply = Value::Null;
     for (i, s) in staged.into_iter().enumerate() {
         let rec = announce(kernel, s).await;
@@ -858,6 +865,20 @@ pub(crate) async fn create_agent(
         }
     }
     reply
+}
+
+/// What the bundle `hm` finds wrong with the fields `meta` where this kernel stands
+/// ([`crate::bundle::Handler::validate_in`]). It may look at the disk, so it runs off the
+/// threads the agents share.
+pub(crate) async fn misplaced(
+    kernel: &Arc<Kernel>,
+    hm: &str,
+    meta: Map<String, Value>,
+) -> Option<String> {
+    let bundle = kernel.bundles.get(hm)?;
+    let k = Arc::clone(kernel);
+    let judged = tokio::task::spawn_blocking(move || bundle.validate_in(&k, &meta)).await;
+    judged.unwrap_or_else(|e| Some(e.to_string()))
 }
 
 /// The rest of a create: the `added` event, the boot, the parent's `agent_created`.

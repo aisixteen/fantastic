@@ -751,17 +751,27 @@ async fn start_job(
         }
     };
 
-    let spawned = match dims {
-        None => spawn::spawn_job(&argv, agent_id.as_str(), &env, &cwd).map(|s| (s, None)),
-        Some((cols, rows)) => {
-            env.insert("TERM".to_string(), json!("xterm-256color"));
-            spawn::spawn_pty(&argv, agent_id.as_str(), &env, &cwd, cols, rows)
-                .map(|(s, master)| (s, Some(pty::Pty::new(master, cols, rows))))
-        }
-    };
+    if dims.is_some() {
+        env.insert("TERM".to_string(), json!("xterm-256color"));
+    }
+    // the OS reads the program and enters its folder before it answers: off the threads
+    // the agents share
+    let (me, at) = (agent_id.clone(), cwd.clone());
+    let spawned = fantastic_fs::off(move || {
+        let made = match dims {
+            None => spawn::spawn_job(&argv, me.as_str(), &env, &at).map(|s| (s, None)),
+            Some((cols, rows)) => spawn::spawn_pty(&argv, me.as_str(), &env, &at, cols, rows)
+                .map(|(s, master)| (s, Some(pty::Pty::new(master, cols, rows)))),
+        };
+        made.map(|(s, p)| (spawn::Unheld::from(s), p)).map_err(|e| {
+            let cwd_failed = sys::cwd_failed(&e, &at);
+            (e, cwd_failed)
+        })
+    })
+    .await;
     let (spawned, pty_state) = match spawned {
-        Ok(s) => s,
-        Err(e) if e.get_ref().is_some_and(|r| r.is::<spawn::NoPath>()) => {
+        Ok((s, p)) => (s.hold(), p),
+        Err((e, _)) if e.get_ref().is_some_and(|r| r.is::<spawn::NoPath>()) => {
             let mut v = refusal_hint(
                 MISSING_ARG,
                 REFUSALS.render("bare_command", &[("command", &quote_str(&command))]),
@@ -770,12 +780,11 @@ async fn start_job(
             with(&mut v, "arg", json!("PATH"));
             return Err(v);
         }
-        Err(e) => {
+        Err((e, cwd_failed)) => {
             // The spawn error names the COMMAND as the filename (`No such file or
             // directory: 'nope'`). A MISSING `cwd` is named instead: a leg
             // whose cwd does not exist answering `No such file or directory:
             // 'python3'` would send the model hunting an interpreter that is there.
-            let cwd_failed = sys::cwd_failed(&e, &cwd);
             let culprit = if cwd_failed { &cwd } else { &command };
             let error = REFUSALS.render(
                 "spawn_failed",

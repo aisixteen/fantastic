@@ -137,9 +137,10 @@ fn roster_line(id: &str) -> Value {
 /// the caller drops it, so a test run leaves the tree exactly as it found it.
 async fn boot_with_manifest(text: &str) -> (Arc<Kernel>, tempfile::TempDir) {
     let kernel = mk_kernel();
-    let (fixture, path) = write_manifest(text);
-    // Operator send (top-level → ungated); create_agent auto-boots the loader,
-    // which hydrates the roster.
+    // the create boots the loader too, and that pass goes on after the create answered: it
+    // gets an empty roster, so the `boot` below is the one pass over `text`
+    let (fixture, path) = write_manifest("agents: []");
+    // Operator send (top-level → ungated)
     let rec = fantastic_kernel::test_support::send_settled(
         &kernel,
         vec![Item::new(
@@ -157,9 +158,8 @@ async fn boot_with_manifest(text: &str) -> (Arc<Kernel>, tempfile::TempDir) {
     .remove(0)
     .result;
     assert_eq!(rec["id"], json!("static_loader"), "loader create: {rec}");
-    // the create's boot answers at once and its hydration goes on as calls (#795); a
-    // `boot` sent AS A CALL settles once its own hydration did — idempotent by id, so it
-    // is the test's barrier that the roster is in the tree
+    std::fs::write(fixture.path().join("fantastic.yaml"), text).unwrap();
+    // a `boot` sent AS A CALL settles once its own hydration did (#795)
     let again = fantastic_kernel::test_support::send_settled(
         &kernel,
         vec![Item::new(
@@ -246,6 +246,18 @@ async fn boot_is_idempotent_by_id() {
     assert!(reapplied.contains(&"memory".to_string()) && reapplied.contains(&"worker".to_string()));
     assert_eq!(r["created"], json!([]));
     assert_eq!(kernel.agent_ids().len(), before);
+}
+
+/// The roster pass of a boot the kernel runs itself goes on after its answer: wait for the
+/// roster's agent `id`.
+async fn until_made(kernel: &Arc<Kernel>, id: &str) {
+    for _ in 0..500 {
+        if kernel.exists(id) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the hydration made no {id}");
 }
 
 /// Create a static_loader under the root with `manifest`; returns the create reply.
@@ -336,6 +348,7 @@ async fn the_manifest_is_read_against_the_state_folder() {
     let rec = create_loader(&kernel, "sl_state", json!(rel)).await;
     assert!(rec.get("error").is_none(), "{rec}");
     for id in ["memory", "worker"] {
+        until_made(&kernel, id).await;
         assert_eq!(
             record(&kernel, id).parent_id,
             Some("sl_state".to_string()),
@@ -964,16 +977,7 @@ async fn the_boot_after_load_is_the_same_pass_as_at_create() {
     // a boot the kernel runs directly answers at once (#795): the roster's creates are
     // calls, and the agent is back once they settled
     assert_eq!(out.result, json!({"booted": true}), "{}", out.result);
-    for _ in 0..500 {
-        if kernel.exists("memory") {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert!(
-        kernel.exists("memory"),
-        "the hydration re-created the roster"
-    );
+    until_made(&kernel, "memory").await;
 }
 
 /// A loader whose record holds no create line still builds its roster: the roster
@@ -998,6 +1002,7 @@ async fn a_loader_without_a_create_line_builds_its_roster_by_position() {
     .remove(0)
     .result;
     assert_eq!(rec["id"], json!("static_loader"), "{rec}");
+    until_made(&kernel, "memory").await;
     assert_eq!(
         record(&kernel, "memory").parent_id.as_deref(),
         Some("static_loader")

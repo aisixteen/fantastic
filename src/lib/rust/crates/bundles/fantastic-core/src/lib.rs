@@ -72,6 +72,9 @@ struct LoaderState {
 #[derive(Default)]
 pub struct KernelStateBundle {
     state: Mutex<HashMap<String, LoaderState>>,
+    /// Per loader: its record writes go one after another, for each may read and rewrite
+    /// the order file of a folder.
+    writes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// The loader's own disk dir: a `root` meta overrides the agent's address, so a
@@ -324,11 +327,7 @@ impl KernelStateBundle {
     }
 
     /// Read the tree under the loader's root.
-    async fn load_tree(
-        &self,
-        agent: &Arc<Agent>,
-        kernel: &Arc<Kernel>,
-    ) -> Result<Value, BundleError> {
+    fn load_tree(agent: &Arc<Agent>, kernel: &Arc<Kernel>) -> Result<Value, BundleError> {
         let root_dir = loader_root(kernel, agent)?;
         let root = clamp(kernel, &root_dir)?;
         // The loader reads its disk record when its folder is its own address;
@@ -346,15 +345,31 @@ impl KernelStateBundle {
         }))
     }
 
-    async fn persist_record(
+    /// `work` on the loader's folder, after the writes before it.
+    async fn writing(
         &self,
+        agent: Arc<Agent>,
+        kernel: &Arc<Kernel>,
+        work: impl FnOnce(&Arc<Agent>, &Arc<Kernel>) -> Result<Value, BundleError> + Send + 'static,
+    ) -> Result<Value, BundleError> {
+        let writes = {
+            let mut all = self.writes.lock().expect("writes poisoned");
+            Arc::clone(all.entry(agent.id.0.clone()).or_default())
+        };
+        let turn = writes.lock_owned().await;
+        let k = Arc::clone(kernel);
+        fantastic_fs::off(move || {
+            let _turn = turn;
+            work(&agent, &k)
+        })
+        .await
+    }
+
+    fn persist_record(
         agent: &Arc<Agent>,
-        args: verbs::PersistRecord,
+        args: &verbs::PersistRecord,
         kernel: &Arc<Kernel>,
     ) -> Result<Value, BundleError> {
-        if let Some(denied) = guard_own_tree("persist_record", agent) {
-            return Ok(denied);
-        }
         let record = &args.record;
         // the declaration made `id` an agent-id-shaped text and `parent_id` that or null
         let id = record.get("id").and_then(Value::as_str).unwrap_or("");
@@ -375,15 +390,11 @@ impl KernelStateBundle {
         Ok(json!({ "ok": true }))
     }
 
-    async fn forget_record(
-        &self,
+    fn forget_record(
         agent: &Arc<Agent>,
-        args: verbs::ForgetRecord,
+        args: &verbs::ForgetRecord,
         kernel: &Arc<Kernel>,
     ) -> Result<Value, BundleError> {
-        if let Some(denied) = guard_own_tree("forget_record", agent) {
-            return Ok(denied);
-        }
         let target = args.id.as_str();
         let parent = args.parent_id.as_deref();
         let mut at = Places::new(agent, kernel);
@@ -573,9 +584,24 @@ impl Handler for KernelStateBundle {
             }),
             verbs::Call::Boot(_) => self.boot(&agent, kernel).await?,
             verbs::Call::Shutdown(_) => Value::Null,
-            verbs::Call::LoadTree(_) => self.load_tree(&agent, kernel).await?,
-            verbs::Call::PersistRecord(args) => self.persist_record(&agent, args, kernel).await?,
-            verbs::Call::ForgetRecord(args) => self.forget_record(&agent, args, kernel).await?,
+            verbs::Call::LoadTree(_) => {
+                let k = Arc::clone(kernel);
+                fantastic_fs::off(move || Self::load_tree(&agent, &k)).await?
+            }
+            verbs::Call::PersistRecord(args) => match guard_own_tree("persist_record", &agent) {
+                Some(denied) => denied,
+                None => {
+                    let work = move |a: &_, k: &_| Self::persist_record(a, &args, k);
+                    self.writing(agent, kernel, work).await?
+                }
+            },
+            verbs::Call::ForgetRecord(args) => match guard_own_tree("forget_record", &agent) {
+                Some(denied) => denied,
+                None => {
+                    let work = move |a: &_, k: &_| Self::forget_record(a, &args, k);
+                    self.writing(agent, kernel, work).await?
+                }
+            },
             verbs::Call::PersistBlob(args) => {
                 persistence::persist_blob(kernel, &agent, &args.agent_id, &args.name, &args.content)
                     .await?

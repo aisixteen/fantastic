@@ -577,7 +577,8 @@ where
                 over.insert(crate::dialect::CALL_FORM.into(), json!(f.id()));
             }
             // the pass's counts land on its model and its calling chat (`usage`'s by_model, by_agent)
-            let counter = crate::usage::counter(&kernel, me.as_str())
+            let counter = crate::usage::off(&kernel, &me, crate::usage::counter)
+                .await
                 .for_pass(chosen.as_deref(), crate::usage::caller_of(&args.rid));
             let mut r = complete(&me, &args, &kernel, build(over, key, counter)).await;
             if chosen.is_some() {

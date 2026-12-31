@@ -351,24 +351,42 @@ fn table(kernel: &Kernel) -> Arc<Table> {
 #[must_use]
 pub fn counter(kernel: &Kernel, agent_id: &str) -> Counter {
     let t = table(kernel);
-    let mut map = t.0.lock().expect("usage table poisoned");
-    map.entry(agent_id.to_string())
-        .or_insert_with(|| {
-            let file = crate::usage_file::Sidecar::of(&AgentId::from(agent_id), kernel);
-            Counter {
-                kept: file.map(|file| {
-                    let base = file
-                        .read()
-                        .map_or_else(Ledger::default, |v| Ledger::from_json(&v));
-                    Arc::new(Kept {
-                        base: Mutex::new(base),
-                        file,
-                    })
-                }),
-                ..Counter::default()
-            }
-        })
-        .clone()
+    let known = |c: Option<Counter>| {
+        let mut map = t.0.lock().expect("usage table poisoned");
+        match c {
+            Some(c) => Some(map.entry(agent_id.to_string()).or_insert(c).clone()),
+            None => map.get(agent_id).cloned(),
+        }
+    };
+    if let Some(c) = known(None) {
+        return c;
+    }
+    // read with no lock held: a disk that does not answer keeps no other agent's counts
+    let file = crate::usage_file::Sidecar::of(&AgentId::from(agent_id), kernel);
+    let fresh = Counter {
+        kept: file.map(|file| {
+            let base = file
+                .read()
+                .map_or_else(Ledger::default, |v| Ledger::from_json(&v));
+            Arc::new(Kept {
+                base: Mutex::new(base),
+                file,
+            })
+        }),
+        ..Counter::default()
+    };
+    known(Some(fresh)).expect("just put")
+}
+
+/// `work` on the counts of `agent_id` off the threads the agents share: the first look at
+/// them reads the usage file, a reset, a stop and a delete write it.
+pub async fn off<T: Send + 'static>(
+    kernel: &Arc<Kernel>,
+    agent_id: &AgentId,
+    work: impl FnOnce(&Kernel, &str) -> T + Send + 'static,
+) -> T {
+    let (k, id) = (Arc::clone(kernel), agent_id.clone());
+    fantastic_fs::off(move || work(&k, id.as_str())).await
 }
 
 /// The agent's counts as the `usage` verb shows them (the module doc's shape), priced at

@@ -676,7 +676,8 @@ impl CredentialStoreBundle {
         let job: Job = Box::new(move |next| {
             Box::pin(async move {
                 let pid = d.pid();
-                let reply = match step(&id, &k) {
+                let (me, kk) = (id.clone(), Arc::clone(&k));
+                let reply = match fantastic_fs::off(move || step(&me, &kk)).await {
                     Err(e) => {
                         let raised = json!({"error": e.to_string(), "raised": true});
                         k.settle_deferred(
@@ -1005,7 +1006,11 @@ impl Handler for CredentialStoreBundle {
                     })
                     .await;
             }
-            Call::Get(a) => self.get(agent_id, &a, kernel)?,
+            Call::Get(a) => {
+                let me = Self::with_keychain(Arc::clone(&self.keychain));
+                let (id, k) = (agent_id.clone(), Arc::clone(kernel));
+                fantastic_fs::off(move || me.get(&id, &a, &k)).await?
+            }
             Call::List(_) => Self::list(agent_id, kernel),
             Call::Forget(a) => {
                 let keychain = Arc::clone(&self.keychain);

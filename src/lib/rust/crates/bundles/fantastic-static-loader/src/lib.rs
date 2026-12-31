@@ -307,10 +307,12 @@ fn hydrate(mut h: Hydration) -> std::pin::Pin<Box<dyn std::future::Future<Output
 /// A boot the kernel runs directly (its create, `kernel_start`) answers
 /// `{booted: true}` at once, and the hydration goes on as calls.
 async fn boot(agent: &Arc<Agent>, kernel: &Arc<Kernel>) -> Value {
-    let agents = match kernel
-        .state_dir()
-        .and_then(|base| load_manifest(agent, &base))
-    {
+    let base = match kernel.state_dir() {
+        Ok(b) => b,
+        Err(e) => return refused(e),
+    };
+    let me = Arc::clone(agent);
+    let agents = match fantastic_fs::off(move || load_manifest(&me, &base)).await {
         Ok(a) => a,
         Err(e) => return refused(e),
     };

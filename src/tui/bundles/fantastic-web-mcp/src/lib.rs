@@ -305,7 +305,9 @@ async fn write_config(
     path: String,
     done: Then<Result<(), String>>,
 ) {
-    let entry = match server_entry() {
+    // the disk says where this program is
+    let own = tokio::task::spawn_blocking(server_entry).await;
+    let entry = match own.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(e) => e,
         Err(e) => return done(Err(e)).await,
     };

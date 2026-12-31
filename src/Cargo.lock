@@ -1174,6 +1174,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "fantastic-bundle",
+ "fantastic-fs",
  "fantastic-kernel",
  "futures-util",
  "image",
@@ -1208,6 +1209,7 @@ dependencies = [
  "async-trait",
  "fantastic-ai",
  "fantastic-bundle",
+ "fantastic-fs",
  "fantastic-kernel",
  "futures-util",
  "reqwest",
@@ -1302,6 +1304,7 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1348,6 +1351,7 @@ dependencies = [
  "fancy-regex 0.11.0",
  "fantastic-bundle",
  "fantastic-exec",
+ "fantastic-fs",
  "fantastic-kernel",
  "schemars 0.8.22",
  "serde",
@@ -1379,6 +1383,7 @@ dependencies = [
  "fantastic-bundle",
  "fantastic-kernel",
  "libc",
+ "tokio",
  "windows-sys 0.61.2",
 ]
 
@@ -1737,6 +1742,7 @@ name = "fantastic-user-home-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "fantastic-fs",
  "fantastic-kernel",
  "schemars 0.8.22",
  "serde",

@@ -33,7 +33,7 @@ use notify::event::{EventKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{json, Value};
 
-use crate::views;
+use crate::{views, At};
 
 /// A burst of disk events (an editor's save) inside this window is one `changed`
 /// per path.
@@ -159,12 +159,15 @@ fn judge(last: Option<&Stamp>, now: Option<&Stamp>) -> Option<&'static str> {
     }
 }
 
-/// What one bridge holds: each watched path and who holds it, the live
+/// Each watched path and who holds it.
+type Paths = BTreeMap<String, BTreeSet<String>>;
+
+/// What one bridge holds: its watched paths, the live
 /// watcher (dropping it ends its task: the task keeps only a `Weak` to it), and the
 /// holders let go of as they were deleted.
 #[derive(Default)]
 struct Held {
-    paths: BTreeMap<String, BTreeSet<String>>,
+    paths: Paths,
     watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
     gone: Gone,
 }
@@ -201,7 +204,9 @@ impl Gone {
 /// Every bridge's watches, for the kernel the bundle is registered in.
 #[derive(Default)]
 pub(crate) struct Watches {
-    by_bridge: Mutex<HashMap<String, Held>>,
+    /// One lock per bridge: a change of its watch waits for the disk, and no other
+    /// bridge's does with it.
+    by_bridge: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Held>>>>,
 }
 
 /// Who holds a watch: the sending agent, or the operator.
@@ -237,8 +242,8 @@ fn nearest_existing(target: &Path) -> Option<(PathBuf, PathBuf)> {
     }
 }
 
-fn paths_json(held: &Held) -> Value {
-    json!(held.paths.keys().collect::<Vec<_>>())
+fn paths_json(held: &Paths) -> Value {
+    json!(held.keys().collect::<Vec<_>>())
 }
 
 /// What the held paths look like on disk right now.
@@ -396,285 +401,408 @@ fn seed(root: &Path, norms: &[String], missing: &BTreeSet<String>) -> HashMap<St
 }
 
 impl Watches {
-    /// `watch_path {path}` after the exposure gate (the caller's `exposure`).
-    pub(crate) fn watch_path(
-        &self,
-        agent_id: &AgentId,
-        root: &Path,
-        path: &str,
-        kernel: &Arc<Kernel>,
-    ) -> Value {
-        let norm = crate::norm(path)
+    fn of(&self, bridge: &str) -> Arc<tokio::sync::Mutex<Held>> {
+        let mut all = self.by_bridge.lock().expect("watches");
+        Arc::clone(all.entry(bridge.to_string()).or_default())
+    }
+
+    /// `watch_path {path}`, exposed.
+    pub(crate) async fn watch_path(&self, at: At, path: String) -> Value {
+        let me = caller();
+        let (at, root) = fantastic_fs::off(move || {
+            let root = gate(&at, &path).map(|root| (root, path));
+            (at, root)
+        })
+        .await;
+        let (root, path) = match root {
+            Ok(r) => r,
+            Err(refused) => return refused,
+        };
+        let norm = crate::norm(&path)
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| ".".into());
-        let mut all = self.by_bridge.lock().expect("watches");
-        let held = all.entry(agent_id.0.clone()).or_default();
-        let me = caller();
+        let mut held = self.of(&at.id.0).lock_owned().await;
         // a call made before its caller was deleted takes no hold: nothing would release it
-        if held.gone.has(kernel, &me) {
+        if held.gone.has(&at.kernel, &me) {
             return rf::unknown_agent(&me);
         }
-        let was_holder = held.paths.get(&norm).is_some_and(|h| h.contains(&me));
-        held.paths
-            .entry(norm.clone())
-            .or_default()
-            .insert(me.clone());
+        let mut paths = held.paths.clone();
+        paths.entry(norm.clone()).or_default().insert(me);
         // A missing path is accepted and pending: its nearest existing ancestor
         // is armed until the path appears.
-        let missing = match rewatch(agent_id, held, root, kernel) {
-            Ok(missing) => missing,
+        let armed = match arm(&at, root, &paths).await {
+            Ok(armed) => armed,
+            // a watch that did not arm is not a watch: the holds stay as they were
             Err(e) => {
-                // a watch that did not arm is not a watch: roll this caller's new
-                // hold back, and re-arm what the others still hold
-                if !was_holder {
-                    if let Some(h) = held.paths.get_mut(&norm) {
-                        h.remove(&me);
-                        if h.is_empty() {
-                            held.paths.remove(&norm);
-                        }
-                    }
-                }
-                let _ = rewatch(agent_id, held, root, kernel);
                 return rf::refusal_hint(
                     rf::TRANSPORT_ERROR,
-                    crate::REFUSALS.render(
-                        "watch_unarmed",
-                        &[("path", &quote_str(&norm)), ("e", &e.to_string())],
-                    ),
+                    crate::REFUSALS
+                        .render("watch_unarmed", &[("path", &quote_str(&norm)), ("e", &e)]),
                     crate::REFUSALS.text("watch_unarmed_hint"),
                 );
             }
         };
-        let mut out = json!({"watching": norm, "paths": paths_json(held)});
-        if missing.contains(&norm) {
+        let mut out = json!({"watching": norm, "paths": paths_json(&paths)});
+        if armed.as_ref().is_some_and(|a| a.pending(&norm)) {
             out["pending"] = json!(true);
         }
+        held.put(&at, paths, armed);
         out
     }
 
     /// `unwatch_path {path}`: drop the caller's hold.
-    pub(crate) fn unwatch_path(
-        &self,
-        agent_id: &AgentId,
-        root: &Path,
-        path: &str,
-        kernel: &Arc<Kernel>,
-    ) -> Value {
-        let norm = crate::norm(path)
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| ".".into());
-        let mut all = self.by_bridge.lock().expect("watches");
-        let held = all.entry(agent_id.0.clone()).or_default();
-        if let Some(holders) = held.paths.get_mut(&norm) {
-            holders.remove(&caller());
+    pub(crate) async fn unwatch_path(&self, at: At, path: String) -> Value {
+        let me = caller();
+        let (at, root) = fantastic_fs::off(move || {
+            let root = at.root();
+            (at, root)
+        })
+        .await;
+        let root = match crate::clamped(&root) {
+            Ok(r) => r.to_path_buf(),
+            Err(e) => return e,
+        };
+        // a path no hold can be on (absolute, or leading out) is the
+        // caller's argument: refused, never read as the root's hold
+        let Some(norm) = crate::norm(&path) else {
+            return fantastic_fs::off(move || {
+                crate::path_refusal("unwatch_path", "path", &root, &path)
+            })
+            .await;
+        };
+        let norm = if norm.is_empty() { ".".into() } else { norm };
+        let mut held = self.of(&at.id.0).lock_owned().await;
+        let mut paths = held.paths.clone();
+        if let Some(holders) = paths.get_mut(&norm) {
+            holders.remove(&me);
             if holders.is_empty() {
-                held.paths.remove(&norm);
+                paths.remove(&norm);
             }
         }
-        // what is left was armed before; a re-arm that fails now leaves no watch
-        // for it, and the reply still reports the hold as dropped
-        let _ = rewatch(agent_id, held, root, kernel);
-        json!({"watching": false, "paths": paths_json(held)})
+        held.keep(&at, Some(root), paths).await;
+        json!({"watching": false, "paths": paths_json(&held.paths)})
     }
 
-    /// `holder` is being deleted: drop every hold it has on this bridge, whatever its
+    /// `holder` is being deleted: drop every hold it has on the bridge `at`, whatever its
     /// paths, and mark it gone, so a `watch_path` of its that reaches the bridge after
     /// this takes no hold.
-    pub(crate) fn release_holder(
-        &self,
-        agent_id: &AgentId,
-        holder: &Arc<Agent>,
-        root: &Path,
-        kernel: &Arc<Kernel>,
-    ) {
-        let mut all = self.by_bridge.lock().expect("watches");
-        let held = all.entry(agent_id.0.clone()).or_default();
+    pub(crate) async fn release_holder(&self, at: At, holder: &Arc<Agent>) {
+        let mut held = self.of(&at.id.0).lock_owned().await;
         held.gone.mark(holder);
-        held.paths.retain(|_, holders| {
+        let mut paths = held.paths.clone();
+        paths.retain(|_, holders| {
             holders.remove(&holder.id.0);
             !holders.is_empty()
         });
-        let _ = rewatch(agent_id, held, root, kernel);
+        let (at, root) = fantastic_fs::off(move || {
+            let root = at.root().ok();
+            (at, root)
+        })
+        .await;
+        held.keep(&at, root, paths).await;
     }
 
     /// The bridge is going away: its watcher (and so its task) goes with it.
     pub(crate) fn drop_bridge(&self, agent_id: &AgentId) {
-        self.by_bridge.lock().expect("watches").remove(&agent_id.0);
+        let gone = self.by_bridge.lock().expect("watches").remove(&agent_id.0);
+        // closing a disk watch may keep its thread
+        drop(tokio::task::spawn_blocking(move || drop(gone)));
     }
 }
 
-/// (Re)start the ONE disk watcher a bridge runs, over the paths held now. The old
-/// watcher is dropped first: its channel closes and its task ends. Returns the
-/// held paths that are missing (pending) at arming time, or why the watch could
-/// not be armed.
-fn rewatch(
-    agent_id: &AgentId,
-    held: &mut Held,
-    root: &Path,
-    kernel: &Arc<Kernel>,
-) -> Result<BTreeSet<String>, String> {
-    held.watcher = None;
-    if held.paths.is_empty() {
-        return Ok(BTreeSet::new());
-    }
-    let norms: Vec<String> = held.paths.keys().cloned().collect();
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Heard>();
-    // the watcher alone keeps the channel open: dropped, it ends the task
-    let record = tx.downgrade();
-    let waiting = Arc::new(Waiting::default());
-    let offered = Arc::clone(&waiting);
-    let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        if let Ok(ev) = res {
-            offer(&offered, &tx, ev);
+/// The folder a `watch_path` of `path` watches in, or its refusal. A folder on the way to
+/// an exposed path is watched as it is listed.
+fn gate(at: &At, path: &str) -> Result<PathBuf, Value> {
+    let (root, allow) = (at.root(), crate::allow_list(&at.meta));
+    if !crate::leads_to(&allow, path) {
+        if let Some(refused) = crate::gate_path("watch_path", "path", &root, &allow, path) {
+            return Err(refused);
         }
-    })
-    .map_err(|e| crate::REFUSALS.render("watcher_no_start", &[("e", &e.to_string())]))?;
-    let watcher = Arc::new(Mutex::new(watcher));
-    let weak = Arc::downgrade(&watcher);
-    let mut armed = BTreeSet::new();
-    let mut lay = settle(root, &norms, &weak, &mut armed)?;
-    let missing = lay.missing.clone();
-    // the stamps the judgement starts from: what the disk holds at the arm
-    let mut stamps = seed(root, &norms, &missing);
-    held.watcher = Some(watcher);
-    let me = agent_id.clone();
-    let k = Arc::clone(kernel);
-    let bridge = agent_id.0.clone();
-    let tap = Tap {
-        kernel: Arc::downgrade(kernel),
-        token: kernel.add_lifecycle_subscriber(Arc::new(move |ev: &Value, _body| {
-            if moves(ev, &bridge) {
-                if let Some(tx) = record.upgrade() {
-                    let _ = tx.send(Heard::Record);
-                }
+    }
+    crate::clamped(&root).map(Path::to_path_buf)
+}
+
+impl Held {
+    /// Hold `paths` from now on, watched by `armed`: with no pause in between, so a call cut
+    /// on its way leaves the watch as it was. The old watcher goes once the new one stands.
+    fn put(&mut self, at: &At, paths: Paths, armed: Option<Armed>) {
+        let old = std::mem::replace(&mut self.watcher, armed.as_ref().map(Armed::watcher));
+        // closing a disk watch may keep its thread
+        drop(tokio::task::spawn_blocking(move || drop(old)));
+        self.paths.clone_from(&paths);
+        if let Some(armed) = armed {
+            armed.follow(at, paths);
+        }
+    }
+
+    /// Hold `paths`, some of what was held. What is left was armed before; a re-arm that
+    /// fails now, or a `root` that is no folder it may serve, leaves no watch for it.
+    async fn keep(&mut self, at: &At, root: Option<PathBuf>, paths: Paths) {
+        if paths == self.paths {
+            return;
+        }
+        let armed = match root {
+            Some(root) => arm(at, root, &paths).await.ok().flatten(),
+            None => None,
+        };
+        self.put(at, paths, armed);
+    }
+}
+
+/// A disk watch that stands and is not followed yet.
+struct Armed {
+    watcher: Arc<Mutex<RecommendedWatcher>>,
+    watching: Watching,
+    /// The watcher alone keeps the channel open: dropped, it ends the task.
+    record: tokio::sync::mpsc::WeakUnboundedSender<Heard>,
+    rx: tokio::sync::mpsc::UnboundedReceiver<Heard>,
+    waiting: Arc<Waiting>,
+}
+
+/// Arm the ONE disk watcher a bridge runs, over `paths` in `root`; none for no path. Says
+/// why when it could not be armed.
+async fn arm(at: &At, root: PathBuf, paths: &Paths) -> Result<Option<Armed>, String> {
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let norms: Vec<String> = paths.keys().cloned().collect();
+    let (kernel, me) = (Arc::clone(&at.kernel), at.id.clone());
+    let armed = fantastic_fs::off(move || Armed::at(kernel, me, root, norms)).await?;
+    Ok(Some(armed))
+}
+
+impl Armed {
+    fn at(
+        kernel: Arc<Kernel>,
+        me: AgentId,
+        root: PathBuf,
+        norms: Vec<String>,
+    ) -> Result<Self, String> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Heard>();
+        let record = tx.downgrade();
+        let waiting = Arc::new(Waiting::default());
+        let offered = Arc::clone(&waiting);
+        let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let Ok(ev) = res {
+                offer(&offered, &tx, ev);
             }
-        })),
-    };
-    // The holders as they stand now: every watch change re-arms this task, so the
-    // snapshot is the holders of this watcher's life.
-    let holders = held.paths.clone();
-    // what this watch shows: the folder it was armed in, and the bridge's `allow`
-    let mut shown = (Some(root.to_path_buf()), shows(kernel, agent_id).1);
-    kernel.spawn_task(agent_id, "watch_path", async move {
-        let _tap = tap;
-        let mut batch: HashSet<notify::Event> = HashSet::new();
-        // the first pass has no events: it judges the pending paths as armed, and the
-        // record, which may have been written between its read for the arm and the tap
-        let mut first_pass = true;
-        loop {
-            let mut closed = false;
-            let mut written = first_pass;
-            if !first_pass {
-                (written, closed) = hear(&mut rx, &waiting, &mut batch).await;
-                if closed && batch.is_empty() && !written {
-                    return;
-                }
-            }
-            first_pass = false;
-            // the record names another folder, or shows other paths: every path is judged
-            // again there, what was shown against what is
-            let now = written.then(|| shows(&k, &me)).filter(|n| *n != shown);
-            if let Some(now) = now {
-                let was = visible(&stamps, &shown.1);
-                shown = now;
-                batch.clear();
-                leave(&weak, &mut armed);
-                (lay, stamps) = (Layout::default(), HashMap::new());
-                if let Some(root) = &shown.0 {
-                    if let Ok(l) = settle(root, &norms, &weak, &mut armed) {
-                        lay = l;
+        })
+        .map_err(|e| crate::REFUSALS.render("watcher_no_start", &[("e", &e.to_string())]))?;
+        let watcher = Arc::new(Mutex::new(watcher));
+        let weak = Arc::downgrade(&watcher);
+        let mut armed = BTreeSet::new();
+        let lay = settle(&root, &norms, &weak, &mut armed)?;
+        // the stamps the judgement starts from: what the disk holds at the arm
+        let stamps = seed(&root, &norms, &lay.missing);
+        // what this watch shows: the folder it was armed in, and the bridge's `allow`
+        let shown = (Some(root), shows(&kernel, &me).1);
+        Ok(Self {
+            watcher,
+            watching: Watching {
+                kernel,
+                me,
+                norms,
+                weak,
+                armed,
+                lay,
+                stamps,
+                shown,
+            },
+            record,
+            rx,
+            waiting,
+        })
+    }
+
+    fn watcher(&self) -> Arc<Mutex<RecommendedWatcher>> {
+        Arc::clone(&self.watcher)
+    }
+
+    /// Was the held path `norm` missing when the watch was armed?
+    fn pending(&self, norm: &str) -> bool {
+        self.watching.lay.missing.contains(norm)
+    }
+
+    /// The task that hears this watch, for `holders`: as they stand now, for every watch
+    /// change arms a new one.
+    fn follow(self, at: &At, holders: Paths) {
+        let Self {
+            mut watching,
+            record,
+            mut rx,
+            waiting,
+            ..
+        } = self;
+        let (k, me) = (Arc::clone(&at.kernel), at.id.clone());
+        let bridge = me.0.clone();
+        let tap = Tap {
+            kernel: Arc::downgrade(&k),
+            token: k.add_lifecycle_subscriber(Arc::new(move |ev: &Value, _body| {
+                if moves(ev, &bridge) {
+                    if let Some(tx) = record.upgrade() {
+                        let _ = tx.send(Heard::Record);
                     }
-                    stamps = seed(root, &norms, &BTreeSet::new());
                 }
-                let is = visible(&stamps, &shown.1);
-                let paths: BTreeSet<&String> = was.keys().chain(is.keys()).collect();
-                for rel in paths {
-                    if let Some(kind) = judge(was.get(rel), is.get(rel)) {
-                        tell(&k, &me, &holders, rel, kind).await;
+            })),
+        };
+        at.kernel.spawn_task(&at.id, "watch_path", async move {
+            let _tap = tap;
+            // the first pass has no events: it judges the pending paths as armed, and the
+            // record, which may have been written between its read for the arm and the tap
+            let mut first_pass = true;
+            loop {
+                let mut batch: HashSet<notify::Event> = HashSet::new();
+                let (mut written, mut closed) = (true, false);
+                if !first_pass {
+                    (written, closed) = hear(&mut rx, &waiting, &mut batch).await;
+                    if closed && batch.is_empty() && !written {
+                        return;
                     }
                 }
-            }
-            // no folder it may serve: nothing to judge until its record names one
-            let Some(root) = shown.0.clone() else {
-                batch.clear();
+                first_pass = false;
+                let (back, moved, changes) = fantastic_fs::off(move || {
+                    let moved = if written {
+                        watching.moved(&mut batch)
+                    } else {
+                        Vec::new()
+                    };
+                    let changes = watching.judged(&batch);
+                    (watching, moved, changes)
+                })
+                .await;
+                watching = back;
+                for (rel, kind) in moved {
+                    tell(&k, &me, &holders, &rel, kind).await;
+                }
+                // `allow` is read LIVE: a path the bridge stopped showing after the
+                // watch was armed reports nothing more.
+                let allow = k
+                    .resolve_target(me.as_str())
+                    .map(|a| crate::allow_list(&a.record().meta))
+                    .unwrap_or_default();
+                for (rel, kind) in changes {
+                    if crate::listed(&allow, &rel) {
+                        tell(&k, &me, &holders, &rel, kind).await;
+                    }
+                }
                 if closed {
                     return;
                 }
-                continue;
-            };
-            // a held folder replaced within the batch is judged itself, and so is a held
-            // file in a replaced folder: no event names them
-            let replaced = disarm(&batch, &lay, &mut armed);
-            // re-arm closer to any held path whose folders have appeared since; a
-            // failed re-arm keeps the layout the watch already has
-            if let Ok(l) = settle(&root, &norms, &weak, &mut armed) {
-                lay = l;
             }
-            // Judge, then settle again, until the settle arms nothing new. The
-            // layout is read before the stamps, so a folder or file that appeared in
-            // between is judged here but its folder is not armed yet: a later write
-            // to it would raise no event. When the second settle arms something,
-            // every path is judged once more, and the last settle is the one that
-            // armed nothing: a change after it is an event, a change before it is
-            // in the stamps.
-            let mut changes: Vec<(String, &'static str)> = Vec::new();
-            loop {
-                // the paths to judge: the path of every event (an access is no
-                // change), and every held path with no stamp (a pending one)
-                let mut touched: BTreeSet<String> = replaced.iter().cloned().collect();
-                for ev in &batch {
-                    if matches!(ev.kind, EventKind::Access(_)) {
-                        continue;
-                    }
-                    for p in &ev.paths {
-                        if let Some(rel) = relative(p, &lay.files, &lay.dirs) {
-                            touched.insert(rel);
-                        }
-                    }
+        });
+    }
+}
+
+/// A path that changed, and how.
+type Change = (String, &'static str);
+
+/// What a watch knows of the disk: read and judged off the agents' threads.
+struct Watching {
+    kernel: Arc<Kernel>,
+    me: AgentId,
+    /// The held paths.
+    norms: Vec<String>,
+    weak: Weak<Mutex<RecommendedWatcher>>,
+    /// The folders watched.
+    armed: BTreeSet<PathBuf>,
+    lay: Layout,
+    /// What each path looked like when it was last judged.
+    stamps: HashMap<String, Stamp>,
+    /// What the bridge shows: its folder and its `allow`.
+    shown: (Option<PathBuf>, Vec<String>),
+}
+
+impl Watching {
+    /// The bridge's record was written. When it names another folder, or shows other
+    /// paths, every path is judged again there, what was shown against what is; the events
+    /// of `batch` are of the old one.
+    fn moved(&mut self, batch: &mut HashSet<notify::Event>) -> Vec<Change> {
+        let now = shows(&self.kernel, &self.me);
+        if now == self.shown {
+            return Vec::new();
+        }
+        let was = visible(&self.stamps, &self.shown.1);
+        self.shown = now;
+        batch.clear();
+        leave(&self.weak, &mut self.armed);
+        (self.lay, self.stamps) = (Layout::default(), HashMap::new());
+        if let Some(root) = self.shown.0.clone() {
+            self.settle(&root);
+            self.stamps = seed(&root, &self.norms, &BTreeSet::new());
+        }
+        let is = visible(&self.stamps, &self.shown.1);
+        let paths: BTreeSet<&String> = was.keys().chain(is.keys()).collect();
+        paths
+            .into_iter()
+            .filter_map(|rel| judge(was.get(rel), is.get(rel)).map(|kind| (rel.clone(), kind)))
+            .collect()
+    }
+
+    /// Re-arm closer to any held path whose folders have appeared since; a
+    /// failed re-arm keeps the layout the watch already has.
+    fn settle(&mut self, root: &Path) {
+        if let Ok(l) = settle(root, &self.norms, &self.weak, &mut self.armed) {
+            self.lay = l;
+        }
+    }
+
+    /// What changed, by the events of `batch` and the paths still pending.
+    fn judged(&mut self, batch: &HashSet<notify::Event>) -> Vec<Change> {
+        // no folder it may serve: nothing to judge until its record names one
+        let Some(root) = self.shown.0.clone() else {
+            return Vec::new();
+        };
+        // a held folder replaced within the batch is judged itself, and so is a held
+        // file in a replaced folder: no event names them
+        let replaced = disarm(batch, &self.lay, &mut self.armed);
+        self.settle(&root);
+        // Judge, then settle again, until the settle arms nothing new. The
+        // layout is read before the stamps, so a folder or file that appeared in
+        // between is judged here but its folder is not armed yet: a later write
+        // to it would raise no event. When the second settle arms something,
+        // every path is judged once more, and the last settle is the one that
+        // armed nothing: a change after it is an event, a change before it is
+        // in the stamps.
+        let mut changes: Vec<Change> = Vec::new();
+        loop {
+            // the paths to judge: the path of every event (an access is no
+            // change), and every held path with no stamp (a pending one)
+            let mut touched: BTreeSet<String> = replaced.iter().cloned().collect();
+            for ev in batch {
+                if matches!(ev.kind, EventKind::Access(_)) {
+                    continue;
                 }
-                touched.extend(norms.iter().filter(|n| !stamps.contains_key(*n)).cloned());
-                // each is judged against its LAST stamp, never the arm stamp, and the
-                // stamp is kept current even when the path is not exposed
-                for rel in touched {
-                    let now = stamp_of(&under(&root, &rel));
-                    if let Some(kind) = judge(stamps.get(&rel), now.as_ref()) {
-                        changes.push((rel.clone(), kind));
+                for p in &ev.paths {
+                    if let Some(rel) = relative(p, &self.lay.files, &self.lay.dirs) {
+                        touched.insert(rel);
                     }
-                    match now {
-                        Some(s) => {
-                            stamps.insert(rel, s);
-                        }
-                        None => {
-                            stamps.remove(&rel);
-                        }
-                    }
-                }
-                let armed_before = armed.len();
-                if let Ok(l) = settle(&root, &norms, &weak, &mut armed) {
-                    lay = l;
-                }
-                if armed.len() == armed_before {
-                    break;
                 }
             }
-            batch.clear();
-            // `allow` is read LIVE: a path the bridge stopped showing after the
-            // watch was armed reports nothing more.
-            let allow = k
-                .resolve_target(me.as_str())
-                .map(|a| crate::allow_list(&a.record().meta))
-                .unwrap_or_default();
-            for (rel, kind) in changes {
-                if crate::listed(&allow, &rel) {
-                    tell(&k, &me, &holders, &rel, kind).await;
+            let pending = self.norms.iter().filter(|n| !self.stamps.contains_key(*n));
+            touched.extend(pending.cloned());
+            // each is judged against its LAST stamp, never the arm stamp, and the
+            // stamp is kept current even when the path is not exposed
+            for rel in touched {
+                let now = stamp_of(&under(&root, &rel));
+                if let Some(kind) = judge(self.stamps.get(&rel), now.as_ref()) {
+                    changes.push((rel.clone(), kind));
+                }
+                match now {
+                    Some(s) => {
+                        self.stamps.insert(rel, s);
+                    }
+                    None => {
+                        self.stamps.remove(&rel);
+                    }
                 }
             }
-            if closed {
-                return;
+            let armed_before = self.armed.len();
+            self.settle(&root);
+            if self.armed.len() == armed_before {
+                return changes;
             }
         }
-    });
-    Ok(missing)
+    }
 }
 
 /// The disk events sent to a watch's task that it has not taken yet.

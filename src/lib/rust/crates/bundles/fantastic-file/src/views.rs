@@ -17,7 +17,7 @@ use fantastic_kernel::refusal as rf;
 use fantastic_kernel::{Agent, AgentId, DynVerb, Item, Kernel, Verb};
 use serde_json::{json, Map, Value};
 
-use super::{clamp_root, gate_path, norm, verbs};
+use super::{gate_path, norm, verbs};
 
 pub(crate) const FILE: &str = "file";
 pub(crate) const FOLDER: &str = "folder";
@@ -1031,37 +1031,51 @@ async fn reveal(kernel: &Arc<Kernel>, own: &str, bridge: &str, a: &verbs::Reveal
 /// The `open_view` verb on a bridge: the arguments checked,
 /// then the view reused or made. The path must be exposed (`allow`), as any
 /// path verb's is.
-pub(crate) async fn open_view_verb(
-    kernel: &Arc<Kernel>,
-    meta: &Map<String, Value>,
-    agent_id: &AgentId,
-    a: &verbs::OpenView,
-) -> Value {
+pub(crate) async fn open_view_verb(at: super::At, a: verbs::OpenView) -> Value {
     let kind = match a.kind {
         verbs::ViewKind::File => FILE,
         verbs::ViewKind::Folder => FOLDER,
     };
-    let path = a.path.as_str();
-    let Some(bridge) = kernel.resolve_target(agent_id.as_str()) else {
-        return json!({"error": crate::REFUSALS.render("no_agent_id", &[("agent_id", &agent_id.to_string())])});
-    };
-    let root = clamp_root(meta, kernel, &bridge.root_path);
+    let (at, path) = fantastic_fs::off(move || {
+        let path = open_path(&at, kind, &a.path);
+        (at, path.map(|p| (p, a.id)))
+    })
+    .await;
+    match path {
+        Ok((path, chosen)) => {
+            open_view(&at.kernel, &at.agent, kind, &path, chosen.as_deref()).await
+        }
+        Err(refused) => refused,
+    }
+}
+
+/// The path a view of `kind` may open on the bridge `at`, normalised, or the refusal.
+fn open_path(at: &super::At, kind: &str, path: &str) -> Result<String, Value> {
+    let root = at.root();
     let Some(norm_path) = norm(path) else {
         // absolute, or climbing out: the text names the root (#1293)
-        return match super::clamped(&root) {
+        return Err(match super::clamped(&root) {
             Ok(r) => super::path_refusal("open_view", "path", r, path),
             Err(_) => rf::bad("open_view", "path", crate::REFUSALS.text("root_relative")),
-        };
+        });
     };
     if kind == FILE && norm_path == "." {
-        return rf::bad("open_view", "path", crate::REFUSALS.text("file_path"));
+        return Err(rf::bad(
+            "open_view",
+            "path",
+            crate::REFUSALS.text("file_path"),
+        ));
     }
-    let allow = super::allow_list(meta);
-    if let Some(err) = gate_path("open_view", "path", &root, &allow, &norm_path) {
-        return err;
+    match gate_path(
+        "open_view",
+        "path",
+        &root,
+        &super::allow_list(&at.meta),
+        &norm_path,
+    ) {
+        Some(refused) => Err(refused),
+        None => Ok(norm_path),
     }
-    let chosen = a.id.as_deref();
-    open_view(kernel, &bridge, kind, &norm_path, chosen).await
 }
 
 /// The `validate_meta` judgement on the view field: a view is `file` or `folder`.

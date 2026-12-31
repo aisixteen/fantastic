@@ -51,9 +51,27 @@ const MAN: &str = include_str!("res/man.txt");
 /// locks) for the kernel it is registered in.
 #[derive(Default)]
 pub struct FileBundle {
-    text: text::TextState,
+    text: Arc<text::TextState>,
     watch: watch::Watches,
     views: views::Relays,
+}
+
+/// A bridge as one call finds it: what its work off the agents' threads needs.
+#[derive(Clone)]
+pub(crate) struct At {
+    id: AgentId,
+    kernel: Arc<Kernel>,
+    agent: Arc<fantastic_kernel::Agent>,
+    /// The record at the call, so an update beside it does not race.
+    meta: Map<String, Value>,
+    readonly: bool,
+}
+
+impl At {
+    /// The clamped root ([`clamp_root`]): it looks at the disk.
+    fn root(&self) -> Result<PathBuf, String> {
+        clamp_root(&self.meta, &self.kernel, &self.agent.root_path)
+    }
 }
 
 /// A readonly leg refuses every mutating verb — in THE ONE REFUSAL SHAPE.
@@ -112,7 +130,7 @@ fn scoped_path(call: &verbs::Call) -> Option<&str> {
 
 impl FileBundle {
     /// Let go of every watch `view` holds on its bridge.
-    fn release_holds(&self, kernel: &Arc<Kernel>, view: &Arc<fantastic_kernel::Agent>) {
+    async fn release_holds(&self, kernel: &Arc<Kernel>, view: &Arc<fantastic_kernel::Agent>) {
         let Some(bridge) = view
             .record()
             .meta
@@ -125,11 +143,15 @@ impl FileBundle {
         let Some(b) = kernel.resolve_target(&bridge) else {
             return;
         };
-        let Ok(root) = clamp_root(&b.record().meta, kernel, &b.root_path) else {
-            return;
+        let meta = b.record().meta;
+        let at = At {
+            id: AgentId::from(bridge.as_str()),
+            kernel: Arc::clone(kernel),
+            readonly: readonly_flag(&meta),
+            agent: Arc::clone(&b),
+            meta,
         };
-        self.watch
-            .release_holder(&AgentId::from(bridge.as_str()), view, &root, kernel);
+        self.watch.release_holder(at, view).await;
     }
 }
 
@@ -230,7 +252,6 @@ impl Handler for FileBundle {
     ) -> Result<(Reply, Option<Blob>), BundleError> {
         use verbs::Call;
         let verb = verb_name(&call);
-        let chunk = body_at(body.as_ref(), "bytes");
         // Snapshot meta so concurrent updates don't race.
         let agent = match kernel.resolve_target(agent_id.as_str()) {
             Some(e) => Arc::clone(&e),
@@ -275,85 +296,28 @@ impl Handler for FileBundle {
                 return Ok((Some(refused), None));
             }
         }
-        let root = clamp_root(&meta, kernel, &agent.root_path);
-        let readonly = readonly_flag(&meta);
-        let reply = match &call {
-            Call::Reflect(_) => reflect_reply(agent_id, &meta, &root),
-            Call::OpenView(a) => views::open_view_verb(kernel, &meta, agent_id, a).await,
+        let at = At {
+            id: agent_id.clone(),
+            kernel: Arc::clone(kernel),
+            readonly: readonly_flag(&meta),
+            agent,
+            meta,
+        };
+        Ok(match call {
+            Call::OpenView(a) => (Some(views::open_view_verb(at, a).await), None),
             Call::Read(_) | Call::Write(_) | Call::Edit(_) | Call::Append(_) | Call::Undo(_) => {
-                text::dispatch(
-                    &self.text,
-                    &agent_id.0,
-                    &meta,
-                    &root,
-                    &call,
-                    chunk,
-                    readonly,
-                )
-                .await
+                (Some(text::dispatch(&self.text, at, call, body).await), None)
             }
             // The PUMP coordinates a SOURCE→SINK copy by id; it never touches
             // bytes/root itself, so it rides without a clamp.
-            Call::Pump(a) => pump_reply(agent_id, a, kernel).await,
-            // THE RUNNING-DIR LAW. The clamp is resolved here but applied
-            // AFTER each verb's argument checks — `fs` is reached only
-            // once the arguments are good, so a bad argument on a bridge with
-            // an escaping root answers `bad_arg`, not `transport_error`.
-            // DENY-ALL AT THE PATH LEVEL — after each verb's own argument
-            // checks, before any disk access.
+            Call::Pump(a) => (Some(pump_reply(agent_id, &a, kernel).await), None),
+            Call::WatchPath(a) => (Some(self.watch.watch_path(at, a.path).await), None),
+            Call::UnwatchPath(a) => (Some(self.watch.unwatch_path(at, a.path).await), None),
             other => {
-                if let Some(refused) = exposure(other, &root, &meta, readonly) {
-                    return Ok((Some(refused), None));
-                }
-                match other {
-                    Call::List(a) => {
-                        let mut out = list_reply(agent_id, &root, a);
-                        keep_exposed(&mut out, &allow_list(&meta), &root);
-                        out
-                    }
-                    // THE JSON HALF of a read: the chunk is the reply body beside it.
-                    Call::ReadStream(a) => {
-                        let (reply, bytes) = read_stream_reply(agent_id, &root, a);
-                        return Ok((Some(reply), bytes.map(|b| Blob::key("bytes", b))));
-                    }
-                    // THE REQUEST BODY AT `bytes` IS THE CHUNK. Nothing at `bytes`
-                    // (no body, or a body under another key) is an empty chunk, which
-                    // is a legal write. NO CHUNK COMES BACK from a write — `None`, not
-                    // an empty body, so a leg can tell this reply from a 0-byte read.
-                    Call::WriteStream(a) => {
-                        write_stream_reply(&root, a, Some(chunk.unwrap_or_default()), readonly)
-                    }
-                    Call::Delete(a) => delete_reply(&root, a, readonly),
-                    Call::Rename(a) => rename_reply(&root, a, readonly),
-                    Call::Mkdir(a) => mkdir_reply(&root, a, readonly),
-                    Call::WatchPath(a) => {
-                        let p = a.path.as_str();
-                        let r = match clamped(&root) {
-                            Ok(r) => r.to_path_buf(),
-                            Err(e) => return Ok((Some(e), None)),
-                        };
-                        self.watch.watch_path(agent_id, &r, p, kernel)
-                    }
-                    Call::UnwatchPath(a) => {
-                        let p = a.path.as_str();
-                        let r = match clamped(&root) {
-                            Ok(r) => r.to_path_buf(),
-                            Err(e) => return Ok((Some(e), None)),
-                        };
-                        // a path no hold can be on (absolute, or leading out) is the
-                        // caller's argument: refused, never read as the root's hold
-                        if norm(p).is_none() {
-                            return Ok((Some(path_refusal("unwatch_path", "path", &r, p)), None));
-                        }
-                        self.watch.unwatch_path(agent_id, &r, p, kernel)
-                    }
-                    // `watch` and `reveal` are a VIEW's verbs (answered above, by the
-                    // view); a bridge declares none, so its entry refused them already.
-                    _ => unreachable!("every other verb is answered above"),
-                }
+                let (reply, bytes) = fantastic_fs::off(move || disk(&at, &other, body)).await;
+                (Some(reply), bytes.map(|b| Blob::key("bytes", b)))
             }
-        };
-        Ok((Some(reply), None))
+        })
     }
 
     /// The bridge is going away — its undo slots and its disk watch go with it. A
@@ -365,13 +329,54 @@ impl Handler for FileBundle {
         if let Some(view) = view {
             views::stop(kernel, &self.views, &view).await;
             // every hold the view took on its bridge (a retargeted view holds more than its relay's path)
-            self.release_holds(kernel, &view);
+            self.release_holds(kernel, &view).await;
             return Ok(());
         }
         self.text.drop_slots(&agent_id.0);
         self.watch.drop_bridge(agent_id);
         Ok(())
     }
+}
+
+/// The verbs that read or change the disk in one step, and the chunk a read found.
+///
+/// THE RUNNING-DIR LAW. The clamp is resolved here but applied
+/// AFTER each verb's argument checks — `fs` is reached only
+/// once the arguments are good, so a bad argument on a bridge with
+/// an escaping root answers `bad_arg`, not `transport_error`.
+/// DENY-ALL AT THE PATH LEVEL — after each verb's own argument
+/// checks, before any disk access.
+fn disk(at: &At, call: &verbs::Call, body: Option<Blob>) -> (Value, Option<Vec<u8>>) {
+    use verbs::Call;
+    let (root, readonly) = (at.root(), at.readonly);
+    if let Some(refused) = exposure(call, &root, &at.meta, readonly) {
+        return (refused, None);
+    }
+    let reply = match call {
+        Call::Reflect(_) => reflect_reply(&at.id, &at.meta, &root),
+        Call::List(a) => {
+            let mut out = list_reply(&at.id, &root, a);
+            keep_exposed(&mut out, &allow_list(&at.meta), &root);
+            out
+        }
+        // THE JSON HALF of a read: the chunk is the reply body beside it.
+        Call::ReadStream(a) => return read_stream_reply(&at.id, &root, a),
+        // THE REQUEST BODY AT `bytes` IS THE CHUNK. Nothing at `bytes`
+        // (no body, or a body under another key) is an empty chunk, which
+        // is a legal write. NO CHUNK COMES BACK from a write — `None`, not
+        // an empty body, so a leg can tell this reply from a 0-byte read.
+        Call::WriteStream(a) => {
+            let chunk = body_at(body.as_ref(), "bytes").unwrap_or_default();
+            write_stream_reply(&root, a, Some(chunk), readonly)
+        }
+        Call::Delete(a) => delete_reply(&root, a, readonly),
+        Call::Rename(a) => rename_reply(&root, a, readonly),
+        Call::Mkdir(a) => mkdir_reply(&root, a, readonly),
+        // `watch` and `reveal` are a VIEW's verbs (answered by the view); a
+        // bridge declares none, so its entry refused them already.
+        _ => unreachable!("every other verb is answered by the handler"),
+    };
+    (reply, None)
 }
 
 /// A VIEW caller reaches only inside its own path, whatever
@@ -745,7 +750,16 @@ fn pump_read(p: Pumping, read: fantastic_kernel::Outcome) -> PumpStep {
                 ),
             ));
         };
-        if p.first && same_ends(&p) {
+        let (p, same) = if p.first {
+            fantastic_fs::off(move || {
+                let same = same_ends(&p);
+                (p, same)
+            })
+            .await
+        } else {
+            (p, false)
+        };
+        if same {
             return p.done(rf::bad(
                 "pump",
                 "sink_path",
@@ -1027,14 +1041,6 @@ fn exposure(
         Call::ReadStream(a) => {
             let p = a.path.as_str();
             gate_path("read_stream", "path", root, &allow, p)
-        }
-        // a folder on the way to an exposed path is watched as it is listed
-        Call::WatchPath(a) => {
-            let p = a.path.as_str();
-            if leads_to(&allow, p) {
-                return None;
-            }
-            gate_path("watch_path", "path", root, &allow, p)
         }
         Call::WriteStream(a) => {
             if readonly {

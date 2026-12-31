@@ -365,6 +365,16 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     // changed field names.
     let mut patch: Map<String, Value> = args.fields;
     let carried = args.meta;
+    // asked before anything is read of the records, so nothing changes between their check
+    // and the write; answered below, where the caller may know
+    let module = kernel
+        .agents
+        .get(&id)
+        .and_then(|a| a.handler_module.clone());
+    let misplaced = match module {
+        Some(hm) => crate::lifecycle::misplaced(kernel, &hm, patch.clone()).await,
+        None => None,
+    };
     let changed: Vec<String> = patch.keys().cloned().collect();
     let origin = crate::send::current_origin();
     let Some(target) = kernel.agents.get(&id).map(|e| Arc::clone(&e)) else {
@@ -426,7 +436,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     {
         Some(bundle) => bundle
             .check_write("update_agent", &patch, &current, Some(&id.0))
-            .and_then(|read| match bundle.validate_in(kernel, &read) {
+            .and_then(|read| match misplaced {
                 None => Ok(read),
                 Some(why) => {
                     let mut r = crate::refusal::refusal(crate::refusal::INVALID_META, why);

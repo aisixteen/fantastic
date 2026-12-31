@@ -1321,7 +1321,11 @@ impl Handler for VllmBundle {
             }
             Call::Boot(_) => verbs::boot(agent_id, kernel).await,
             Call::UsageVerb(a) => {
-                fantastic_ai::usage::reply(kernel, agent_id.as_str(), NAME, a.reset == Some(true))
+                let reset = a.reset == Some(true);
+                fantastic_ai::usage::off(kernel, agent_id, move |k, id| {
+                    fantastic_ai::usage::reply(k, id, NAME, reset)
+                })
+                .await
             }
             Call::Complete(a) => {
                 // A verb that runs a pass first reads what the record leaves to the server
@@ -1410,7 +1414,7 @@ impl Handler for VllmBundle {
         agent_id: &AgentId,
         kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
-        fantastic_ai::usage::flush(kernel, agent_id.as_str());
+        fantastic_ai::usage::off(kernel, agent_id, fantastic_ai::usage::flush).await;
         Ok(())
     }
 
@@ -1423,7 +1427,7 @@ impl Handler for VllmBundle {
             .expect("vllm budgets poisoned")
             .remove(agent_id.as_str());
         // this agent's counts go with it: an id re-created later starts clean
-        fantastic_ai::usage::forget(kernel, agent_id.as_str());
+        fantastic_ai::usage::off(kernel, agent_id, fantastic_ai::usage::forget).await;
         Ok(())
     }
 

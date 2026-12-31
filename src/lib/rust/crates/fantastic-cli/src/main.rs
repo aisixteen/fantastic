@@ -112,6 +112,8 @@ fn register_default_bundles() -> BundleRegistry {
         reg.register_unlisted(probes::SLOW_MODULE, probes::SlowProbe::default());
         // The `docs_mechanics` vault: opens with a code only its detailed docs teach.
         reg.register_unlisted(probes::VAULT_MODULE, probes::VaultProbe::default());
+        // The `long_task` workshop: steps that each need what the one before gave.
+        reg.register_unlisted(probes::WORKSHOP_MODULE, probes::WorkshopProbe::default());
     }
     reg.register("web.tools", fantastic_web::WebBundle);
     reg.register("web_ws.tools", fantastic_web_ws::WebWsBundle);
@@ -849,6 +851,8 @@ mod catalog_tests {
             probes::USER_MODULE,
             probes::ORACLE_MODULE,
             probes::SLOW_MODULE,
+            probes::VAULT_MODULE,
+            probes::WORKSHOP_MODULE,
         ] {
             assert!(reg.get(hm).is_some(), "{hm} must still dispatch");
             assert!(

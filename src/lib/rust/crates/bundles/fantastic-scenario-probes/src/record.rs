@@ -94,3 +94,19 @@ pub mod vault {
     }
     fantastic_kernel::record!(texts: crate::VAULT_TEXTS; Record);
 }
+
+/// `workshop_probe`'s record.
+pub mod workshop {
+    use schemars::JsonSchema;
+    use serde::Deserialize;
+
+    /// The order the workshop builds.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    pub struct Record {
+        /// The parts of the order, in the order they are fitted.
+        pub parts: Option<Vec<String>>,
+        /// How long the check of each part takes, by its place in `parts`; a part without one is checked at once.
+        pub check_seconds: Option<Vec<serde_json::Number>>,
+    }
+    fantastic_kernel::record!(texts: crate::WORKSHOP_TEXTS; Record);
+}

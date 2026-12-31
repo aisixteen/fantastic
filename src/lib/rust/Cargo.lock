@@ -1135,6 +1135,7 @@ dependencies = [
  "fantastic-credential-store",
  "fantastic-exec-bridge",
  "fantastic-file",
+ "fantastic-fs",
  "fantastic-kernel",
  "fantastic-ram-store",
  "fantastic-sqlite-store",
@@ -1177,6 +1178,7 @@ dependencies = [
  "fantastic-ai-core",
  "fantastic-bundle",
  "fantastic-file",
+ "fantastic-fs",
  "fantastic-kernel",
  "fantastic-ram-store",
  "fantastic-ratatui",
@@ -1321,6 +1323,7 @@ dependencies = [
  "fantastic-credential-store",
  "fantastic-exec",
  "fantastic-file",
+ "fantastic-fs",
  "fantastic-io-bridge",
  "fantastic-kernel",
  "schemars 0.8.22",
@@ -1358,6 +1361,7 @@ dependencies = [
  "fantastic-kernel",
  "libc",
  "tempfile",
+ "tokio",
  "windows-sys 0.61.2",
 ]
 
@@ -1656,6 +1660,7 @@ name = "fantastic-user-home-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "fantastic-fs",
  "fantastic-kernel",
  "schemars 0.8.22",
  "serde",

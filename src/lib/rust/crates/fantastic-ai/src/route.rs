@@ -714,6 +714,8 @@ pub(crate) fn forget(kernel: &Kernel, self_id: &str) {
 pub(crate) struct Routed {
     /// The agent's own incarnation, stops and clears when its pass ended.
     pub(crate) own: Born,
+    /// Holds the late replies back until its calls are answered ([`crate::life::Asked`]).
+    pub(crate) asked: Option<Arc<crate::life::Asked>>,
     /// The answer's raw text (thinking marked).
     pub(crate) text: String,
     /// The client id of the pass.
@@ -837,6 +839,7 @@ async fn route_typed(
 ) {
     let Routed {
         own,
+        asked,
         text,
         client_id,
         clients,
@@ -1329,8 +1332,10 @@ async fn route_typed(
         let born = owed.as_ref().map_or(Born::default(), |o| {
             born.get(&o.dest).copied().unwrap_or_default()
         });
+        let back = owed.as_ref().is_some_and(|o| o.dest == self_id.as_str());
         let reply = Reply {
             batch: Arc::clone(&batch),
+            _asked: asked.clone().filter(|_| back),
             owed,
             born,
             deadline: deadlines[i].clone(),
@@ -1416,6 +1421,8 @@ struct Owed {
 #[derive(Clone)]
 struct Reply {
     batch: Arc<Batch>,
+    /// Held until the reply is on the agent's list, when it goes to the agent itself.
+    _asked: Option<Arc<crate::life::Asked>>,
     /// Where the reply goes (`None`: `reply_to: null`, the row only).
     owed: Option<Owed>,
     born: Born,

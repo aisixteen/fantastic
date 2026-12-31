@@ -1290,11 +1290,12 @@ impl SqliteStoreBundle {
 
     /// `query` opens its own read-only connection and may run long: on the blocking pool.
     async fn query(&self, id: &AgentId, a: verbs::Query, kernel: &Arc<Kernel>) -> Value {
-        let allowed = self.allowed(id, kernel);
         let gone = Arc::new(AtomicBool::new(false));
         let _call = CallGone(Arc::clone(&gone));
         let all = conns(kernel);
+        let (id, k) = (id.clone(), Arc::clone(kernel));
         blocking(move || {
+            let allowed = SqliteStoreBundle.allowed(&id, &k);
             let out = query_run(allowed, &a, gone);
             // the file may be an open store's own
             all.open().iter().for_each(Store::pages_left);
@@ -1336,18 +1337,20 @@ impl SqliteStoreBundle {
         }
         out.insert("optional_verbs".to_string(), json!(["search"]));
         // the allowlist `query` reads, as (file, size) rows; a file not there yet has no size
-        let allow: Vec<Value> = self
-            .allowed(id, kernel)
-            .into_iter()
-            .map(|(file, p)| {
+        let (id, k) = (id.clone(), Arc::clone(kernel));
+        let allow = blocking(move || {
+            let sized = |(file, p): (String, Result<PathBuf, String>)| {
                 let size = p
                     .ok()
                     .and_then(|p| std::fs::metadata(p).ok())
                     .map(|m| m.len());
                 json!({"file": file, "size": size})
-            })
-            .collect();
-        out.insert("query_allow".to_string(), Value::Array(allow));
+            };
+            let files = SqliteStoreBundle.allowed(&id, &k);
+            files.into_iter().map(sized).collect()
+        })
+        .await;
+        out.insert("query_allow".to_string(), allow);
         Value::Object(out)
     }
 
@@ -1985,28 +1988,31 @@ impl Handler for SqliteStoreBundle {
     /// 2026-09-26). Only an explicit `delete_agent` reaches here: the stop's
     /// teardown walk calls [`Self::on_shutdown`], which keeps the file.
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
-        conns(kernel)
+        let open = conns(kernel)
             .0
             .lock()
             .expect("sqlite_store poisoned")
             .remove(&agent_id.0);
-        if fantastic_kernel::lifecycle::keep_memory(kernel, agent_id) {
-            return Ok(());
-        }
-        let path = resolve_path(
-            &record(kernel, agent_id),
-            kernel,
-            &own_root(kernel, agent_id),
-        )?;
-        for suffix in ["", "-wal", "-shm"] {
-            let f = PathBuf::from(format!("{}{suffix}", path.display()));
-            match std::fs::remove_file(&f) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(format!("sqlite_store: {}: {e}", f.display()).into()),
+        let keep = fantastic_kernel::lifecycle::keep_memory(kernel, agent_id);
+        let (id, k) = (agent_id.clone(), Arc::clone(kernel));
+        // the last holder of the store closes its file, which writes to it
+        let gone = tokio::task::spawn_blocking(move || {
+            drop(open);
+            if keep {
+                return Ok(());
             }
-        }
-        Ok(())
+            let path = resolve_path(&record(&k, &id), &k, &own_root(&k, &id))?;
+            for suffix in ["", "-wal", "-shm"] {
+                let f = PathBuf::from(format!("{}{suffix}", path.display()));
+                match std::fs::remove_file(&f) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(format!("sqlite_store: {}: {e}", f.display())),
+                }
+            }
+            Ok(())
+        });
+        Ok(gone.await.map_err(|e| e.to_string())??)
     }
 
     /// NOT a close before the final flush, and never a delete: a teardown walk

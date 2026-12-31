@@ -1,0 +1,14 @@
+# WHAT to measure and HOW LONG to allow. Never a model, an endpoint, a key
+# or a backend name — those live in e2e/backends/, so this same file runs
+# against any plug and the results stay comparable.
+id: long_task
+group: agentic_advanced
+title: "it does one long task of dependent steps to its end with nobody stepping in: an order of ten parts at a simulated workshop, every step once and in order, the receipt told, stopped by itself inside five minutes; with replies that come at once, and with replies that come late and out of order"
+runner: probe.rs
+runtimes: [rust]
+costs: passes
+limits:
+  idle_seconds: 60
+  max_passes: 60
+  no_progress_passes: 32
+env: {}

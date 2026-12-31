@@ -56,6 +56,29 @@ mod tests;
 static TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
 
+/// `work` on one of the runtime's blocking threads, and its answer: what touches the disk
+/// (or anything else that may keep its thread) never runs on a thread the agents share, so
+/// a disk that does not answer holds up its own caller alone. `work` runs to its end once
+/// it began, also when the caller is cut: what must live as long (a lock) moves into it.
+/// It has no dispatch identity: read `current_origin` before, and pass it in.
+///
+/// # Panics
+/// With `work`'s own panic.
+pub async fn off<T, F>(work: F) -> T
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    match tokio::task::spawn_blocking(work).await {
+        Ok(v) => v,
+        Err(e) => match e.try_into_panic() {
+            Ok(p) => std::panic::resume_unwind(p),
+            // the runtime is going down: this task goes with it
+            Err(_) => std::future::pending().await,
+        },
+    }
+}
+
 /// Clamp `root` to `base` (the folder the kernel's
 /// [`fantastic_kernel::Kernel::record_root`] names: the state folder for `@state`/`@self`,
 /// the work folder otherwise). A relative root resolves under `base`; an absolute root is

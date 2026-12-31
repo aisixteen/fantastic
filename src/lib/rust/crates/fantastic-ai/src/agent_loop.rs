@@ -1811,6 +1811,8 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, told:
     // read while the pass still runs: a stop or a clear that lands before its calls go out
     // ends the work they are part of
     let own = crate::route::Born::of(&run.kernel, run.self_id.as_str());
+    // before the pass ends: a late reply that waits unread starts no pass ahead of its calls
+    let asked = crate::life::Asked::new(&run.kernel, &run.self_id, message_id);
     if !crate::life::end(&run.kernel, &run.self_id, run.epoch) {
         // stopped while its rows were written: the row says so, and no call goes out
         crate::life::owe(&run.kernel, &run.self_id, -1);
@@ -1818,6 +1820,7 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, told:
     }
     let route = crate::route::Routed {
         own,
+        asked: Some(asked),
         text: last_text,
         client_id: run.client_id.clone(),
         clients,

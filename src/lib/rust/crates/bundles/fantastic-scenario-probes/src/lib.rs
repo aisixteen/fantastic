@@ -816,6 +816,161 @@ impl Handler for VaultProbe {
     }
 }
 
+// ── the workshop (`long_task`) ──────────────────────────────────────────────
+
+/// One order as far as it is built.
+#[derive(Clone, Default)]
+struct Order {
+    /// The ticket of each fitted part, in order.
+    tickets: Vec<String>,
+    /// The mark of each fitted part, in order; told by its `check`.
+    marks: Vec<String>,
+    receipt: Option<String>,
+    /// THE SCORE: every call, refused ones too.
+    calls: Vec<Value>,
+}
+
+/// A WORKSHOP: work of many steps that hang on each other. A part goes on with the ticket the
+/// part before it gave, and the order ships with the marks of every check, so no step can be
+/// guessed or left out. The record says how long a check takes: at once, or so long that its
+/// answer comes after later steps have been asked for.
+#[derive(Default)]
+pub struct WorkshopProbe {
+    orders: PerAgent<Order>,
+}
+
+pub const WORKSHOP_MODULE: &str = "workshop_probe.tools";
+
+/// A refusal of `verb`'s argument `arg`: the text `key`, naming `part`.
+fn refused(key: &str, arg: &str, part: &str) -> Value {
+    json!({
+        "error": crate::PROBES.text(key).replace("{part}", part),
+        "reason": "bad_arg", "arg": arg,
+    })
+}
+
+impl Order {
+    fn fit(&mut self, parts: &[String], part: &str, ticket: &str) -> Value {
+        let Some(next) = parts.get(self.tickets.len()) else {
+            return refused("workshop_all_fitted", "part", part);
+        };
+        if next != part {
+            return refused("workshop_wrong_part", "part", next);
+        }
+        if self.tickets.last().map_or("open", String::as_str) != ticket {
+            return refused("workshop_wrong_ticket", "ticket", part);
+        }
+        let ticket = format!("T-{part}-{}", token_hex(3));
+        self.tickets.push(ticket.clone());
+        self.marks.push(format!("M-{part}-{}", token_hex(3)));
+        json!({"part": part, "ticket": ticket, "left": parts.len() - self.tickets.len()})
+    }
+
+    fn check(&self, at: Option<usize>, part: &str) -> Value {
+        match at.and_then(|i| self.marks.get(i)) {
+            Some(mark) => json!({"part": part, "mark": mark}),
+            None => refused("workshop_not_fitted", "part", part),
+        }
+    }
+
+    fn ship(&mut self, parts: &[String], marks: &[String]) -> Value {
+        if self.receipt.is_some() {
+            return refused("workshop_shipped", "marks", "");
+        }
+        if self.marks.len() < parts.len() || self.marks != marks {
+            return refused("workshop_wrong_marks", "marks", "");
+        }
+        let receipt = format!("R-{}", token_hex(4));
+        self.receipt = Some(receipt.clone());
+        json!({"receipt": receipt})
+    }
+
+    /// `reply`, noted as a call of `verb`.
+    fn noted(&mut self, verb: &str, part: &str, reply: Value) -> Value {
+        let ok = reply.get("error").is_none();
+        self.calls
+            .push(json!({"verb": verb, "part": part, "ok": ok}));
+        reply
+    }
+}
+
+#[async_trait]
+impl Handler for WorkshopProbe {
+    type Call = verbs::workshop::Call;
+
+    fn name(&self) -> &str {
+        "workshop_probe"
+    }
+
+    fn man(&self) -> &'static str {
+        crate::PROBES.text("workshop_man")
+    }
+
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        verbs::workshop::VERBS
+    }
+
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        &record::workshop::RECORD
+    }
+
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
+        use verbs::workshop::Call;
+        let meta = kernel
+            .resolve_target(agent_id.as_str())
+            .map(|a| a.record().meta)
+            .unwrap_or_default();
+        let parts: Vec<String> = meta
+            .get("parts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.as_str().map(str::to_string))
+            .collect();
+        let order = |f: &mut dyn FnMut(&mut Order) -> Value| self.orders.with(agent_id, f);
+        let reply = match call {
+            Call::Reflect(_) => json!({
+                "id": agent_id.as_str(),
+                "sentence": crate::PROBES.text("workshop_sentence"),
+                "parts": parts,
+            }),
+            Call::Fit(a) => order(&mut |o| {
+                let r = o.fit(&parts, &a.part, &a.ticket);
+                o.noted("fit", &a.part, r)
+            }),
+            Call::Check(a) => {
+                let at = parts.iter().position(|p| *p == a.part);
+                let reply = order(&mut |o| {
+                    let r = o.check(at, &a.part);
+                    o.noted("check", &a.part, r)
+                });
+                let takes = meta
+                    .get("check_seconds")
+                    .and_then(|s| s.get(at?))
+                    .and_then(Value::as_f64);
+                if let Some(s) = takes.filter(|s| *s > 0.0 && reply.get("error").is_none()) {
+                    tokio::time::sleep(std::time::Duration::from_secs_f64(s)).await;
+                }
+                reply
+            }
+            Call::Ship(a) => order(&mut |o| {
+                let r = o.ship(&parts, &a.marks);
+                o.noted("ship", "", r)
+            }),
+            Call::Calls(_) => {
+                let o = self.orders.get(agent_id);
+                json!({"calls": o.calls, "receipt": o.receipt})
+            }
+        };
+        Ok(Some(reply))
+    }
+}
+
 /// The descriptions of `dispenser_probe`'s verb and record schemas, by key (#760).
 /// This crate's probe texts, by key (#760).
 pub(crate) static PROBES: fantastic_kernel::texts::Texts =
@@ -841,3 +996,6 @@ pub(crate) static USER_TEXTS: fantastic_kernel::texts::Texts =
 /// The descriptions of `vault_probe`'s verb and record schemas, by key (#760).
 pub(crate) static VAULT_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/vault.txt"));
+/// The descriptions of `workshop_probe`'s verb and record schemas, by key (#760).
+pub(crate) static WORKSHOP_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/workshop.txt"));

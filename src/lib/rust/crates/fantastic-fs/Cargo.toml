@@ -11,6 +11,8 @@ description = "The clamped disk surface — shared library (NOT a bundle): the o
 fantastic-bundle = { path = "../fantastic-bundle" }
 # the fresh name of an atomic write's tmp (`lifecycle::token_hex`)
 fantastic-kernel = { path = "../fantastic-kernel" }
+# `off`: disk work on the runtime's blocking threads
+tokio = { workspace = true }
 
 # `sys::unix` — `read_private`'s one open: O_NOFOLLOW | O_NONBLOCK, ELOOP, getuid.
 [target.'cfg(unix)'.dependencies]
