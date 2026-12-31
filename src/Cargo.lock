@@ -1614,6 +1614,7 @@ dependencies = [
  "async-trait",
  "fantastic-ai",
  "fantastic-bundle",
+ "fantastic-credential-store",
  "fantastic-kernel",
  "futures-util",
  "schemars 0.8.22",

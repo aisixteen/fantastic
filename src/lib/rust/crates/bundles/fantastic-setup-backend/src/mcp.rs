@@ -75,6 +75,10 @@ pub fn told(kernel: &Kernel, backend: &AgentId) -> String {
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
             ),
+            (
+                "entry",
+                &crate::script::entry_name("<chat>", &crate::project(kernel)),
+            ),
             ("agents", &agents),
         ],
     )

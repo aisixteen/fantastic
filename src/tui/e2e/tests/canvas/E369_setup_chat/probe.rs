@@ -14,6 +14,8 @@ use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
+use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 
 pub const PROBE: Probe = Probe {
     id: "setup_chat",
@@ -31,6 +33,10 @@ const MODEL: &str = "stub-model";
 /// The MCP agent of a setup, there while the person asks for it.
 const MCP: &str = "setup_mcp";
 const ANSWER: &str = "The lead speaks.";
+/// The key the person saves, and the store they pick for it. It keeps its keys in a file here:
+/// no test uses the keychain of the computer it runs on.
+const KEY: &str = "e2e-key-of-the-stub";
+const PICKED: &str = "keychain_credentials";
 
 /// The chat's open question: its text and its buttons (without the one of its own field).
 async fn open(ui: &Ui<'_>) -> Result<Option<(String, Vec<String>)>> {
@@ -50,6 +56,8 @@ async fn asked(ui: &Ui<'_>, text: &str) -> Result<Vec<String>> {
     let step = format!("the question `{text}`");
     ui.expect(&step, 30.0, || async { Ok(open(ui).await?.is_some_and(|(q, _)| q.starts_with(text))) })
         .await?;
+    // the words that come with it stand above it and move it down: a press waits until it is at rest
+    ui.page().settled().await?;
     Ok(open(ui).await?.map(|(_, o)| o).unwrap_or_default())
 }
 
@@ -240,16 +248,80 @@ async fn again(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     Ok(())
 }
 
+/// The command the chat shows, run by a shell as the person's terminal runs it; the key is typed.
+async fn save_the_key(rig: &Rig, ui: &Ui<'_>) -> Result<()> {
+    said(ui, "read -rs FANTASTIC_KEY").await?;
+    let rows = ui.chat_of(LEAD).rows().await?;
+    let all = rows["agent"].as_array().cloned().unwrap_or_default();
+    let texts = all.iter().rev().filter_map(Value::as_str);
+    let command = texts.flat_map(str::lines).find_map(|l| Some(l[l.find("read -rs")?..].to_string()));
+    let command = command.ok_or("the chat shows no command")?;
+    let programs = rig.binary.parent().ok_or("the program has no folder")?;
+    let mut shell = tokio::process::Command::new("bash");
+    shell.args(["-c", &command]).current_dir(&rig.proj).env("FANTASTIC_HOME", &rig.home);
+    shell.env("PATH", format!("{}:/usr/bin:/bin", programs.display()));
+    let mut shell = shell.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+    let mut typed = shell.stdin.take().ok_or("no stdin")?;
+    typed.write_all(format!("{KEY}\n").as_bytes()).await?;
+    drop(typed);
+    let out = tokio::time::timeout(Duration::from_secs(30), shell.wait_with_output()).await??;
+    if !out.status.success() {
+        return Err(format!("`{command}` failed: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).into());
+    }
+    Ok(())
+}
+
+async fn with_a_key(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::new(pg);
+    let chat = ui.chat_of(LEAD);
+    chat.say("/setup").await?;
+    asked(&ui, "lead is already set up").await?;
+    chat.choose("Key").await?;
+    asked(&ui, "Does the server need a key?").await?;
+    chat.choose("It needs a key").await?;
+    let places = asked(&ui, "Where is the key to be kept?").await?;
+    picture(rig, pg, &ui, "9-place").await?;
+    chat.choose(&format!("In a file ({PICKED})")).await?;
+    asked(&ui, "Save the key from your terminal").await?;
+    save_the_key(rig, &ui).await?;
+    picture(rig, pg, &ui, "10-key").await?;
+    chat.choose("Key is saved").await?;
+    let sum = asked(&ui, "lead: provider").await?;
+    let summary = open(&ui).await?.map(|(q, _)| q).unwrap_or_default();
+    chat.choose("Apply").await?;
+    let sent = ui.until(30.0, || async { Ok(stub.keys().last() == Some(&Some(KEY.to_string()))) }).await?;
+    let kept = |store: &str| {
+        let file = rig.home.join("user").join("credentials").join(format!("{store}.yaml"));
+        std::fs::read_to_string(file).is_ok_and(|t| t.contains(KEY))
+    };
+    r.set(
+        "11 a key is kept in the place that was picked, and nowhere else; the server gets it",
+        places == ["In a file (cli_credentials)".to_string(), format!("In a file ({PICKED})")]
+            && sum.iter().any(|o| o == "Apply")
+            && summary.contains(&format!("key saved in {PICKED}"))
+            && sent
+            && kept(PICKED)
+            && !kept("cli_credentials")
+            && !heard(&ui, KEY).await?,
+    );
+    info.insert("key".into(), json!({"places": places, "summary": summary, "sent": sent}));
+    Ok(())
+}
+
 async fn play(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     rig.build(&[], None).await?;
     rig.make_home()?;
     rig.init(&[], &[], false).await?;
+    rig.stop().await;
+    rig.patch_host_agent(PICKED, &json!({"backend": "file"}))?;
+    rig.start().await?;
     reset::hide_except(rig, CANVAS, &[LEAD]).await?;
     rig.move_cell(CANVAS, LEAD, &json!({"x": 40, "y": 40, "w": 560, "h": 780})).await?;
     let rp = rig.page(1400, 900, &[]).await?;
     let res = async {
         first_time(rig, stub, &rp, r, info).await?;
-        again(rig, stub, &rp, r, info).await
+        again(rig, stub, &rp, r, info).await?;
+        with_a_key(rig, stub, &rp, r, info).await
     }
     .await;
     if res.is_err() {

@@ -137,7 +137,7 @@ runs:
       record:
         .fantastic/agents/web/agents/mcp/agent.yaml:
           handler_module: web_mcp.tools
-          can_keys: [canvas_root, cli_credentials]
+          can_keys: [canvas_root, cli_credentials, keychain_credentials]
         # the callee keeps no list of callers: nothing the run did names the leg there
         .fantastic/agents/files/agent.yaml:
           can_lacks: [mcp]

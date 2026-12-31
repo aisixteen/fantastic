@@ -33,6 +33,13 @@ pub trait Keychain: Send + Sync {
     fn delete_password(&self, service: &str, account: &str) -> Result<(), String>;
 }
 
+/// Whether this runtime has a keychain on this platform.
+pub const HERE: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows"
+));
+
 /// The OS keychain of this platform.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OsKeychain;

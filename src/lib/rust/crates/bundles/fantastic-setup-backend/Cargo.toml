@@ -9,6 +9,7 @@ description = "A provider that is a script, not a model: a chat on it sets up an
 [dependencies]
 fantastic-ai = { path = "../../fantastic-ai" }
 fantastic-bundle = { path = "../../fantastic-bundle" }
+fantastic-credential-store = { path = "../fantastic-credential-store" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 async-trait = { workspace = true }
 serde_json = { workspace = true }

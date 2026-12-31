@@ -483,7 +483,7 @@ async fn opens(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
     info.insert("E353_opens: refused".into(), json!(refused));
     r.set("E353_opens: 1 every agent of the tree tells the page what it is, and its view", agents.len() > 20 && refused.is_empty());
     let mut keys = Vec::new();
-    for store in ["page_credentials", "cli_credentials"] {
+    for store in ["page_credentials", "cli_credentials", "keychain_credentials"] {
         let got = rig.page_call(CANVAS, store, json!({"type": "get", "ref": "x"})).await?;
         keys.push(got["error"].clone());
     }

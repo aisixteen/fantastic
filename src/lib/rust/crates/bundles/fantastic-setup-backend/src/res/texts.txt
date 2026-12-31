@@ -41,7 +41,7 @@ To change: POST {url}/kernel with a JSON body. The answer only says that the cal
 3. Make it:
 {"type": "create_agent", "parent_id": "{setup}", "id": "{provider}", "handler_module": "<provider bundle>", "endpoint": "<address>", "model": "<model>"}
 A provider whose record must have `credentials` takes these beside the rest:
-{"credentials": {"store": "{store}", "ref": "{chat}_key"}}
+{"credentials": {"store": "{store}", "ref": "{entry}"}}
 If `{provider}` is there already, change it with `update_agent` instead.
 
 4. Look at it: GET {url}/_reflect/{provider}. Then tell me to press `Check` in the chat `{chat}`. It sends the model one short request, asks me for what is still missing, and goes on with that model.
@@ -75,7 +75,7 @@ This is a running Aisixteen Fantastic on the person's computer: a tree of agents
 2. Make the provider with the tool `send`, one item:
 {"target": "kernel", "payload": {"type": "create_agent", "parent_id": "{setup}", "id": "<chat>_provider", "handler_module": "<bundle>.tools", "endpoint": "<address>", "model": "<model>"}}
 Bundles: {bundles}. A provider that needs a key takes these beside the rest of its payload:
-{"credentials": {"store": "{store}", "ref": "<chat>_key"}}
+{"credentials": {"store": "{store}", "ref": "{entry}"}}
 If it is there already, send `update_agent` with its id and the fields to change.
 
 3. Tell the person to press `Check` in the chat. It sends the model one short request, asks for what is still missing, and goes on with that model.
@@ -122,6 +122,18 @@ No key
 
 @@ keyed.yes
 It needs a key
+
+@@ store
+Where is the key to be kept?
+
+@@ store.help
+The file is plain text that only your user account can open. The keychain belongs to your system and is encrypted; your system may ask you to allow its use.
+
+@@ store.file
+In a file ({id})
+
+@@ store.keychain
+In the keychain of this computer ({id})
 
 @@ key
 Save the key from your terminal, then press the button.

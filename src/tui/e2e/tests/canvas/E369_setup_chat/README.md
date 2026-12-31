@@ -20,4 +20,8 @@ Coming back:
 
 10. No error on the page.
 
+A key:
+
+11. "Key", "It needs a key": the chat asks where the key is to be kept, with one button for each key store. The command it then shows is run in a shell, with the key typed. After "Apply" the server gets the key; it stands in the file of the picked store, in no other, and not in the chat. The second store, the keychain one of a new installation, keeps its keys in a file in this test: no test uses the keychain of the computer it runs on.
+
 Pictures of each step (`<step>-dark.png`, `<step>-day.png`) are written beside the run's other files.
