@@ -258,6 +258,7 @@ pub(crate) fn new_thread(kernel: &Kernel, self_id: &AgentId) -> Option<CurrentEn
         let mut life = state.life.lock().expect("life poisoned");
         life.unread.retain(|a| held.contains(&a.row_id));
         life.clears += 1;
+        life.asked = None;
         let old = state
             .current_meta
             .lock()
@@ -403,8 +404,46 @@ pub(crate) async fn notice_then<F, Fut>(
     .await;
 }
 
+/// THE NEWEST ANSWER'S CALLS, held by its routing and by each call whose reply comes back to
+/// the agent: gone once the last of them is answered, however it ended. What waited for them
+/// ([`behind`]) is read then.
+pub(crate) struct Asked(Arc<Kernel>, AgentId, i64);
+
+impl Asked {
+    /// `row` is the agent's newest answer.
+    pub(crate) fn new(kernel: &Arc<Kernel>, self_id: &AgentId, row: i64) -> Arc<Self> {
+        let state = state_for(kernel, self_id);
+        state.life.lock().expect("life poisoned").asked = Some(row);
+        Arc::new(Self(Arc::clone(kernel), self_id.clone(), row))
+    }
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        let Self(kernel, me, row) = self;
+        let state = state_for(kernel, me);
+        let mine = {
+            let mut life = state.life.lock().expect("life poisoned");
+            life.asked.take_if(|r| r == row).is_some()
+        };
+        // a runtime that is gone takes no pass
+        if mine && tokio::runtime::Handle::try_current().is_ok() {
+            wake(kernel, me);
+        }
+    }
+}
+
+/// LATE REPLIES START NO PASS while the newest answer's own calls are unanswered: each unread
+/// message answers a call of an older answer, which the model has gone on from. They are read
+/// with the first reply to a newer call. Any other message is a reason to start.
+fn behind(life: &crate::state::Life, self_id: &AgentId) -> bool {
+    let up = |a: &Arrival| crate::agent_loop::incoming_parent(&a.text, &a.origin, self_id.as_str());
+    life.asked
+        .is_some_and(|row| life.unread.iter().all(|a| up(a).is_some_and(|p| p != row)))
+}
+
 /// WAKE: start ONE pass over everything unread, when no pass runs and the agent is
-/// not paused and the kernel is not stopping (a stop takes in no new pass: what is unread
+/// not paused, more than late replies is there ([`behind`]) and the kernel is not stopping (a stop takes in no new pass: what is unread
 /// stays stored, and the next start reads it, [`restore_unread`]). Its first step runs as a task of the agent's own (a `ps` row while it
 /// assembles); it ends when the request is sent.
 pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
@@ -415,12 +454,14 @@ pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
             || life.paused
             || life.booting
             || life.unread.is_empty()
+            || behind(&life, self_id)
             || kernel.draining()
         {
             None
         } else {
             life.running = true;
             life.epoch += 1;
+            life.asked = None;
             let tail = std::mem::take(&mut life.unread);
             // the pass is there to stop from its first moment, its reads included
             *state.current_meta.lock().expect("current poisoned") =
@@ -518,6 +559,7 @@ pub(crate) fn abandon(kernel: &Kernel, self_id: &AgentId) -> Option<CurrentEntry
         life.running = false;
         life.epoch += 1;
         life.stops += 1;
+        life.asked = None;
         state.current_meta.lock().expect("current poisoned").take()
     };
     state.changed();
@@ -528,7 +570,11 @@ pub(crate) fn abandon(kernel: &Kernel, self_id: &AgentId) -> Option<CurrentEntry
 /// of the old one goes.
 pub(crate) fn forget_unread(kernel: &Kernel, self_id: &AgentId) {
     let state = state_for(kernel, self_id);
-    state.life.lock().expect("life poisoned").unread.clear();
+    {
+        let mut life = state.life.lock().expect("life poisoned");
+        life.unread.clear();
+        life.asked = None;
+    }
     state.changed();
 }
 
