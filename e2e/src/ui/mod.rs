@@ -198,6 +198,10 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
         &["kind:", "kind-count"],
     ),
     (
+        "src/tui/bundles/fantastic-canvas-page/src/page_renderer.js",
+        &["canvas:", "canvas-name", "canvas-main"],
+    ),
+    (
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
         &[
             "card",

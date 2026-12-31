@@ -25,7 +25,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Item, Kernel, Outcome, Status};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "tui_channel.tools";
@@ -35,6 +35,9 @@ pub const HAND_IN: &str = "inbound_call";
 
 /// What the bundle is for: its one short man text.
 const MAN: &str = include_str!("res/man.txt");
+
+/// The agent's renderer (an ES module, `export const mount`): the rights it holds, by agent (#1468).
+const RENDERER: &str = include_str!("tui_renderer.js");
 
 /// The hand-in payload of one act: `payload` to `target`, sent onward by the channel.
 #[must_use]
@@ -98,6 +101,11 @@ impl Handler for TuiChannelBundle {
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
+    }
+
+    /// The channel's rights drawn (`tui_renderer.js`).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     async fn handle(

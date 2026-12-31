@@ -29,4 +29,5 @@ pub mod page_hook;
 pub mod reset;
 pub mod resume;
 pub mod rig;
+pub mod small_view;
 pub mod term_probe;

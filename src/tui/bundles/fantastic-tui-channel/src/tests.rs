@@ -1,6 +1,5 @@
 use super::*;
 use fantastic_kernel::{Agent, Item};
-use serde_json::Map;
 
 fantastic_kernel::stand_in_verbs!(probe_verbs { Echo "echo" {}, Other "other" {} });
 
@@ -99,4 +98,11 @@ async fn a_call_outside_the_channels_lines_is_refused() {
         "{:?}",
         out.result
     );
+}
+
+#[test]
+fn renderer_is_declared() {
+    let src = Handler::renderer(&TuiChannelBundle, &Map::new()).expect("a renderer");
+    assert!(src.contains("export const mount = (ctx) =>"), "{src}");
+    assert!(src.contains("channelShape"), "{src}");
 }
