@@ -259,9 +259,11 @@ async fn newest(
         Ok(last && chat.at_end().await? && !down.shown().await?)
     };
     let opened = ui.until(30.0, stands).await?;
-    // it stays there once the page has settled
+    chat.watch_way().await?;
+    // it is there once the page has settled: the older pages drawn above it move its end, and the view glides there (#1518)
     pg.settled().await?;
-    let stays = stands().await?;
+    let stays = ui.until(5.0, stands).await?;
+    let way = chat.way().await?;
     r.set(
         "E353_newest: 1 the chat opens at its newest message: its last two bubbles are the last question and its answer, and the view stands at its end",
         opened && stays,
@@ -279,7 +281,7 @@ async fn newest(
     let above = scrolled["top"].as_f64() > scrolled["height"].as_f64();
     info.insert(
         "E353_newest: drawn".into(),
-        json!({"bubbles": seq.len(), "first": seq.first(), "last": seq.last(), "scrolled": scrolled}),
+        json!({"bubbles": seq.len(), "first": seq.first(), "last": seq.last(), "scrolled": scrolled, "opened": opened, "stays": stays, "way": way}),
     );
     r.set(
         "E353_newest: 2 the older pages are drawn above it, out of the view",

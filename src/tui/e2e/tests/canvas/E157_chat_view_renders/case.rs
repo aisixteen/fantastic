@@ -680,6 +680,8 @@ async fn history_controls(
     let up = ui.until(10.0, || async { down.shown().await }).await?;
     let left_end = !chat.at_end().await?;
     let mut back = false;
+    // a second of frames: with the reader's hand still on the wheel the view goes to its end at once, not in a glide
+    pg.frames(60).await?;
     chat.watch_way().await?;
     if up {
         down.click().await?;
@@ -688,6 +690,8 @@ async fn history_controls(
                 Ok(chat.at_end().await? && !down.shown().await?)
             })
             .await?;
+        // the end counts as reached within two px: the glide's last steps are painted too
+        pg.frames(10).await?;
     }
     let way = chat.way().await?;
     info.insert(
@@ -717,12 +721,14 @@ async fn history_controls(
         .iter()
         .any(|m| m.contains(READ_FIRST))
         && ui.until(10.0, || async { chat.at_end().await }).await?;
+    chat.watch_way().await?;
     chat.scroll(-30.0).await?;
     let left = ui
         .until(5.0, || async {
             Ok(!chat.at_end().await? && down.shown().await?)
         })
         .await?;
+    let small = chat.way().await?;
     let ended = chat
         .rows_until(30.0, |g| {
             strings(&g["agent"]).iter().any(|m| m.contains(READ_REST))
@@ -744,7 +750,7 @@ async fn history_controls(
             })
             .await?;
     }
-    info.insert("small_scroll".into(), json!({"mid": mid, "left": left, "rest": rest, "settled": settled, "stayed": stayed, "returned": returned}));
+    info.insert("small_scroll".into(), json!({"mid": mid, "left": left, "way": small, "rest": rest, "settled": settled, "stayed": stayed, "returned": returned}));
     r.set(
         "E157: 13b a small scroll up while a pass streams holds through its head changes and new text; Down returns (#1289)",
         mid && left && stayed && returned,
