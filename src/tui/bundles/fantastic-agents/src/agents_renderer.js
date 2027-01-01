@@ -178,7 +178,8 @@ export function chatSet(reply) {
 // the state of a chat: what it asks > its last phase as its agent list
 // published it (none: at rest). A running pass is Working (the spinner) with its word; a
 // pass's end keeps its badge until the next one.
-var WORKING = { thinking: "thinking", streaming: "writing", retrying: "retrying" };
+// `waiting`: the model stopped and a reply to one of its calls is still out, so it is not done
+var WORKING = { thinking: "thinking", streaming: "writing", retrying: "retrying", waiting: "waiting" };
 var ENDED = {
   failed: { kind: "failed", label: "failed", glyph: "\u00d7" },
   done: { kind: "done", label: "done", glyph: "\u2713" },
@@ -1083,7 +1084,7 @@ var handlerOf = function (row) { return row.tag + ".tools"; };
 export function pictureOf(row, files, robot) { return files && !row.chat ? iconSvg("tree") : faceOf(handlerOf(row), row.chat, robot); }
 // A CHAT'S ROBOT IS KEPT OVER THE REBUILDS: each list (`host`) has the box of every chat it drew, and puts it into the new row
 var boxes = new WeakMap();
-var MOOD = { thinking: "thinking", writing: "writing", retrying: "retrying" };
+var MOOD = { thinking: "thinking", writing: "writing", retrying: "retrying", waiting: "waiting" };
 export function moodOf(state) {
   if (!state) return "idle";
   if (state.kind === "ask") return "asks";
@@ -1100,7 +1101,7 @@ function rowFace(host, vm, row, files) {
   if (!kept) boxes.set(host, kept = new Map());
   var box = kept.get(row.id);
   if (!box) kept.set(row.id, box = faceBox(handlerOf(row), true));
-  if (robots) stand(box, { skin: robots[row.id] || "generic", mood: moodOf(row.state) });
+  if (robots) stand(box, { skin: robots[row.id] || "generic", mood: moodOf(row.state), of: row.id, list: true });
   return box;
 }
 function glyph(inner, cls) { var g = el("span", "gl" + (cls ? " " + cls : "")); g.innerHTML = inner; return g; }

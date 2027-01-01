@@ -197,7 +197,7 @@ export class DockVM extends ViewModel {
     this.hover.value = null;
   }
 
-  // ─── THE COLUMN VIEW as a dock: one root `split row` of every shown cell ───
+  // ─── THE COLUMN VIEW as a dock: one root `split col` of every shown cell ───
 
   /** THE ONE SWITCH POINT of the column view: `ids` are the cells drawn as columns (null: the view is not col). */
   columns(ids) {

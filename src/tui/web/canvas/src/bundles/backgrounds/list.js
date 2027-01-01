@@ -3,7 +3,7 @@ export default {
  "lights": [
   {
    "name": "light",
-   "note": "still light in the skin's own colours, drawn by css: nothing is drawn while the page rests"
+   "note": "the skin's own colours, travelling slowly over the page; still for a person who asked for less motion"
   }
  ],
  "stock": [

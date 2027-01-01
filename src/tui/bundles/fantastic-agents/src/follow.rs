@@ -74,6 +74,8 @@ pub enum Change {
     Status {
         agent: String,
         phase: String,
+        /// Whether the chat says that a reply to one of its calls is still to come.
+        waits: Option<bool>,
     },
     Line {
         agent: String,
@@ -89,6 +91,9 @@ pub enum Change {
         change: &'static str,
     },
 }
+
+/// The phase of a chat whose model stopped while a reply to one of its calls is still out.
+const WAITING: &str = "waiting";
 
 /// The event of another agent that changes the tree: a record edited through `update_agent`.
 const TREE_EMITS: [&str; 1] = ["agent_updated"];
@@ -110,8 +115,12 @@ pub fn change_of(ev: &Value, ids: &Named) -> Option<Change> {
                 t if TREE_EMITS.contains(&t) => Some(Change::Tree),
                 "status" => {
                     let phase = s(p, "phase").filter(|x| !x.is_empty())?;
-                    (s(p, "source").as_deref() == Some(at.as_str()))
-                        .then_some(Change::Status { agent: at, phase })
+                    let waits = p.pointer("/detail/waits").and_then(Value::as_bool);
+                    (s(p, "source").as_deref() == Some(at.as_str())).then_some(Change::Status {
+                        agent: at,
+                        phase,
+                        waits,
+                    })
                 }
                 t if t == LINE_SUMMARY_CHANGED => {
                     let text = s(p, "text")?;
@@ -244,6 +253,25 @@ fn seed(
     }
 }
 
+/// THE PHASE THE LIST SHOWS for a chat's `status` (`None`: as it was): `was` is the one it holds,
+/// `waits` what the chat says with it, `out` whether a reply to one of its calls is still out now.
+/// A chat is not done before its replies came: a pass that ended with calls out is [`WAITING`],
+/// and is `done` once the chat says that it waits for nothing.
+fn shown_phase(
+    was: Option<&String>,
+    phase: String,
+    waits: Option<bool>,
+    out: bool,
+) -> Option<String> {
+    let held = was.is_some_and(|w| w == WAITING);
+    match (phase.as_str(), waits) {
+        ("done", Some(true)) => Some(WAITING.to_string()),
+        ("idle", Some(false)) => held.then(|| "done".to_string()),
+        ("idle", _) if out => Some(WAITING.to_string()),
+        _ => Some(phase),
+    }
+}
+
 /// A chat's `status` kept: its phase is its last until the next one; `idle` (a resume with
 /// nothing held) leaves it with none.
 fn keep_phase(mine: &mut BTreeMap<String, String>, agent: &str, phase: &str) {
@@ -305,14 +333,17 @@ pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
         move |k, c| {
             Some(match c {
                 Change::Tree => json!({"type": TREE_CHANGED}),
-                Change::Status { agent, phase } => {
+                Change::Status {
+                    agent,
+                    phase,
+                    waits,
+                } => {
+                    let out = fantastic_ai::waits(k, &AgentId::from(agent.as_str()));
                     let f = follow(k);
                     let mut all = f.phases.lock().expect("phases poisoned");
-                    keep_phase(
-                        all.entry(me.as_str().to_string()).or_default(),
-                        &agent,
-                        &phase,
-                    );
+                    let mine = all.entry(me.as_str().to_string()).or_default();
+                    let phase = shown_phase(mine.get(&agent), phase, waits, out)?;
+                    keep_phase(mine, &agent, &phase);
                     drop(all);
                     json!({"type": STATUS_CHANGED, "agent": agent, "phase": phase})
                 }
@@ -432,7 +463,8 @@ mod tests {
             ),
             Some(Change::Status {
                 agent: "c1".into(),
-                phase: "thinking".into()
+                phase: "thinking".into(),
+                waits: None
             })
         );
         assert_eq!(
@@ -488,6 +520,35 @@ mod tests {
                 change: "removed"
             })
         );
+    }
+
+    #[test]
+    fn a_chat_waits_until_its_replies_came() {
+        let (waiting, failed) = (WAITING.to_string(), "failed".to_string());
+        let says =
+            |was: Option<&String>, p: &str, waits, out| shown_phase(was, p.to_string(), waits, out);
+        let is = |p: &str| Some(p.to_string());
+        assert_eq!(says(None, "done", Some(true), true), is("waiting"));
+        assert_eq!(says(None, "done", None, false), is("done"));
+        // the last reply woke no pass: the chat waits for nothing; how another one ended stays
+        assert_eq!(says(Some(&waiting), "idle", Some(false), false), is("done"));
+        assert_eq!(says(Some(&failed), "idle", Some(false), false), None);
+        // a resume with nothing held, with a call out and without
+        assert_eq!(says(None, "idle", None, true), is("waiting"));
+        assert_eq!(says(None, "idle", None, false), is("idle"));
+        for p in ["thinking", "streaming", "retrying", "failed", "paused"] {
+            assert_eq!(says(Some(&waiting), p, None, true), is(p));
+        }
+        // what the chat says at the end of a pass
+        for (detail, waits) in [(json!({"waits": true}), Some(true)), (json!({}), None)] {
+            let ev = json!({"type": "status", "source": "c1", "phase": "done", "detail": detail});
+            let change = Change::Status {
+                agent: "c1".into(),
+                phase: "done".into(),
+                waits,
+            };
+            assert_eq!(change_of(&emit("c1", ev), &ids()), Some(change));
+        }
     }
 
     #[test]

@@ -410,6 +410,18 @@ impl<'p> Ui<'p> {
         Ok(v.as_str().unwrap_or("").to_string())
     }
 
+    /// Whether the moving light is drawn behind the page's background canvas.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn bg_flow(&self) -> crate::Result<bool> {
+        let v = self
+            .pg
+            .js("(document.querySelector('canvas.bg-flow')?.width ?? 0) > 1")
+            .await?;
+        Ok(v.as_bool() == Some(true))
+    }
+
     /// The colours the plate of agent `id`'s frame is painted with (its `::before`'s gradient); null when it is absent.
     ///
     /// # Errors

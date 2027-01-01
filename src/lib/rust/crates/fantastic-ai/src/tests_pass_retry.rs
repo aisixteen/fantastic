@@ -988,8 +988,8 @@ async fn transport_error_unchanged() {
 
 // T7
 /// A re-ask answered with prose only is the pass's answer (#1359): it ends the work, and no
-/// third request is sent. One answered with nothing or with reasoning only fails the pass at
-/// once. Either way the first attempt and its report stay as `attempt` rows.
+/// third request is sent. One answered with nothing or with reasoning only fails the pass
+/// (`empty_retries: 0`). Either way the first attempt and its report stay as `attempt` rows.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_callless_answer_to_a_reask_ends_the_pass() {
     for (i, (answer, text)) in [
@@ -1002,6 +1002,7 @@ async fn a_callless_answer_to_a_reask_ends_the_pass() {
     {
         let tmp = TempDir::new().unwrap();
         let (kernel, backend) = mk_kernel(&tmp, &format!("tr_t7_{i}")).await;
+        crate::tests::never_ask_again(&kernel, &backend).await;
         let s = script_as(
             &backend,
             PLAIN,

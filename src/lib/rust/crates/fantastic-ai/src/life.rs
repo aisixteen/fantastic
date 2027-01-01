@@ -407,33 +407,88 @@ pub(crate) async fn notice_then<F, Fut>(
 /// THE NEWEST ANSWER'S CALLS, held by its routing and by each call whose reply comes back to
 /// the agent: gone once the last of them is answered, however it ended. What waited for them
 /// ([`behind`]) is read then.
-pub(crate) struct Asked(Arc<Kernel>, AgentId, i64);
+pub(crate) struct Asked {
+    kernel: Arc<Kernel>,
+    me: AgentId,
+    row: i64,
+    /// Counted in [`crate::state::Life::waits`].
+    waits: bool,
+}
 
 impl Asked {
-    /// `row` is the agent's newest answer.
-    pub(crate) fn new(kernel: &Arc<Kernel>, self_id: &AgentId, row: i64) -> Arc<Self> {
+    /// `row` is the agent's newest answer; `waits`: a reply to a call of it comes back.
+    pub(crate) fn new(
+        kernel: &Arc<Kernel>,
+        self_id: &AgentId,
+        row: i64,
+        waits: bool,
+    ) -> Arc<Self> {
         let state = state_for(kernel, self_id);
-        state.life.lock().expect("life poisoned").asked = Some(row);
-        Arc::new(Self(Arc::clone(kernel), self_id.clone(), row))
+        {
+            let mut life = state.life.lock().expect("life poisoned");
+            life.asked = Some(row);
+            life.waits += usize::from(waits);
+        }
+        Arc::new(Self {
+            kernel: Arc::clone(kernel),
+            me: self_id.clone(),
+            row,
+            waits,
+        })
     }
 }
 
 impl Drop for Asked {
     fn drop(&mut self) {
-        let Self(kernel, me, row) = self;
+        let (kernel, me) = (&self.kernel, &self.me);
         // an agent deleted meanwhile has none
         let Some(state) = crate::state::existing(kernel, me) else {
             return;
         };
         let mine = {
             let mut life = state.life.lock().expect("life poisoned");
-            life.asked.take_if(|r| r == row).is_some()
+            life.waits = life.waits.saturating_sub(usize::from(self.waits));
+            life.asked.take_if(|r| *r == self.row).is_some()
         };
         // a runtime that is gone takes no pass
-        if mine && tokio::runtime::Handle::try_current().is_ok() {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        if mine {
             wake(kernel, me);
         }
+        at_rest(kernel, me);
     }
+}
+
+/// THE AGENT WAITS FOR NOTHING ANY MORE: the last pass's end said it waits, and every reply came
+/// without waking one (an ack, a stop before it). It says `idle`, `waits: false`.
+pub(crate) fn at_rest(kernel: &Arc<Kernel>, self_id: &AgentId) {
+    let Some(state) = crate::state::existing(kernel, self_id) else {
+        return;
+    };
+    {
+        let mut life = state.life.lock().expect("life poisoned");
+        if !life.told_waits || life.waits > 0 || life.running || life.paused {
+            return;
+        }
+        life.told_waits = false;
+    }
+    let (k, me) = (Arc::clone(kernel), self_id.clone());
+    fantastic_kernel::spawn_inherit(async move {
+        let mut detail = serde_json::Map::new();
+        detail.insert("waits".to_string(), serde_json::json!(false));
+        let (state, by) = (state_for(&k, &me), me.as_str());
+        crate::events::emit_status(&k, &state, &me, by, "idle", detail).await;
+    });
+}
+
+/// Whether a reply to a call of the chat is still out, as its state holds it, never creating
+/// the state.
+#[must_use]
+pub fn waits(kernel: &Kernel, agent_id: &AgentId) -> bool {
+    crate::state::existing(kernel, agent_id)
+        .is_some_and(|s| s.life.lock().expect("life poisoned").waits > 0)
 }
 
 /// LATE REPLIES START NO PASS while the newest answer's own calls are unanswered: each unread
@@ -466,6 +521,7 @@ pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
             life.running = true;
             life.epoch += 1;
             life.asked = None;
+            life.told_waits = false;
             let tail = std::mem::take(&mut life.unread);
             // the pass is there to stop from its first moment, its reads included
             *state.current_meta.lock().expect("current poisoned") =

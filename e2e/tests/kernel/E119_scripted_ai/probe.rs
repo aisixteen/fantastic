@@ -222,13 +222,15 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         newest["role"] == "assistant" && newest["head"] == LAST && newest["kind"] != "attempt",
         format!("the answer with no call is the chat's newest row, as written, and no attempt: {}", short(&newest, 200)),
     );
-    // 7: an answer that says nothing fails its pass at once
-    m.reply_all(vec!["<think>Nothing to add.</think>".to_string()]);
+    // 7: an answer that says nothing is asked again, the same request, 3 times; then its pass fails
+    m.reply_all(vec!["<think>Nothing to add.</think>".to_string(); 4]);
     let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Anything else?"})).await?;
     c.need(!truthy(&out["error"]), format!("the second send is accepted: {}", short(&out, 200)));
-    passes_at_least(m, n + 1, Duration::from_secs(60)).await;
-    c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chat settles after the empty answer");
-    c.need(m.passes().len() == n + 1, format!("an answer with no text and no call is not asked again: {} requests for {}", m.passes().len(), n + 1));
+    passes_at_least(m, n + 4, Duration::from_secs(60)).await;
+    c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chat settles after the empty answers");
+    let asked = m.passes();
+    c.need(asked.len() == n + 4, format!("an answer with no text and no call is asked again 3 times: {} requests for {}", asked.len(), n + 4));
+    c.need(asked[n..].windows(2).all(|w| messages(&w[0]) == messages(&w[1])), "each time it is the same request, with nothing added");
     let stored = history().await?.to_string();
     c.need(
         stored.contains("The answer held no text and no call, so the pass failed"),

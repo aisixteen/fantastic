@@ -7,7 +7,8 @@
 //! E353_finished (#983): a chat runs a command through an exec agent; the message the exec agent sends it when the
 //! command has ended is a muted row with its result laid out, beside the person's own bubble.
 //!
-//! E353_steady (#989): a chat is held in the middle of its answer, and the agent list says the phase the chat has once more.
+//! E353_steady (#989): a chat is held in the middle of its answer, and the agent list says the phase the chat has once more;
+//! then the model stops while a call of it is out.
 //! That reaches the page, and the chat's row in the list stays the very element it was, so its animation runs on.
 //!
 //! E353_icon (#984): the page's head links an icon, and the link answers with an image the browser decodes.
@@ -49,6 +50,9 @@ const HELD: &str = "chat_e353_held";
 const TWO_LINES: &str = "the first line of it\nthe rest";
 const PHASE: &str = "streaming";
 const WORD: &str = "writing";
+/// The person's message that has [`HELD`] run [`SLOW`], so its reply is out for a while.
+const WAIT_FOR_IT: &str = "e353 run the slow one";
+const SLOW: [&str; 2] = ["sleep", "4"];
 /// The sidebar, whose lists [`hidden`] hides, and the agents list in it.
 const SIDEBAR: &str = "sidebar";
 const LIST: &str = "agents";
@@ -96,10 +100,10 @@ pub fn seeds(url: &str) -> (Vec<Value>, Vec<(String, Value)>) {
     let chats = [
         chat(url, LONG, json!({}), json!({})),
         chat(url, RUNS, json!({EXEC: {"call": ["start"]}}), json!({})),
-        chat(url, HELD, json!({}), json!({})),
+        chat(url, HELD, json!({EXEC: {"call": ["run"]}}), json!({})),
     ];
     let (mut cells, agents): (Vec<_>, Vec<_>) = chats.into_iter().unzip();
-    cells.push(json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^echo {PRINTS}$")]}));
+    cells.push(json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^echo {PRINTS}$"), format!("^{}$", SLOW.join(" "))]}));
     (cells, agents)
 }
 
@@ -405,6 +409,38 @@ async fn steady(
     r.set(
         "E353_steady: 2 the phase after it is drawn: the row says done",
         done,
+    );
+    // the model stops with a call out: the chat is not done before the reply came
+    stub.set_script(|req| {
+        let said = if newest_message(req).contains(WAIT_FOR_IT) {
+            let [command, arg] = SLOW;
+            format!(
+                r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"type":"run","command":"{command}","args":["{arg}"]}}}}"#
+            )
+        } else {
+            "it ran".to_string()
+        };
+        (said, Plan::default())
+    });
+    let dones = told(pg, HELD, "done");
+    chat.say(WAIT_FOR_IT).await?;
+    let waits = ui.until(30.0, || says("waiting", "active")).await?;
+    let early = told(pg, HELD, "done") - dones;
+    // the chat reads which call is out from its stored rows, so its head may follow the list
+    let state = chat.part("state")?;
+    let head = ui
+        .until(3.0, || async {
+            Ok(state.text().await?.as_deref() == Some("waiting"))
+        })
+        .await?;
+    let over = ui.until(45.0, || says("done", "done")).await?;
+    info.insert(
+        "E353_steady: a call out".into(),
+        json!({"waits": waits, "done told meanwhile": early, "head": head, "over": over}),
+    );
+    r.set(
+        "E353_steady: 3 the model stopped and its call is still out: the row and the chat say waiting, and done only after the reply",
+        waits && early == 0 && head && over,
     );
     Ok(())
 }

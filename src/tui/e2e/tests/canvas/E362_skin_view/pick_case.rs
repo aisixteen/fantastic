@@ -28,18 +28,19 @@ pub struct Picks {
 }
 
 impl Picks {
-    /// Whether the page wears `name`: the skin by its name; a background by what it is drawn with (the light and an image
-    /// by css, a scene in the page's GL).
+    /// Whether the page wears `name`: the skin by its name; a background by what it is drawn with (the light on a
+    /// canvas of its own, or by css where the browser would draw it without a graphics chip; an image by css, a scene in
+    /// the page's GL).
     async fn worn(&self, ui: &Ui<'_>, name: &str) -> Result<bool> {
         if self.id == "skin" {
             return Ok(ui.skin().await?.as_deref() == Some(name));
         }
-        let css = ui.bg_css().await?;
+        let (css, flow) = (ui.bg_css().await?, ui.bg_flow().await?);
         Ok(ui.bg_drawn().await? == "drawn"
             && match name {
-                "light" => css.contains("radial-gradient"),
-                "halftone" => css.contains("halftone.webp"),
-                _ => css.is_empty(),
+                "light" => flow != css.contains("radial-gradient"),
+                "halftone" => !flow && css.contains("halftone.webp"),
+                _ => !flow && css.is_empty(),
             })
     }
 

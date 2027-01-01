@@ -93,6 +93,10 @@ fn default_transport_retries() -> Option<i64> {
     Some(0)
 }
 
+fn default_empty_retries() -> Option<i64> {
+    Some(3)
+}
+
 /// The fields EVERY ai_core agent takes, whatever its backend.
 #[derive(Debug, JsonSchema)]
 pub struct AiRecord {
@@ -125,6 +129,9 @@ pub struct AiRecord {
     /// or the wait the server states when that is longer (up to 120 s); 0 = off.
     #[schemars(range(min = 0, max = 5), default = "default_transport_retries")]
     pub transport_retries: Option<i64>,
+    /// How many times an answer with no text and no call is asked again, the same request, before the pass fails; 0 = never.
+    #[schemars(range(min = 0), default = "default_empty_retries")]
+    pub empty_retries: Option<i64>,
     /// A system block that REPLACES the whole default one, including the how-to that teaches calls: write `{howto}` in it to keep the call grammar, `{self}` for this agent's identity, `{store}` for its memory store id; null = the default. An edit applies when the chat restarts.
     #[schemars(length(min = 1), regex(pattern = r"\S"))]
     pub system_prompt: Option<String>,

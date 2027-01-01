@@ -42,28 +42,31 @@ export const DOCK_CSS = `
   .dock-empty { margin: auto; color: ${tok("color.text.muted")}; }
   .dock-add { display: none; }
 
-  /* THE COLUMN VIEW (#1366): each column a cell as the free canvas draws it, the columns keep their width and the row scrolls */
-  .dock.cols { padding: 8px 14px 14px; overflow-x: auto; }
-  .dock.cols > .dock-split.row > .dock-part { min-width: 320px; }
-  .dock.cols > .dock-split.row > .dock-handle { flex-basis: 12px; }
-  .dock.cols > .dock-split.row > .dock-handle::after { inset: calc(50% - 22px) 4px; border-radius: ${tok("radius.tag")}; opacity: 0; }
-  .dock.cols > .dock-split.row > .dock-handle:hover::after, .dock.cols > .dock-split.row > .dock-handle.on::after { opacity: 1; }
-  .dock.cols > .dock-leaf, .dock.cols > .dock-split.row > .dock-part > * { overflow: hidden; border-radius: ${tok("radius.bezel")};
+  /* THE COLUMN VIEW (#1366): each cell as the free canvas draws it, one under another, most of the page high, and the view
+     scrolls down through them; a handle between two makes the one higher, the other lower */
+  .dock.cols { padding: 8px 14px 14px; overflow-y: auto; }
+  .dock.cols > .dock-split.col { flex: none; height: calc(var(--parts) * 78dvh); }
+  .dock.cols > .dock-split.col > .dock-part { min-height: 200px; scroll-margin-top: 8px; }
+  .dock.cols > .dock-split.col > .dock-handle { flex-basis: 12px; }
+  .dock.cols > .dock-split.col > .dock-handle::after { inset: 4px calc(50% - 22px); border-radius: ${tok("radius.tag")}; opacity: 0; }
+  .dock.cols > .dock-split.col > .dock-handle:hover::after, .dock.cols > .dock-split.col > .dock-handle.on::after { opacity: 1; }
+  .dock.cols > .dock-leaf, .dock.cols > .dock-split > .dock-part > * { overflow: hidden; border-radius: ${tok("radius.bezel")};
     background: linear-gradient(158deg, ${tok("color.surface.cell-lit")} 0, ${tok("color.surface.cell")} 100%);
     box-shadow: inset 0 0 0 1px ${tint("color.ink", 10)}, ${tok("shadow.bezel")}; }
   .dock.cols .dock-leaf.see-through { background: none; }
-  .dock.cols > .dock-leaf > .dock-leaf-head, .dock.cols > .dock-split.row > .dock-part > .dock-leaf > .dock-leaf-head { height: 54px; display: grid; grid-template-columns: auto 1fr;
+  .dock.cols > .dock-leaf > .dock-leaf-head, .dock.cols > .dock-split > .dock-part > .dock-leaf > .dock-leaf-head { height: 54px; display: grid; grid-template-columns: auto 1fr;
     gap: 0 11px; align-content: center; align-items: center; line-height: 1.28; --fs: 34px; }
-  .dock.cols > .dock-leaf > .dock-leaf-head > .dock-face, .dock.cols > .dock-split.row > .dock-part > .dock-leaf > .dock-leaf-head > .dock-face { grid-row: 1 / 3; }
-  .dock.cols > .dock-leaf > .dock-leaf-head > b, .dock.cols > .dock-split.row > .dock-part > .dock-leaf > .dock-leaf-head > b { font-size: 14px; align-self: end; }
-  .dock.cols > .dock-leaf > .dock-leaf-head > small, .dock.cols > .dock-split.row > .dock-part > .dock-leaf > .dock-leaf-head > small { align-self: start; }
+  .dock.cols > .dock-leaf > .dock-leaf-head > .dock-face, .dock.cols > .dock-split > .dock-part > .dock-leaf > .dock-leaf-head > .dock-face { grid-row: 1 / 3; }
+  .dock.cols > .dock-leaf > .dock-leaf-head > b, .dock.cols > .dock-split > .dock-part > .dock-leaf > .dock-leaf-head > b { font-size: 14px; align-self: end; }
+  .dock.cols > .dock-leaf > .dock-leaf-head > small, .dock.cols > .dock-split > .dock-part > .dock-leaf > .dock-leaf-head > small { align-self: start; }
 
-  /* A PHONE: the columns stand one under another and the page scrolls through them (#1366) */
+  /* A PHONE: each of them one height, side by side is no room for, and the page scrolls through them (#1366) */
   @media (max-width: 767px) {
     .dock.cols { height: auto; padding: 8px 8px 0; overflow: visible; }
-    .dock.cols > .dock-split.row { display: block; height: auto; }
-    .dock.cols > .dock-split.row > .dock-handle { display: none; }
-    .dock.cols > .dock-leaf, .dock.cols > .dock-split.row > .dock-part { height: 78dvh; min-width: 0; margin-bottom: 12px; scroll-margin-top: 8px; }
+    .dock.cols > .dock-split { display: block; height: auto; }
+    .dock.cols > .dock-split > .dock-handle { display: none; }
+    .dock.cols .dock-split.row { flex-direction: column; }
+    .dock.cols > .dock-leaf, .dock.cols > .dock-split > .dock-part { height: 78dvh; min-width: 0; margin-bottom: 12px; scroll-margin-top: 8px; }
     .dock-leaf-head { touch-action: auto; }
     .dock-add { display: block; width: 100%; height: 150px; border: 0; background: none; color: ${tok("color.text.muted")}; font: 15px ${tok("font.family.sans")};
       touch-action: manipulation; user-select: none; -webkit-user-select: none; cursor: pointer; }

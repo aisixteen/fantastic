@@ -54,16 +54,26 @@ async fn body(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run
     r.set(&format!("{tag}: 1 the column view is one dock"), ui.until(30.0, || dock.present()).await?);
     let both = ui.until(30.0, || async { Ok(ui.leaves().await? == [ca, cb]) }).await?;
     let (a, b) = (ui.leaf(ca).rect().await?, ui.leaf(cb).rect().await?);
-    // under 768 px the columns stand one under another (#1366)
-    let (stand, how) = if run == Run::Narrow {
-        (a.zip(b).is_some_and(|(a, b)| (a.x - b.x).abs() < 1.0 && a.y + a.h <= b.y), "one under another")
-    } else {
-        (a.zip(b).is_some_and(|(a, b)| (a.y - b.y).abs() < 1.0 && a.x < b.x), "side by side")
-    };
-    r.set(&format!("{tag}: 2 every cell is a column, {how}, in the canvas's order"), both && stand && ui.frames().await?.is_empty());
+    let stand = a.zip(b).is_some_and(|(a, b)| (a.x - b.x).abs() < 1.0 && a.y + a.h <= b.y && a.h > 400.0);
+    r.set(&format!("{tag}: 2 every cell is drawn, one under another, in the canvas's order"), both && stand && ui.frames().await?.is_empty());
     info.insert(format!("{tag} columns"), json!([a.map(|r| [r.x, r.y, r.w, r.h]), b.map(|r| [r.x, r.y, r.w, r.h])]));
-    // the second column's head dragged onto the centre of the first column, from the middle of
-    // the part of the head on the page (in narrow the row of columns scrolls past the page's edge)
+    // the list on the left is the way to one further down: a press on it scrolls there (no list on a narrow page)
+    if run == Run::Wide {
+        // the short list leaves terminals out
+        ui.agents_list().set_full(true).await?;
+        ui.agents_list().set_filter(cb).await?;
+        ui.until(10.0, || async { ui.agents_list().row(cb).shown().await }).await?;
+        ui.agents_list().click(cb).await?;
+        let there = ui.until(10.0, || async { Ok(ui.leaf(cb).rect().await?.zip(ui.dock().rect().await?).is_some_and(|(l, d)| l.y >= d.y - 1.0 && l.y + l.h <= d.y + d.h + 1.0)) }).await?;
+        r.set(&format!("{tag}: 5 a press on a cell's row in the list scrolls to it: the last one is whole on the page"), there);
+        ui.agents_list().set_filter(ca).await?;
+        ui.until(10.0, || async { ui.agents_list().row(ca).shown().await }).await?;
+        ui.agents_list().click(ca).await?;
+        ui.until(10.0, || async { Ok(ui.leaf(ca).rect().await?.zip(ui.dock().rect().await?).is_some_and(|(l, d)| (l.y - d.y).abs() < 40.0)) }).await?;
+        ui.agents_list().set_filter("").await?;
+        ui.agents_list().set_full(false).await?;
+    }
+    // the second one's head dragged onto the centre of the first
     let (a, h) = (ui.leaf(ca).rect().await?.ok_or("no first column")?, ui.at(&[Q::of(cb, "leaf"), Q::part("leaf-head")]).rect().await?.ok_or("no second head")?);
     let (left, right) = (h.x.max(0.0), (h.x + h.w).min(page_w));
     if right <= left {

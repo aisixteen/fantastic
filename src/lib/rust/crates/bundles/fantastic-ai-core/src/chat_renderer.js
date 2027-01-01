@@ -600,9 +600,9 @@ export function sendArgs(typed, me, force) {
   if (force) a.force = true;
   return a;
 }
-// the word for a working agent: its running pass's phase, as the tree shows it, else its calls run
+// the word for a working agent: its running pass's phase, as the tree shows it, else a reply to a call of it is out
 export function phaseWord(phase) {
-  return phase === "thinking" ? "thinking" : phase === "streaming" ? "writing" : phase === "retrying" ? "retrying" : "using tools";
+  return phase === "thinking" ? "thinking" : phase === "streaming" ? "writing" : phase === "retrying" ? "retrying" : "waiting";
 }
 // "asks you · 12 min": the age of the oldest open inquiry (`ts` is seconds since the epoch)
 export function inquiryAge(ts, nowMs) {
@@ -2674,7 +2674,7 @@ export function render(root, vm) {
       const face = $("robot");
       let mood = "idle";
       const says = () => { face.title = (vm.name.peek() || "this chat") + ": " + MOODS[mood].label; face.setAttribute("aria-label", face.title); };
-      const robot = mountRobot(face, { skin: vm.skin.peek(), mood: vm.mood.peek(), told: (m) => { mood = face.dataset.mood = m; says(); } });
+      const robot = mountRobot(face, { of: vm.id, skin: vm.skin.peek(), mood: vm.mood.peek(), told: (m) => { mood = face.dataset.mood = m; says(); } });
       const wake = () => robot.wake();
       const near = root.querySelector(".view") || root;
       ["pointerenter", "focusin"].forEach((k) => near.addEventListener(k, wake));
@@ -2836,8 +2836,23 @@ export function render(root, vm) {
     e.clipboardData.setData("text/plain", src);
     e.preventDefault();
   });
+  // A READER'S MOVE has a hand in it: a wheel, a finger, a pointer held on the bar, a key; it goes on while the view
+  // coasts. A browser moves the view by itself too, right after the rows changed (Safari, when a bubble is taken out to be
+  // put in again): that is never the reader's scroll up, and following, the view goes back to the end
+  let until = 0, pressed = false, changed = 0;
+  const byHand = (ms = 400) => (until = Math.max(until, Date.now() + ms)), hand = () => pressed || Date.now() < until;
+  const letGo = () => (pressed = false);
+  ["wheel", "touchmove", "keydown"].forEach((k) => dialog.addEventListener(k, () => byHand(), { passive: true }));
+  dialog.addEventListener("pointerdown", () => {
+    pressed = true;
+    byHand();
+  });
+  ["pointerup", "pointercancel"].forEach((k) => window.addEventListener(k, letGo));
+  dialog.addEventListener("pointermove", (e) => { if (e.buttons === 0) letGo(); });
   dialog.addEventListener("scroll", () => {
     held = dialog.scrollHeight;
+    if (hand()) byHand(200);
+    else if (vm.following() && Date.now() - changed < 300) dialog.scrollTop = held;
     vm.scrolled(dialog.scrollTop, held, dialog.clientHeight);
   });
   // The view's own jump is recorded as where it is (`scrolled`), or a reader's small scroll up in the
@@ -2846,8 +2861,9 @@ export function render(root, vm) {
   const follower = new MutationObserver(() => {
     const h = dialog.scrollHeight, grew = h > held, before = held;
     held = h;
+    changed = Date.now();
     if (!grew) return;
-    vm.scrolled(dialog.scrollTop, before, dialog.clientHeight);
+    if (hand()) vm.scrolled(dialog.scrollTop, before, dialog.clientHeight);
     if (!vm.following()) return;
     dialog.scrollTop = h;
     vm.scrolled(dialog.scrollTop, dialog.scrollHeight, dialog.clientHeight);
@@ -2868,6 +2884,7 @@ export function render(root, vm) {
     follower.disconnect();
     sized.disconnect();
     window.removeEventListener("keydown", onKey);
+    ["pointerup", "pointercancel"].forEach((k) => window.removeEventListener(k, letGo));
     ["animationend", "animationcancel"].forEach((k) => root.removeEventListener(k, played));
     // the cards' renderers unmount with the frame
     nodes.forEach((n) => {

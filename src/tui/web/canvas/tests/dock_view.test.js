@@ -29,7 +29,7 @@ class El {
     this.parent = null;
     this.dataset = {};
     this.attrs = {};
-    this.style = {};
+    this.style = { setProperty(k, v) { this[k] = v; } };
     this.handlers = {};
     this.classList = new Cls();
     this.text = "";

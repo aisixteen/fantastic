@@ -109,6 +109,15 @@ export const ACTS = {
   sigh: [[0, { y: 0.05, pitch: -0.06 }], [0.5, { y: -0.05, pitch: 0.1 }], [1.1, {}]],
 };
 
+/** What the chat's own view may say where the agents list says less: the list's mood -> the finer ones of it. */
+export const FINER = {
+  idle: ["listening", "reading", "tools", "waiting"],
+  done: ["listening", "reading", "tools", "waiting"],
+  thinking: ["reading", "tools", "waiting"],
+  writing: ["thinking"],
+  waiting: ["reading", "tools"],
+};
+
 /** THE MOOD OF A CHAT, from what its view already shows: `head` is the chat's own head (`state`, `phase`), `calls` its calls
  *  whose reply is out ({verb}), `jobs` how many jobs of its own run, `part` the part of the running answer
  *  that is drawn now ("thinking", "text"; "": none yet), `draft` the person's unsent words. Each mood has its signal here; none is guessed from a name. */

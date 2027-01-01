@@ -13,8 +13,8 @@ export function faceBox(handler, chat) {
 }
 
 /** Draw into `box` the picture of the agent named `name`: its `handler`, whether it is a `chat`, its `state`; its robot's
- *  colour and mood, once they are known; `near`: what a pointer comes over to wake the robot. */
-export function drawFace(box, { name, handler, chat, state, robot, mood, near }) {
+ *  colour and mood, once they are known; `of`: the agent's id, whose robots on the page move as one; `near`: what a pointer comes over to wake the robot. */
+export function drawFace(box, { name, handler, chat, state, robot, mood, of, near }) {
   const key = `${handler} ${chat}`;
   if (box.dataset.drawn !== key) {
     box.dataset.drawn = key;
@@ -24,5 +24,5 @@ export function drawFace(box, { name, handler, chat, state, robot, mood, near })
   const { cls, sign } = badgeOf(state);
   // a badge made again would start its ring again
   if (badge.className !== cls) [badge.className, badge.textContent] = [cls, sign];
-  if (chat && robot !== undefined) stand(face, { skin: robot, mood, name, near });
+  if (chat && robot !== undefined) stand(face, { skin: robot, mood, name, of, near });
 }

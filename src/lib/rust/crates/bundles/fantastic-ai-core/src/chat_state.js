@@ -128,21 +128,25 @@ export function runningCost(m) { return m.cost === null ? "" : usdText(m.cost); 
 var n0 = function (v) { return typeof v === "number" && isFinite(v) && v > 0 ? v : 0; };
 export function countText(n) {
   if (n < 1000) return String(n);
-  var k = n < 999500, v = n / (k ? 1e3 : 1e6);
-  return v.toFixed(v < 9.95 ? 1 : 0).replace(/\.0$/, "") + (k ? "k" : "M");
+  // 999.5 of a unit is read as 1 of the next one
+  var at = 0, v = n / 1e3;
+  while (v >= 999.5 && at < 3) { v /= 1e3; at++; }
+  return v.toFixed(v < 9.95 ? 1 : 0).replace(/\.0$/, "") + ["k", "M", "B", "T"][at];
 }
+// a count in full, its thousands apart
+function whole(n) { return String(n).replace(/\B(?=(\d{3})+$)/g, "\u202f"); }
 function promptOf(c) { return n0(c.prompt) + n0(c.cache_read) + n0(c.cache_write); }
 export function aboutParts(m) {
   var out = [], a = m.about, u = m.used;
   if (a.backend) out.push({ part: "backend", text: a.backend.replace(/_backend$/, ""), title: "the AI backend: " + a.backend });
   if (a.model) out.push({ part: "model", text: a.model, title: "the model: " + a.model });
   var sent = m.sent ? promptOf(m.sent) : 0;
-  if (sent > 0) out.push({ part: "context", text: "context " + countText(sent) + (a.window ? " of " + countText(a.window) : ""), title: "tokens of the last request" + (a.window ? ", of the " + a.window + " the chat may fill: " : ": ") + sent });
+  if (sent > 0) out.push({ part: "context", text: "context " + countText(sent) + (a.window ? " of " + countText(a.window) : ""), title: "tokens of the last request" + (a.window ? ", of the " + whole(a.window) + " the chat may fill: " : ": ") + whole(sent) });
   if (u) {
     var asked = promptOf(u), made = n0(u.completion);
-    if (asked + made > 0) out.push({ part: "tokens", text: countText(asked + made) + " tokens", title: "tokens used since the chat began: " + asked + " in, " + made + " out" });
+    if (asked + made > 0) out.push({ part: "tokens", text: countText(asked + made) + " tokens", title: "tokens used since the chat began: " + whole(asked) + " in, " + whole(made) + " out" });
     // a backend that does not say what its cache served shows no hit, never 0 %
-    if (typeof u.cache_read === "number" && asked > 0) out.push({ part: "cache", text: "cache " + Math.round((100 * u.cache_read) / asked) + "%", title: "input tokens served from the backend's cache: " + u.cache_read + " of " + asked });
+    if (typeof u.cache_read === "number" && asked > 0) out.push({ part: "cache", text: "cache " + Math.round((100 * u.cache_read) / asked) + "%", title: "input tokens served from the backend's cache: " + whole(u.cache_read) + " of " + whole(asked) });
   }
   return out;
 }

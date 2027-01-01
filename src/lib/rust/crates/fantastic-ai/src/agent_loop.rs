@@ -16,7 +16,8 @@
 //!    chat's cap (`stop_reason` [`THINKING_CUT`], #782) is re-asked ONCE with a short
 //!    "answer now" note; a second cut stops it the same way. An answer with text and no
 //!    call ends the work (#1359): it is accepted like any other, and nothing asks again;
-//!    one with no text and no call fails the pass at once.
+//!    one with no text and no call is asked again as it was, up to the record's
+//!    `empty_retries` times, then it fails the pass.
 //! 3. An ACCEPTED answer is stored as the pass's assistant row (a step), its trace rows
 //!    written (steps), the pass ENDS ([`crate::life::end`]), and its calls go out
 //!    ([`crate::route::route_reply`]), each through [`fantastic_kernel::Kernel::call`];
@@ -812,6 +813,8 @@ pub(crate) struct PassRec {
     cut_before: bool,
     /// Looping answers in a row (#1192): asked again apart from the wrong-call retries.
     loops: usize,
+    /// Empty answers asked again so far (`empty_retries`).
+    empties: u64,
     /// The other wrong answers of the sequence, the ones the retries count.
     malformed: usize,
     reason: Option<String>,
@@ -853,6 +856,7 @@ impl PassRec {
             window: None,
             cut_before: false,
             loops: 0,
+            empties: 0,
             malformed: 0,
             reason: None,
             attempt: 1,
@@ -1219,13 +1223,21 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     // - one the provider stopped at its output bound without failing the pass: it takes the cut
     //   path, its row the cut marker, never a finished answer (#1320);
     // - one that holds no text either (nothing, only thinking, a call only in the thinking):
-    //   it says nothing to anybody, and the pass fails at once. Notes alone (`keep`,
+    //   it says nothing to anybody; it is asked again (`empty_retries`), and after the last one
+    //   the pass fails. Notes alone (`keep`,
     //   `line_summary`) are taken: the answer held a call, so the error would not be true.
     if read.bad.is_none() && !read.open && !read.cut && !crate::route::acts(&read.text) {
         if bound {
             read.open = true;
         } else if !says(&raw[..kept_len], decl) {
             rec.cur().rejected(&report);
+            let retries = crate::record::ai::RECORD
+                .get(&rec.meta, "empty_retries")
+                .and_then(|v| v.as_u64())
+                .expect("empty_retries declares its default");
+            if rec.empties < retries {
+                return ask_again(rec, retries, &report).await;
+            }
             let e = ProviderError::raised(crate::model_format::texts::EMPTY_ANSWER);
             let f = abort_parts(&rec.parts, e).await;
             drop(rec.view.take());
@@ -1316,7 +1328,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     if rec.may_restart && rec.reason.is_none() {
         let model = rec.cur().provider.model();
         if let Some(next) = rec.cur().retyped(&model) {
-            discard(&rec.run, &rec.parts, Some((attempt, &error))).await;
+            discard(&rec.run, &rec.parts, Some(wrong_call(attempt, &error))).await;
             drop(rec.view.take());
             let mut fields = Map::new();
             fields.insert("from".into(), json!(rec.pass.kind));
@@ -1360,7 +1372,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         drop(rec.view.take());
         return stopped(rec).await;
     }
-    discard(&rec.run, &rec.parts, Some((attempt, &error))).await;
+    discard(&rec.run, &rec.parts, Some(wrong_call(attempt, &error))).await;
     // the re-ask pair holds the answer the model wrote, its thinking dropped, cut where its
     // stream would have been
     let answer = crate::model_format::read::answer_of(rec.cur().decl.dialect, &raw[..kept_len]);
@@ -1375,6 +1387,39 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     });
     rec.attempt += 1;
     ask(rec).await;
+}
+
+/// AN EMPTY ANSWER IS ASKED AGAIN, up to the record's `empty_retries`: the same request, with
+/// nothing added for the model to read and no wait. Nothing of the answer is stored; its counts
+/// go to the next row's `pass.rejected`.
+async fn ask_again(mut rec: Box<PassRec>, retries: u64, report: &crate::provider::ProviderReport) {
+    rec.empties += 1;
+    let error = crate::model_format::texts::EMPTY_ANSWER;
+    let mut fields = Map::new();
+    fields.insert("attempt".into(), json!(rec.attempt));
+    fields.insert("error".into(), json!(error));
+    fields.extend(retry_counts(report));
+    let kind = rec.cur().kind;
+    rec.cur()
+        .events()
+        .push(Mode::Pass.name(), kind, "retry", fields);
+    let mut detail = Map::new();
+    detail.insert("attempt".to_string(), json!(rec.empties));
+    detail.insert("of".to_string(), json!(retries));
+    detail.insert("error".to_string(), json!(error));
+    discard(&rec.run, &rec.parts, Some(detail)).await;
+    rec.attempt += 1;
+    ask(rec).await;
+}
+
+/// What the `retrying` status says of a wrong answer asked again ([`CALL_RETRIES`]).
+fn wrong_call(attempt: usize, error: &str) -> Map<String, Value> {
+    let mut detail = Map::new();
+    detail.insert("attempt".to_string(), json!(attempt));
+    detail.insert("of".to_string(), json!(CALL_RETRIES));
+    detail.insert("error".to_string(), json!(error));
+    detail.insert("kind".to_string(), json!("call"));
+    detail
 }
 
 /// Whether the answer `raw` holds anything outside its thinking: text, or a call (one that
@@ -1755,7 +1800,17 @@ async fn said(rec: Box<PassRec>, mut done: Answered) {
     let run = &rec.run;
     // stopped while its rows were written: the stop says how it ended
     if crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
-        let said = std::mem::take(&mut done.said);
+        let mut said = std::mem::take(&mut done.said);
+        // the agent is not done before the replies to its calls came, an older answer's included
+        let sends = !done.cut && crate::route::awaited(run.self_id.as_str(), &done.last_text) > 0;
+        let waits = {
+            let mut life = run.state.life.lock().expect("life poisoned");
+            life.told_waits = sends || life.waits > 0;
+            life.told_waits
+        };
+        if waits {
+            said.insert("waits".to_string(), json!(true));
+        }
         emit_status(
             &run.kernel,
             &run.state,
@@ -1831,12 +1886,15 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, told:
     // ends the work they are part of
     let own = crate::route::Born::of(&run.kernel, run.self_id.as_str());
     // before the pass ends: a late reply that waits unread starts no pass ahead of its calls
-    let asked = crate::life::Asked::new(&run.kernel, &run.self_id, message_id);
+    let waits = !cut && crate::route::awaited(run.self_id.as_str(), &last_text) > 0;
+    let asked = crate::life::Asked::new(&run.kernel, &run.self_id, message_id, waits);
     if !crate::life::end(&run.kernel, &run.self_id, run.epoch) {
         // stopped while its rows were written: the row says so, and no call goes out
         crate::life::owe(&run.kernel, &run.self_id, -1);
         return;
     }
+    // an older answer's last reply may have come between the word and the end of the pass
+    crate::life::at_rest(&run.kernel, &run.self_id);
     let route = crate::route::Routed {
         own,
         asked: Some(asked),
@@ -2174,17 +2232,16 @@ fn cut_row(run: &Run, error: &str) -> Value {
     })
 }
 
-/// A FAILED ATTEMPT IS MARKED, THEN ITS PARTS GO (Q40): the `retrying` status
-/// `{attempt, of, error, kind: "call"}` first, when another attempt follows; then every
-/// open part aborts with the reason `malformed`, the attempt's text leaves the in-flight
-/// entry and a new splitter starts. Nothing streamed is taken back.
-async fn discard(run: &Run, parts: &tokio::sync::Mutex<PassParts>, retry: Option<(usize, &str)>) {
-    if let Some((attempt, error)) = retry {
-        let mut detail = Map::new();
-        detail.insert("attempt".to_string(), json!(attempt));
-        detail.insert("of".to_string(), json!(CALL_RETRIES));
-        detail.insert("error".to_string(), json!(error));
-        detail.insert("kind".to_string(), json!("call"));
+/// A FAILED ATTEMPT IS MARKED, THEN ITS PARTS GO (Q40): the `retrying` status with the
+/// `retry` detail (`{attempt, of, error}`, a wrong call's `kind` too) first, when another
+/// attempt follows; then every open part aborts with the reason `malformed`, the attempt's
+/// text leaves the in-flight entry and a new splitter starts. Nothing streamed is taken back.
+async fn discard(
+    run: &Run,
+    parts: &tokio::sync::Mutex<PassParts>,
+    retry: Option<Map<String, Value>>,
+) {
+    if let Some(detail) = retry {
         emit_status(
             &run.kernel,
             &run.state,

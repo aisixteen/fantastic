@@ -185,7 +185,7 @@ test("the column view: a tree of the shown cells, kept in storage on an edit, nu
   vm.columns(["a", "b"]);
   assert.equal(vm.colTree.value, first, "the same cells: the same tree");
   vm.editColumns({ kind: "tabs", active: 1, items: first.items });
-  assert.equal(JSON.parse(store.getItem("fantastic:canvas:c0:columns")).active, 1);
+  assert.equal(JSON.parse(store.getItem("fantastic:canvas:c0:stack")).active, 1);
   vm.columns(["a", "b", "c"]);
   assert.deepEqual(vm.colTree.value.items.map((x) => x.id ?? "tabs"), ["tabs", "c"]);
   vm.columns(null);

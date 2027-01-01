@@ -5,6 +5,13 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Chat (#1501): an answer with no text and no call is asked again, the same request with nothing added to the conversation. The record says how often: `empty_retries`, default 3, 0 = never. The chat shows the attempt; when every one is empty the pass fails, as it did at once before.
+- Agents list and chat (#1502): an agent whose model stopped while a reply to one of its calls is still out is shown as `waiting`, and as `done` only when nothing is out. The end of a pass says it too: its `done` status carries `waits: true`; the last reply, when it starts no pass, is told as `idle` with `waits: false`.
+- Canvas page (#1500): the Columns view stands its cells one under another on every width, each most of the page high, and scrolls down. A press on an agent in the list scrolls to its cell. An arrangement kept in the browser from before is not taken over.
+- Canvas page (#1499): a chat's robot is one and the same in the agents list and in the chat: the same pose at the same moment, and it goes on when you switch between agents. The list says how the chat does; the chat's view only makes that finer.
+- Canvas page (#1498): the background light of every look drifts slowly over the page. It is drawn small and seldom, and stands still with "reduce motion" and in a hidden page.
+- Chat (#1503): token counts over a billion are shown as `4B`, not `3999M`, over a trillion as `1.2T`, and the titles over the counts write their thousands apart.
+- Fixed, chat in Safari (#1497): the view follows what comes after a typed message. It stayed where it was, because Safari moves the scroll position itself and the view took that for the person's hand.
 - Fixed, setup (#1495): the first message to a new chat's model after its setup is one request. It was two: the chat asked its model
   first which of the setup's few rows it wants in full.
 - Fixed, agents list (#1494): a chat made by a product's own bundle over `ai_chat.tools` is a chat in the list too. Its question to

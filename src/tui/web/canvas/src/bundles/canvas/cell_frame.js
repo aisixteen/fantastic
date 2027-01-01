@@ -39,7 +39,7 @@ export function drawFrameHead(el, c, said) {
   const far = part("far-card");
   put(far, "far", `<span></span><b></b><small></small>`);
   const [farFace, farName, farLine] = far.children;
-  for (const box of [part("frame-face"), farFace]) drawFace(box, { ...h, robot: said?.robot, mood: said?.mood, handler: c.handler_module, near: el });
+  for (const box of [part("frame-face"), farFace]) drawFace(box, { ...h, robot: said?.robot, mood: said?.mood, handler: c.handler_module, of: c.id, near: el });
   put(part("lock"), `${h.locked}`, icon(h.locked ? "lock" : "unlock"));
   const title = part("frame-title");
   const line = part("frame-line");

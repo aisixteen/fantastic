@@ -1271,8 +1271,8 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
     let chat = pair_chat(&kernel, &backend).await;
     let mut rx = rebind_backend_inbox(&kernel, &chat);
     send_once(&kernel, &backend, "c_eof2").await;
-    // a thinking-only answer says nothing: the pass fails at once, never asked again
-    // (#1359); the chat's own stream shows the span, closed once
+    // a thinking-only answer says nothing: the pass fails after its
+    // `empty_retries` (#1359); the chat's own stream shows the span, closed once
     let errs = error_rows(&kernel, &backend).await;
     assert!(
         errs.iter()

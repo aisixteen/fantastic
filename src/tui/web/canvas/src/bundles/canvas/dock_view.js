@@ -74,7 +74,7 @@ export function mountDock(o) {
       name.textContent = h.name;
       line.textContent = h.sub;
       line.className = h.state;
-      drawFace(face, { ...h, near: el });
+      drawFace(face, { ...h, of: id, near: el });
     });
     const off = backend.leaf(id, body);
     p = { el, head, body, off: (...gone) => (offHead(), off?.(...gone)), unreg: dnd.register(id, el) };
@@ -153,6 +153,7 @@ export function mountDock(o) {
   };
   const buildSplit = (n, path) => {
     const box = make("div", `dock-split ${n.dir}`);
+    box.style.setProperty("--parts", String(n.items.length));
     const parts = n.items.map((c, i) => {
       const p = make("div", "dock-part");
       p.appendChild(build(c, [...path, i], false));

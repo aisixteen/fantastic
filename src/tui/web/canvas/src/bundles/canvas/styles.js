@@ -21,7 +21,7 @@ const UNDER_CONTROLS = `-webkit-mask-image: linear-gradient(90deg, ${tok("color.
 export const CANVAS_CSS = `
   ${FACE_CSS}
   html, body { margin: 0; padding: 0; height: 100%; background: ${tok("color.page.bg")}; color: ${tok("color.page.text")}; font-family: ${tok("font.family.sans")}; overflow: hidden; }
-  #bg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; display: block; }
+  #bg, .bg-flow { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; display: block; }
   #page { position: relative; display: flex; flex-direction: row; width: 100%; height: 100vh; z-index: 1; }
   #side { flex: 0 0 auto; height: 100vh; overflow: hidden; }
   #side[hidden], #scrim[hidden] { display: none; }

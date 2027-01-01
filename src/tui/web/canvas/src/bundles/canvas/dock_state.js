@@ -115,18 +115,18 @@ export const releaseSteps = (docked, items) =>
 
 // ─── THE COLUMN VIEW (col) AS A DOCK ──────────────────────────────
 
-/** The column view's tree: every shown cell a column (a split row, in the canvas's order), the
- *  tree the browser kept (tabs inside a column) where it still holds. `saved` is any tree (null:
- *  none); cells it does not name are new columns at the end, cells it names that are not shown go. */
+/** The column view's tree: every shown cell one under another (a split col, in the canvas's order), the
+ *  tree the browser kept (tabs, two side by side) where it still holds. `saved` is any tree (null:
+ *  none); cells it does not name come at the end, cells it names that are not shown go. */
 export function columnsOf(saved, ids) {
   const alive = new Set(ids);
   const kept = normalize(saved ?? null, alive);
   const have = new Set(members(kept));
   const fresh = ids.filter((id) => !have.has(id)).map(leaf);
-  if (kept === null) return normalize({ kind: "split", dir: "row", sizes: [], items: fresh });
+  if (kept === null) return normalize({ kind: "split", dir: "col", sizes: [], items: fresh });
   if (fresh.length === 0) return kept;
-  const row = kept.kind === "split" && kept.dir === "row" ? kept : { kind: "split", dir: "row", sizes: [1], items: [kept] };
-  return normalize({ ...row, sizes: [...row.sizes, ...fresh.map(() => 1 / (row.items.length + fresh.length))], items: [...row.items, ...fresh] });
+  const col = kept.kind === "split" && kept.dir === "col" ? kept : { kind: "split", dir: "col", sizes: [1], items: [kept] };
+  return normalize({ ...col, sizes: [...col.sizes, ...fresh.map(() => 1 / (col.items.length + fresh.length))], items: [...col.items, ...fresh] });
 }
 
 /** A column's view, mounted by `embed(id, el)` (whose way out takes `gone`): taken down as gone when
@@ -138,7 +138,7 @@ export const columnLeaf = (embed, cells) => (id, el) => {
 };
 
 /** The key a canvas's column tree is kept under in the browser. */
-export const columnsKey = (canvas) => `fantastic:canvas:${canvas}:columns`;
+export const columnsKey = (canvas) => `fantastic:canvas:${canvas}:stack`;
 
 /** The tree kept in `text` (null: none or nonsense). */
 export function columnsRead(text) {

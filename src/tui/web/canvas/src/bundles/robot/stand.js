@@ -8,8 +8,9 @@ import { mountRobot } from "./robot.js";
 const standing = new WeakMap();
 
 /** The robot of `box`: its colour, its mood; `still`: one picture that never moves; `name`: whose it is, for a reader
- *  that sees no picture (without it the robot is an ornament beside a name); `near`: what a pointer comes over to wake it. */
-export function stand(box, { skin, mood = "idle", still = false, name = "", near = box }) {
+ *  that sees no picture (without it the robot is an ornament beside a name); `near`: what a pointer comes over to wake it;
+ *  `of`: the id of its chat, whose pictures move as one; `list`: this one stands in the agents list (`robot.js`). */
+export function stand(box, { skin, mood = "idle", still = false, name = "", near = box, of, list = false }) {
   let r = standing.get(box);
   if (r === undefined) {
     const canvas = document.createElement("canvas");
@@ -19,7 +20,7 @@ export function stand(box, { skin, mood = "idle", still = false, name = "", near
     box.appendChild(canvas);
     const now = { canvas, name, mood };
     const told = (m) => { now.mood = canvas.dataset.mood = m; says(now); };
-    r = Object.assign(now, mountRobot(canvas, { skin, mood, still, told }));
+    r = Object.assign(now, mountRobot(canvas, { skin, mood, still, told, of, list }));
     standing.set(box, r);
     if (!still) near.addEventListener("pointerenter", () => { if (canvas.isConnected) r.wake(); });
   }
