@@ -36,6 +36,8 @@ export function cmNew(me) {
     firstRow: 0, lastRow: 0,
     // the chat's whole rows read so far ({from, last, rows}: every one after row `from` up to row `last`); null: none
     whole: null,
+    // what each stored row says, as it was read from its text, by its id (the renderer's `readRow`)
+    said: new Map(),
     // rows may have been missed (a reconnect, dropped events): the next read draws the stored rows again
     stale: false,
     // the chat's running cost in USD (#970), from the newest row that carries it (`costRow`); null while no pass was priced
@@ -107,6 +109,37 @@ export function cmSeen(m, rows, textOf, own) {
 export function cmDrawn(m, first, last) {
   if (typeof last === "number" && last > 0) m.lastRow = last;
   if (typeof first === "number") m.firstRow = first;
+}
+
+// THE ROWS A VIEW HOLDS (#1520): a stored row never changes, so the newest rows are the ones read before and those
+// stored since. `sentOrder`: history rows as the conversation stands, the kernel's own order (fantastic-ai memory.rs
+// `sent_order`): what came from outside while an answer was written was in no request of it, and stands after it.
+var OUTSIDE = { notice: 1, reply: 1, message: 1, late: 1 };
+export function sentOrder(rows) {
+  // the row an answer's request ended with
+  var asked = function (r) { return (r.role === "assistant" || r.kind === "attempt") && typeof r.parent === "number" && r.parent < r.id ? r.parent : null; };
+  // per such row, the newest row of its answer
+  var ends = new Map();
+  rows.forEach(function (r) { var p = asked(r); if (p !== null) ends.set(p, Math.max(r.id, ends.get(p) || 0)); });
+  var keyed = rows.map(function (r) {
+    var p = asked(r);
+    // a digest's `kind` is the row's role where it has none
+    if (p === null && r.kind && r.kind !== r.role && OUTSIDE[r.kind] !== 1) ends.forEach(function (end, from) { if (from < r.id && r.id < end && (p === null || from > p)) p = from; });
+    return { at: p === null ? r.id : p, after: p === null ? 0 : 1, row: r };
+  });
+  return keyed.sort(function (a, b) { return a.at - b.at || a.after - b.after || a.row.id - b.row.id; }).map(function (k) { return k.row; });
+}
+// the newest `keep` rows from the ones held ({rows, total}: how many the chat has) and the answer to `history {after}`
+// the last of them: {rows, total}. null: what is held may be wrong, and the rows are read again: a fold or a clear
+// came, the count is another one (another store, a row that was missed), or a row stands where no row is held
+export function cmJoined(held, reply, keep) {
+  var fresh = reply && Array.isArray(reply.rows) ? reply.rows : null;
+  if (held === null || fresh === null || typeof reply.next === "number" || reply.total !== held.total + fresh.length) return null;
+  if (fresh.length === 0) return held;
+  if (fresh.some(function (r) { return typeof r.id !== "number" || r.kind === "fold" || r.kind === "clear"; })) return null;
+  var rows = sentOrder(held.rows.concat(fresh));
+  if (held.rows.length < held.total && rows[0] !== held.rows[0]) return null;
+  return { rows: rows.slice(-keep), total: reply.total };
 }
 
 // COST (#970): USD as the person reads it, from the row event's `attributes.cost`; an unpriced
@@ -283,7 +316,7 @@ function over(m, k) {
   return moved;
 }
 function replied(m, target, verb, text) {
-  var v = target ? replyOf(text) : null;
+  var v = target && (JOB_VERBS[verb] === 1 || verb === "monitor" || verb === "unmonitor") ? replyOf(text) : null;
   if (v === null) return false;
   if (JOB_VERBS[verb] === 1) {
     var j = String(v.job_id);
