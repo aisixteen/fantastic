@@ -605,6 +605,33 @@ mod tests {
         assert_eq!(settle(&text(order.len()), &Config::default()), Some(hit));
     }
 
+    /// One intent announced in ever new words, no call behind it: cut by the stretch its lines
+    /// share, sooner with fewer `repeats`.
+    #[test]
+    fn an_intent_announced_in_ever_new_words_is_caught() {
+        let lines = [
+            "I'll resume the task and check its current state first, then go on.",
+            "I'll resume by checking the current state and then complete the remaining work.",
+            "I'll resume the task and check its actual state before continuing.",
+            "I'll resume the task and finish the remaining work.",
+        ];
+        let said = |n: usize| -> String {
+            (0..n)
+                .map(|i| format!("{}\n\n", lines[if i % 2 == 0 { 0 } else { 1 + i / 2 % 3 }]))
+                .collect()
+        };
+        let six = Config {
+            repeats: 6,
+            ..Config::default()
+        };
+        // the first line comes at every odd place, its 6th time at line 11; ten lines in a row
+        // were each already said at line 16
+        assert_eq!(settle(&said(10), &six), None);
+        assert!(settle(&said(11), &six).is_some());
+        assert_eq!(settle(&said(15), &Config::default()), None);
+        assert!(settle(&said(16), &Config::default()).is_some());
+    }
+
     /// A sentence not said before breaks the row; what stands on the two sides of a call is
     /// not compared.
     #[test]

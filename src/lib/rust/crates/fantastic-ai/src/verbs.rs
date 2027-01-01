@@ -1394,8 +1394,8 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // THE BOOT'S STORE READS ARE STEPS (#795): the pause row, the messages stored and
     // not read (the process stopped first: nothing acked is lost), the chat's current
     // line (#709), the questions it holds open (#1260). Until they ran the agent is BOOTING: what arrives meanwhile is
-    // stored and starts no pass; the last step sets the pause the store says, goes on
-    // with the restart's cut work and wakes the agent. A boot sent as a call settles
+    // stored and starts no pass; the last step goes on with the restart's cut work and
+    // wakes the agent. A boot sent as a call settles
     // then; the kernel's own boot run returns now.
     let settle = crate::steps::deferred(kernel);
     let (k, me) = (Arc::clone(kernel), agent_id.clone());
@@ -1431,7 +1431,6 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
                         let told = crate::route::cut_notice(&k4, &me4, &k4.take_cut(&me4), left);
                         let (k5, me5) = (Arc::clone(&k4), me4.clone());
                         let go_on = move || async move {
-                            crate::life::set_paused(&k5, &me5, paused);
                             crate::life::set_booting(&k5, &me5, false);
                             crate::life::wake(&k5, &me5);
                             // a chat with no provider speaks first: its setup begins (#1474)

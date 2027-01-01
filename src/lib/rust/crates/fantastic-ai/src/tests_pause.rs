@@ -613,6 +613,24 @@ async fn a_boot_keeps_the_stored_pause_and_holds_what_arrives() {
         .expect("the held message never reached the model");
 }
 
+/// A pause or a resume that comes while the agent still boots stands when the boot has run: what
+/// the boot read of it in the store is older.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_or_a_resume_while_it_boots_stands() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id) = setup(&tmp, "bootrace").await;
+    for round in 0..20 {
+        for (verb, paused) in [("pause", true), ("resume", false)] {
+            let both = ["boot", verb].map(|v| Item::new(id.clone(), json!({"type": v})));
+            for r in fantastic_kernel::test_support::send_settled(&kernel, both.to_vec()).await {
+                assert!(r.result.get("error").is_none(), "{}", r.result);
+            }
+            let held = crate::pause::held(&kernel, &id);
+            assert_eq!(held, paused, "{verb}, round {round}");
+        }
+    }
+}
+
 /// #1424: a fold or a clear another agent asks for ends in no pass, so the chat says its state once
 /// the row is stored: a view reads the shorter conversation then. A paused chat says `paused`.
 #[tokio::test]
