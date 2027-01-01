@@ -752,7 +752,8 @@ test("the live status row: thinking, calling a target's verb while its reply is 
   };
   const call = (target, type) => JSON.stringify({ name: "send", arguments: { routing: { target_id: target }, type } });
   const state = () => pg.root.getElementById("state").dataset["state"];
-  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok", waits: true } });
+  assert.deepEqual([state(), pg.root.getElementById("state").textContent], ["working", "waiting"], "said before the row of its calls is read (#1502)");
   st.add("assistant", `${call("files", "read")}\n${call("shell", "run")}\n${call("web", "fetch")}`);
   await fire();
   assert.deepEqual([row().text, row().hidden, row().last], ["calling files read… (+2)", false, true]);
@@ -763,7 +764,7 @@ test("the live status row: thinking, calling a target's verb while its reply is 
   ev({ type: "status", phase: "thinking", detail: { send_id: "b" } });
   await fire();
   assert.equal(row().text, "thinking…");
-  ev({ type: "status", phase: "done", detail: { send_id: "b", reason: "ok" } });
+  ev({ type: "status", phase: "done", detail: { send_id: "b", reason: "ok", waits: true } });
   st.add("assistant", '{"name":"done","arguments":{}}');
   await fire();
   assert.equal(row().text, "calling shell run… (+1)");
@@ -1475,6 +1476,78 @@ test("a card's ✕ calls the chat's unembed for its agent; the card goes when th
   v = mount();
   await settle();
   assert.deepEqual([drawn(), mounts], [1, 1], "embedded again, it is back once");
+  v.unmount();
+});
+
+// a long chat opened after eight reads one after another, its whole texts among them (#1509)
+test("a long chat opens with its newest messages, whole, after two rounds of reads; the older ones follow, and no whole row is read twice", async () => {
+  const pg = page();
+  const st = store();
+  const text = (i) => `message ${i} ` + "and more ".repeat(20).trim();
+  for (let i = 1; i <= 200; i++) st.add("user", text(i));
+  const rounds = [], read = [];
+  let asked = [];
+  const v0 = (p) => {
+    asked.push(p.type);
+    if (p.type === "history" && typeof p.limit === "number") {
+      const upto = p.before === undefined ? st.rows : st.rows.filter((r) => r.id < p.before);
+      const rows = upto.slice(-p.limit).map((r) => ({ ...r, head: r.head.slice(0, 120), bytes: r.head.length }));
+      return { rows, total: st.rows.length };
+    }
+    if (p.type === "rows") {
+      const rows = st.rows.filter((r) => r.id > p.after).slice(0, p.limit);
+      read.push(...rows.map((r) => r.id));
+      return { rows: rows.map((r) => ({ id: r.id, role: r.role, content: r.head })), next: rows.length > 0 && rows[rows.length - 1].id < st.rows.length ? rows[rows.length - 1].id : null };
+    }
+    return st.answer(p);
+  };
+  // an answer comes a round later: what is asked in one round waits for nothing in it
+  const gates = [];
+  const slow = (p) => new Promise((done) => gates.push(() => done(v0(p))));
+  let v = pg.mount(slow);
+  const shown = () => bubbles(pg.root);
+  for (let i = 0; i < 12 && shown().length === 0; i++) {
+    await drain();
+    asked = [];
+    gates.splice(0).forEach((g) => g());
+    rounds.push(asked);
+    await drain();
+  }
+  assert.ok(rounds[0].includes("history") && rounds.length === 2 && rounds[1].includes("rows"), JSON.stringify(rounds));
+  assert.deepEqual([shown().length, shown().at(-1)], [60, text(200)], "whole from the first drawing");
+  for (let i = 0; i < 12; i++) {
+    gates.splice(0).forEach((g) => g());
+    await drain();
+  }
+  assert.deepEqual([shown().length, shown()[0], shown().at(-1)], [200, text(1), text(200)]);
+  assert.equal(new Set(read).size, 200);
+  const inBoot = read.length;
+  v.unmount();
+  // opened again: only what is new is read whole
+  st.add("user", text(201));
+  v = pg.mount(v0);
+  await drain();
+  await drain();
+  assert.deepEqual([shown().length, shown().at(-1)], [201, text(201)]);
+  assert.deepEqual([...new Set(read.slice(inBoot))], [201]);
+  assert.equal(read.filter((id) => id !== 201).length, 200, "each whole row once");
+  v.unmount();
+});
+
+test("a chat that was short when it opened keeps its newest 300 rows as it grows", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "m1");
+  const v = pg.mount((p) => {
+    const r = st.answer(p);
+    return p["type"] === "history" && typeof p["limit"] === "number" ? { ...r, rows: r.rows.slice(-p["limit"]), total: st.rows.length } : r;
+  });
+  await drain();
+  for (let i = 2; i <= 200; i++) st.add(i % 2 ? "user" : "assistant", `m${i}`);
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "thinking", detail: { send_id: "a" } });
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.equal(bubbles(pg.root).length, 200);
   v.unmount();
 });
 

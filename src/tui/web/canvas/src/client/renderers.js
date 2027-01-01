@@ -86,6 +86,9 @@
 // name and nothing else. A `redraw` swaps the module IN PLACE: the old unmount
 // runs, the new module mounts into the same body; the frame, its placement and
 // the bus objects stay. `window` globals stay shared on purpose.
+//
+// AN AGENT OPENED AGAIN is drawn from the module it had, with no wait for it; the kernel is asked
+// for its renderer a little later, and a view whose module is another one by then swaps in place.
 
 import { readAgain } from "./ws.js";
 import { signal } from "./vm.js";
@@ -126,9 +129,13 @@ export function measure(body, maxWidth) {
   }
 }
 
+/** When the renderer of an agent opened again is asked for: long after the view's own reads, and never for one left before. */
+const CHECK_MS = 10000;
+
 /** The kernel's root: it answers `renderer {id}` (the leg's line on `id` judges it). */
 export const KERNEL = "kernel";
 
+const sourceOf = (r) => (r !== null && typeof r === "object" && typeof r["source"] === "string" ? r["source"] : null);
 const refusalOf = (r) => r !== null && typeof r === "object" && typeof r["error"] === "string";
 
 /** How deep cards may nest under the frame the page mounted: a card, a card in that card, and
@@ -151,6 +158,8 @@ export class Renderers {
   mounted = new Map();
   /** the values `ctx.page.keep` holds, by agent id: they outlive the frames that made them */
   kept = new Map();
+  /** the renderer source each agent had when it was last drawn, by agent id */
+  sources = new Map();
   /** who answers `ctx.page.face`: the mounted agents list's `of(id)`; null with none; undefined while the host
    *  waits for its list */
   faces = signal(null);
@@ -163,7 +172,7 @@ export class Renderers {
   embeds = 0;
 
   constructor(o) {
-    this.o = { ...o, load: o.load ?? blobLoader };
+    this.o = { ...o, load: o.load ?? blobLoader, later: o.later ?? ((fn) => void setTimeout(fn, CHECK_MS)) };
   }
 
   /** The host mounts an agents list soon: until that list answers, `ctx.page.face` knows nothing (undefined). */
@@ -198,6 +207,7 @@ export class Renderers {
 
   /** A `redraw {id}`: every frame of agent `id` swaps its module in place. */
   async redraw(id) {
+    this.sources.delete(id);
     const keys = [...this.mounted].filter(([, m]) => m.agent === id).map(([k]) => k);
     await Promise.all(keys.map((k) => this.draw(k, this.mounted.get(k))));
   }
@@ -265,16 +275,18 @@ export class Renderers {
     this.release(m);
     m.root.replaceChildren();
     if (m.o.hasRenderer === false) return this.nameOnly(m);
-    const r = (await this.o.calls.call(KERNEL, { type: "renderer", id: m.agent }));
+    // the agent's reflect (the kernel's own read) is asked with the module: handed in as ctx.reflect
+    const reflected = this.o.calls.reflect(m.agent), had = this.sources.get(m.agent);
+    const r = had !== undefined ? { source: had } : await this.o.calls.call(KERNEL, { type: "renderer", id: m.agent });
     if (my !== m.seq || this.mounted.get(key) !== m) return;
-    const source = r !== null && typeof r === "object" && typeof r["source"] === "string" ? (r["source"]) : null;
+    const source = sourceOf(r);
     const why = r !== null && typeof r === "object" && typeof r["error"] === "string" ? (r["error"]) : "";
     // a read the socket cut is read again when the socket is back: no refusal, so no error line
     if (readAgain(r)) return this.cut(key, m, why);
     if (why !== "") console.error(`[renderer] ${m.agent}: ${why}`);
     if (source === null) return this.nameOnly(m, why);
-    // the agent's reflect (the kernel's own read) comes with the module: handed in as ctx.reflect
-    const reflected = this.o.calls.reflect(m.agent);
+    this.sources.set(m.agent, source);
+    if (had !== undefined) this.o.later(() => this.check(key, m, had));
     let mod;
     try {
       mod = await this.o.load(source);
@@ -311,6 +323,14 @@ export class Renderers {
     } catch (e) {
       console.error(`[renderer] ${m.agent}'s mount threw:`, e);
     }
+  }
+
+  /** Frame `m` was drawn from the source its agent `had`: it is drawn again when the kernel has another one. */
+  async check(key, m, had) {
+    const here = () => this.mounted.get(key) === m && this.sources.get(m.agent) === had;
+    if (!here()) return;
+    const r = await this.o.calls.call(KERNEL, { type: "renderer", id: m.agent });
+    if (here() && !readAgain(r) && sourceOf(r) !== had) await this.redraw(m.agent);
   }
 
   /** A read of frame `m`'s view was cut: it says so, and is drawn when the socket is back. */

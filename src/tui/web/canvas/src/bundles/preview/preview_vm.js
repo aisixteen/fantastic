@@ -236,9 +236,10 @@ export class PreviewVM extends ViewModel {
   async stat(path) {
     if (path === "") return { entry: { name: "", path: "", type: "dir" } };
     const r = (await this.o.bridge.call({ type: "list", path: wire(parentOf(path)) }));
-    // a file view reaches only its own path (`unauthorized` on the folder above it): its entry
-    // is what its one `read` line proves (no size), and its name the last part of the path
-    if (isRefusal(r) && r["reason"] === "unauthorized") {
+    // a file view reaches only its own path: the folder above it is outside (`unauthorized`), or the view
+    // holds no `list` on its bridge at all (`not_allowed`, #1508). Its entry is what its one `read` line proves
+    // (no size), and its name the last part of the path
+    if (isRefusal(r) && (r["reason"] === "unauthorized" || r["reason"] === "not_allowed")) {
       const head = (await this.o.bridge.call({ type: "read", path: wire(path), offset: 0, limit: 1 }));
       // `read` refuses a file that is not text by its `path`: the file is there
       if (isRefusal(head) && refine("text", head).mode !== "binary") return { refusal: head };

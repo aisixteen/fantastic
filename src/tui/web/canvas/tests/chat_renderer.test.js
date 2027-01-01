@@ -454,7 +454,7 @@ test("dispose ends the watch, the reconnect hook and the clock; a reply after it
   kernel.resolve("reflect", { id: "lead", display_name: "Late" });
   await flush();
   assert.equal(vm.name.value, "");
-  assert.deepEqual(kernel.sent("lead").map((p) => p.type), ["reflect"]);
+  assert.deepEqual(kernel.sent("lead").map((p) => p.type), ["reflect", "history"]);
 });
 
 // #1290: what the chat's own calls run, as its rows say it, in order: the replies to its own calls

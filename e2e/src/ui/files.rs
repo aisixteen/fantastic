@@ -96,10 +96,47 @@ pub fn opened(id: &str) -> String {
   const frame = (opt(() => all(['.agent-frame'])) ?? []).find((e) => e.dataset.agent === {} && e.offsetWidth > 0);
   const root = [...(frame?.querySelectorAll('*') ?? [])].map((e) => e.shadowRoot).find(Boolean);
   const drawn = root?.querySelector('.view, .name-only');
-  return drawn ? {{refused: root.querySelector('.refused-why')?.textContent ?? '', text: root.textContent.length}} : null;
+  // what it shows, the views inside it too (a file is drawn by a view of its own)
+  const deep = (n) => [...(n?.childNodes ?? [])].map((e) => e.nodeType === 3 ? e.data : /^(STYLE|SCRIPT)$/.test(e.nodeName) ? '' : deep(e.shadowRoot) + deep(e)).join('');
+  const text = deep(root);
+  return drawn ? {{refused: root.querySelector('.refused-why')?.textContent ?? text.match(/holds no .{{1,60}}/)?.[0] ?? '', text: text.length}} : null;
 }})()"#,
         lit(id)
     )
+}
+
+/// The newest message of the chat the page shows: whether the person sees it (`seen`), and how many there are.
+pub const NEWEST_SEEN: &str = r#"(() => {
+  const box = (opt(() => all(['[data-part="dialog"]'])) ?? []).filter((e) => seen(e) === '')[0];
+  const rows = [...(box?.querySelectorAll('[data-part^="msg:"]') ?? [])];
+  const b = box?.getBoundingClientRect(), m = rows.at(-1)?.getBoundingClientRect();
+  return {n: rows.length, seen: !!m && m.height > 0 && m.bottom <= b.bottom + 1 && m.bottom > b.top};
+})()"#;
+
+/// From here on the page notes every light that runs over a call of the chat it shows: how it moves, by name.
+pub const NOTE_SWEEPS: &str = r#"(() => {
+  const roots = new Set((opt(() => all(['[data-part="dialog"]'])) ?? []).map((e) => e.getRootNode()));
+  window.__sweeps = [];
+  for (const root of roots) root.addEventListener('animationstart', (e) => {
+    if (e.pseudoElement !== '::after' || !/^m-(done|fail)$/.test(e.animationName)) return;
+    const a = e.target.getAnimations({subtree: true}).find((x) => x.animationName === e.animationName);
+    const t = a?.effect.getTiming() ?? {}, k = a?.effect.getKeyframes() ?? [];
+    window.__sweeps.push({name: e.animationName, ms: t.duration ?? 0, moves: new Set(k.map((f) => f.transform)).size > 1, shown: k[0]?.opacity === '1'});
+  });
+  return true;
+})()"#;
+
+/// What [`NOTE_SWEEPS`] noted.
+pub const SWEEPS: &str = "window.__sweeps ?? []";
+
+/// The strip over the exec agent's terminal: what it says, and whether the terminal starts above its end (`over`).
+#[must_use]
+pub fn exec_strip() -> String {
+    r#"(() => {
+  const strip = one(['.jobs-head']), term = one(['.term-host']);
+  return {text: seen(strip) === '' ? strip.querySelector('.n').textContent : null, over: term.getBoundingClientRect().top < strip.getBoundingClientRect().bottom - 1};
+})()"#
+        .into()
 }
 
 /// The chat scrolled to `top`, with `draft` typed in its input and not sent.

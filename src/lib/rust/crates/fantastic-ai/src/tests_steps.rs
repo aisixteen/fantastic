@@ -462,7 +462,7 @@ async fn a_pass_holds_no_task_while_its_history_read_is_out() {
         0,
         "the model was asked before the history was read"
     );
-    let _ = g.open.send(true);
+    g.open.send_replace(true);
     assert!(
         until(|| served(a) == 1).await,
         "the read's settle did not go on to the model"
@@ -488,7 +488,7 @@ async fn a_send_is_acked_once_its_row_is_stored() {
         !settle.is_finished(),
         "the send was acked before its row was stored"
     );
-    let _ = g.open.send(true);
+    g.open.send_replace(true);
     let out = tokio::time::timeout(Duration::from_secs(5), settle)
         .await
         .expect("the send never settled")
@@ -542,7 +542,7 @@ async fn one_pass_after_a_restart_reads_the_unread_message_and_the_notice() {
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
     let early = served(a);
-    let _ = g.open.send(true);
+    g.open.send_replace(true);
     assert_eq!(early, 0, "a pass started before the notice was stored");
     booted.await.expect("the boot settles");
     assert!(crate::tests::settle(&kernel).await, "quiet");
@@ -616,7 +616,7 @@ async fn an_answers_calls_go_out_once_its_row_is_stored() {
         state.life.lock().unwrap().running,
         "the pass ended before its row was stored"
     );
-    let _ = g.open.send(true);
+    g.open.send_replace(true);
     assert!(
         until(|| pings("steps_t4_probe") == 1).await,
         "the answer's call never went out"
@@ -697,7 +697,7 @@ async fn a_memory_verb_is_answered_by_the_settle_of_its_store_read() {
             !settle.is_finished(),
             "{verb} was answered before its read settled"
         );
-        let _ = g.open.send(true);
+        g.open.send_replace(true);
         let out = tokio::time::timeout(Duration::from_secs(5), settle)
             .await
             .unwrap_or_else(|_| panic!("{verb} never settled"))
@@ -947,7 +947,7 @@ async fn a_providers_key_read_is_a_step_and_its_settle_runs_the_pass() {
         !settle.is_finished(),
         "complete was answered before its key was read"
     );
-    let _ = creds_gate().send(true);
+    creds_gate().send_replace(true);
     let out = tokio::time::timeout(Duration::from_secs(5), settle)
         .await
         .expect("complete never settled")
@@ -990,7 +990,7 @@ async fn a_providers_setting_write_and_read_are_steps() {
         !settle.is_finished(),
         "set_default_model was answered before its write settled"
     );
-    let _ = g.open.send(true);
+    g.open.send_replace(true);
     let out = tokio::time::timeout(Duration::from_secs(5), settle)
         .await
         .expect("set_default_model never settled")
@@ -1008,7 +1008,7 @@ async fn a_providers_setting_write_and_read_are_steps() {
         !settle.is_finished(),
         "models was answered before its read settled"
     );
-    let _ = g.open.send(true);
+    g.open.send_replace(true);
     let out = tokio::time::timeout(Duration::from_secs(5), settle)
         .await
         .expect("models never settled")

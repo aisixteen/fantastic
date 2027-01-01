@@ -213,13 +213,14 @@ details.report .n{color:var(--fc-color-status-warn)}
 .m-open{animation:m-open 180ms var(--fc-easing-standard)}
 .m-pop{animation:m-pop var(--m-long) var(--fc-easing-standard)}
 .live-status.m-show{animation:pulse var(--fc-duration-think) var(--fc-easing-in-out) infinite,m-show var(--m-short) var(--fc-easing-standard)}
-/* a reply that landed: an edge and a light wash that go; a failed one in its colour, and twice */
-.m-done,.m-fail{position:relative}
+/* a reply that landed: a light runs over its row, left to right, and goes; a failed one in its colour, and it
+   flashes before it goes. It is moved by a transform alone: the browser draws it once */
+.m-done,.m-fail{position:relative;overflow:hidden}
 .m-done{--mark:var(--fc-color-status-ok)}
 .m-fail{--mark:var(--fc-color-status-error)}
-.m-done::after,.m-fail::after{content:"";position:absolute;inset:1px;border-radius:var(--fc-radius-chip);pointer-events:none;opacity:0;background:linear-gradient(90deg,var(--mark) 0 3px,color-mix(in srgb,var(--mark) 12%,transparent) 3px)}
-.m-done::after{animation:m-done 600ms var(--fc-easing-in-out)}
-.m-fail::after{animation:m-fail 900ms var(--fc-easing-in-out)}
+.m-done::after,.m-fail::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;background:linear-gradient(90deg,color-mix(in srgb,var(--mark) 10%,transparent),color-mix(in srgb,var(--mark) 42%,transparent) calc(100% - 3px),var(--mark) calc(100% - 3px))}
+.m-done::after{animation:m-done 1100ms var(--fc-easing-in-out)}
+.m-fail::after{animation:m-fail 1400ms var(--fc-easing-in-out)}
 @keyframes m-in{from{opacity:0;transform:translateY(10px)}}
 @keyframes m-sent{from{opacity:0;transform:translateY(36px)}}
 @keyframes m-solid{from{opacity:.6;transform:translateY(14px)}}
@@ -228,8 +229,8 @@ details.report .n{color:var(--fc-color-status-warn)}
 @keyframes m-show{from{opacity:0}}
 @keyframes m-open{from{opacity:0;transform:translateY(-6px)}}
 @keyframes m-pop{from{opacity:0;transform:scale(.4)}60%{opacity:1;transform:scale(1.2)}}
-@keyframes m-done{from{opacity:.8}}
-@keyframes m-fail{from,50%{opacity:1}25%{opacity:.2}}
+@keyframes m-done{from{opacity:1;transform:translateX(-100%)}65%{opacity:1;transform:none}}
+@keyframes m-fail{from{opacity:1;transform:translateX(-100%)}50%,75%{opacity:1;transform:none}62%{opacity:.3;transform:none}}
 @container (max-width:520px){
 .view{--pad:14px}
 .head{flex-wrap:nowrap;gap:12px;padding:10px 12px 10px 16px}
@@ -622,6 +623,8 @@ export function lineShown(line, nowMs) {
 export function metaOf(sender, name) { return sender && sender !== "user" ? sender + " to " + name : ""; }
 // a digest cuts a long message at 120 characters; the loaded head holds it whole
 var CUT = 120;
+// the rows a chat shows first when it opens; the rest of them are drawn right after
+var OPEN_ROWS = 60;
 export function bodyOf(m, texts) {
   var head = typeof m.head === "string" ? m.head : "";
   var full = texts && typeof m.id === "number" ? texts.get(m.id) : undefined;
@@ -744,16 +747,17 @@ export async function historyTail(call, keep) {
   if (win.length > keep) win = win.slice(win.length - keep);
   return { rows: win, bytes: bytes, lastId: lastId, earlier: Math.max(0, total - win.length), failed: failed };
 }
-// the loaded head (the `rows` verb), from the rows newer than `from` (absent: its first row), following `next`
-export async function readHead(call, pageSize, from) {
+// the loaded head (the `rows` verb), from the rows newer than `from` (absent: its first row) up to row `to`
+// (absent: its last), following `next`
+export async function readHead(call, pageSize, from, to) {
   var out = [], after = from;
   for (var page = 0; page < 20; page++) {
-    var args = { type: "rows", limit: pageSize || 200 };
+    var size = pageSize || 200, args = { type: "rows", limit: to === undefined ? size : Math.min(size, to - after) };
     if (after !== undefined) args.after = after;
     var r = await call(args);
     var got = r && Array.isArray(r.rows) ? r.rows : [];
-    out = out.concat(got);
-    if (!r || r.next === null || r.next === undefined) break;
+    out = out.concat(to === undefined ? got : got.filter(function (x) { return x.id <= to; }));
+    if (!r || r.next === null || r.next === undefined || (to !== undefined && r.next >= to)) break;
     after = r.next;
   }
   return out;
@@ -774,6 +778,14 @@ export async function foldRows(call, fold) {
 export function firstId(rows) {
   var ids = rows.map(function (r) { return r.id; }).filter(function (id) { return typeof id === "number"; });
   return ids.length ? Math.min.apply(null, ids) - 1 : undefined;
+}
+// the whole rows `whole` are of the store the history `rows` came from: the newest row in both has one length
+export function sameStore(whole, rows) {
+  for (var i = rows.length - 1; i >= 0; i--) {
+    var r = rows[i], w = typeof r.bytes === "number" ? whole.find(function (x) { return x.id === r.id && typeof x.content === "string"; }) : undefined;
+    if (w !== undefined) return Array.from(w.content).length === r.bytes;
+  }
+  return false;
 }
 // the thoughts kept on rows: id -> {text, cut}
 export function thoughtsOf(rows) {
@@ -838,7 +850,7 @@ export function inquiryShape(q) {
 // avatar and the pill by the name (the chat's latest line while it is recent, else the call state),
 // the running cost, Stop, Send now, the live status row and the down control
 export function headOf(m, nowMs, st) {
-  var state = stateOf(m.phase, m.reason, m.asks, st.cmCalling(m));
+  var state = stateOf(m.phase, m.reason, m.asks, st.cmCalling(m) || m.told);
   var line = lineShown(m.line, nowMs), age = inquiryAge(m.askTs, nowMs);
   var label = line !== "" ? line : state === "asks" ? "asks you" + (age ? " · " + age : "") : state === "working" ? phaseWord(m.phase) : state === "failed" ? "failed · " + m.reason : "";
   return {
@@ -1249,6 +1261,7 @@ export class ChatVM extends ViewModel {
         // a COPY OF A `status` CALL (this view's own read, another view's) is no event: only
         // the agent's status event carries a phase
         if (!ph) break;
+        if (!endsCall(ph) || str(det, "reason") !== "error") this.st.cmTold(m, det);
         if (endsCall(ph)) this.#soon();
         else if (ph !== "retrying") this.#pass = sid;
         else this.st.cmRetry(m, det);
@@ -1555,6 +1568,7 @@ export class ChatVM extends ViewModel {
     if (this.disposed) return;
     // what the page's file list said of the paths is asked again by the next drawing
     this.#stats.clear();
+    this.model.whole = null;
     this.st.cmLost(this.model);
     this.#bump();
     this.#readRuns();
@@ -1874,10 +1888,28 @@ export class ChatVM extends ViewModel {
     }
   }
 
-  // the transcript from the stored rows: the newest `keep`, their kept thoughts and whole texts
-  async #drawHistory(keep) {
+  // the whole rows after row `from`: a stored row never changes, so only those not read before are asked for (the
+  // model keeps them, so a chat opened again reads what is new). `rows`: the history rows they belong to
+  async #wholeRows(from, rows) {
+    const m = this.model, had = m.whole !== null && sameStore(m.whole.rows, rows) ? m.whole : null;
+    let all = true;
+    const read = (a, to) =>
+      readHead(async (p) => {
+        const r = await this.#call(p).catch(() => null);
+        if (!r || !Array.isArray(r.rows)) all = false;
+        return r;
+      }, 200, a, to);
+    const [older, newer] = await Promise.all([had !== null && from < had.from ? read(from, had.from) : [], read(had !== null ? had.last : from)]);
+    const whole = older.concat(had !== null ? had.rows : [], newer);
+    if (all && whole.length > 0) m.whole = { from: had !== null ? Math.min(from, had.from) : from, last: whole.reduce((n, r) => (r.id > n ? r.id : n), from), rows: whole };
+    return whole;
+  }
+
+  // the transcript from the stored rows: the newest `keep`, their kept thoughts and whole texts. `part`: the rest
+  // is drawn next; `named`: drawn once it is known what the chat is called
+  async #drawHistory(keep, part = false, named = null) {
     const m = this.model, st = this.st, my = ++this.#drawings;
-    this.#keepRows = keep;
+    if (!part) this.#keepRows = keep;
     m.stale = false;
     // the sends the socket cut before this read: its rows say whether they came
     const cut = m.queued.filter((q) => q.cut !== undefined);
@@ -1895,8 +1927,9 @@ export class ChatVM extends ViewModel {
     // a fold among them: the whole rows say what it holds and who made it (#1355)
     const head =
       long || tl.rows.some((r) => r.has_thinking === true || r.kind === "fold")
-        ? await readHead((p) => this.#call(p).catch(() => null), 200, firstId(tl.rows))
+        ? await this.#wholeRows(firstId(tl.rows), tl.rows)
         : [];
+    if (named !== null) await named;
     if (this.disposed) return false;
     // a drawing that began later is done: these rows are the older ones
     if (my < this.#drawn) return true;
@@ -1938,7 +1971,7 @@ export class ChatVM extends ViewModel {
     });
     this.#first = false;
     this.sent = [];
-    if (!tl.failed) cut.filter((q) => m.queued.includes(q)).forEach((q) => this.#returned(q, q.cut));
+    if (!tl.failed && !part) cut.filter((q) => m.queued.includes(q)).forEach((q) => this.#returned(q, q.cut));
     return true;
   }
   /** The earlier control: 300 rows more. */
@@ -1957,22 +1990,12 @@ export class ChatVM extends ViewModel {
     this.own(this.agent.on((p) => this.heard(p)));
     // the page's reconnect (#1244); the draft and the queued sends come back drawn from the model
     this.own(this.page.onReconnect(() => this.resync()));
-    const rf = await this.agent.reflect();
-    if (this.disposed) return;
-    this.name.value = str(rf, "display_name") || str(rf, "id") || this.id;
-    this.#runsOn(rf);
-    // its record changes are its parent's events, where the page may watch the parent
-    if (str(rf, "parent_id") && typeof this.page.watch === "function")
-      this.own(this.page.watch(str(rf, "parent_id"), (ev) => {
-        if (ev && ev.type === "agent_updated" && ev.id === this.id) this.#again();
-      }));
-    const ln = obj(rf, "line_summary");
-    if (typeof ln.text === "string" && typeof ln.ts === "number") {
-      m.line = { text: ln.text, ts: ln.ts };
-      this.#bump();
-    }
-    if (!str(rf, "provider_id") && !str(rf, "setup_aibackend_id")) this.#notice("No model set", "warn");
-    if (!(await this.#drawHistory(300))) return;
+    // the newest messages first, whole: what the person sees of a chat at its end. All of it at once when the
+    // view goes back to a place further up
+    const named = this.#named(), part = place === null;
+    const drawn = this.#drawHistory(part ? OPEN_ROWS : 300, part, named);
+    await named;
+    if (!(await drawn)) return;
     // what the chat's own calls run, as the model kept it: read where it runs (unless the rows drawn
     // changed it, which read it already)
     if (this.#runsSeq === 0) this.#readRuns();
@@ -1998,7 +2021,25 @@ export class ChatVM extends ViewModel {
       }
       this.#bump();
     }
-    await this.#inquiries();
+    await Promise.all([this.#inquiries(), part && this.earlier.peek().n > 0 ? this.#drawHistory(300) : null]);
+  }
+  // what the chat says of itself: its name, what it runs on, its line
+  async #named() {
+    const m = this.model, rf = await this.agent.reflect();
+    if (this.disposed) return;
+    this.name.value = str(rf, "display_name") || str(rf, "id") || this.id;
+    this.#runsOn(rf);
+    // its record changes are its parent's events, where the page may watch the parent
+    if (str(rf, "parent_id") && typeof this.page.watch === "function")
+      this.own(this.page.watch(str(rf, "parent_id"), (ev) => {
+        if (ev && ev.type === "agent_updated" && ev.id === this.id) this.#again();
+      }));
+    const ln = obj(rf, "line_summary");
+    if (typeof ln.text === "string" && typeof ln.ts === "number") {
+      m.line = { text: ln.text, ts: ln.ts };
+      this.#bump();
+    }
+    if (!str(rf, "provider_id") && !str(rf, "setup_aibackend_id")) this.#notice("No model set", "warn");
   }
 }
 
@@ -2922,7 +2963,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmStay, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, aboutParts, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines, REWIND_TEXT, REWIND_ASK, REWIND_NONE, foldsOf, rewound, rewindFrom, rewindInside, rowSaid, asideText },
+    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmTold, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmStay, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, aboutParts, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines, REWIND_TEXT, REWIND_ASK, REWIND_NONE, foldsOf, rewound, rewindFrom, rewindInside, rowSaid, asideText },
     clock: CLOCK,
   });
 }

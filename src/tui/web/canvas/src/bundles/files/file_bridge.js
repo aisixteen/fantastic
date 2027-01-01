@@ -33,6 +33,7 @@ export const said = (r) => `${r.error}${typeof r["hint"] === "string" ? ` — ${
 
 const PAGE_LINES = 2000;
 const TRIES = 3;
+const CHANGING = (path) => ({ error: `${path} kept changing while it was read`, reason: "changing", hint: "read it again once the writer is done" });
 /** The bytes of one `read_stream` call. */
 const CHUNK = 1 << 20;
 
@@ -62,33 +63,44 @@ export async function readAll(b, path) {
     if (changed) continue;
     return { ok: true, text: lines.join("\n") + (newline && lines.length > 0 ? "\n" : ""), version: version ?? "" };
   }
-  return { ok: false, refusal: { error: `${path} kept changing while it was read`, reason: "changing", hint: "read it again once the writer is done" } };
+  return { ok: false, refusal: CHANGING(path) };
 }
 
-/** The whole file's bytes (`read_stream`, a chunk at a time). A file over `max` bytes is
- *  refused with its `size` before a second chunk is asked for. */
+/** The chunks of a file asked for at once. */
+const AT_ONCE = 4;
+
+/** The whole file's bytes (`read_stream`): the first chunk says the size, the rest are asked for together,
+ *  `AT_ONCE` at a time. A file over `max` bytes is refused with its `size` before a second chunk is asked for. */
 export async function readBytes(b, path, max) {
-  const chunks = [];
-  let total = 0;
-  for (let offset = 0; ; ) {
+  const read = async (offset) => {
     const r = await b.call({ type: "read_stream", path: wire(path), offset, length: CHUNK });
-    if (isRefusal(r)) return { ok: false, refusal: r };
-    const size = Number(r["size"]);
+    if (!isRefusal(r) && !(r["bytes"] instanceof Uint8Array)) return { error: `read_stream ${path}: the chunk is not bytes`, reason: "bad_reply" };
+    return r;
+  };
+  for (let attempt = 0; attempt < TRIES; attempt++) {
+    const first = await read(0);
+    if (isRefusal(first)) return { ok: false, refusal: first };
+    const size = Number(first["size"]), step = first["bytes"].length;
     if (size > max) return { ok: false, refusal: { error: `${path} is ${size} bytes; the previewer reads at most ${max}`, reason: "too_large", size } };
-    const chunk = r["bytes"];
-    if (!(chunk instanceof Uint8Array)) return { ok: false, refusal: { error: `read_stream ${path}: the chunk is not bytes`, reason: "bad_reply" } };
-    chunks.push(chunk);
-    total += chunk.length;
-    if (r["eof"] === true || chunk.length === 0) break;
-    offset = Number(r["next_offset"]);
+    const chunks = [first["bytes"]], rest = [];
+    if (first["eof"] !== true && step > 0) for (let at = step; at < size; at += step) rest.push(at);
+    while (rest.length > 0) {
+      const got = await Promise.all(rest.splice(0, AT_ONCE).map(read));
+      const refusal = got.find(isRefusal);
+      if (refusal !== undefined) return { ok: false, refusal };
+      chunks.push(...got.map((r) => r["bytes"]));
+    }
+    // a file written meanwhile is another length: it is read again
+    if (chunks.reduce((n, c) => n + c.length, 0) !== size) continue;
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const c of chunks) {
+      bytes.set(c, at);
+      at += c.length;
+    }
+    return { ok: true, bytes };
   }
-  const bytes = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) {
-    bytes.set(c, at);
-    at += c.length;
-  }
-  return { ok: true, bytes };
+  return { ok: false, refusal: CHANGING(path) };
 }
 
 // ─── WATCHES, ref-counted for the whole page ────────────────────────────────

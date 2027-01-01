@@ -36,8 +36,9 @@ test("a job's line: its command, run time and last output line", () => {
   assert.equal(api.runText(3900), "1h 5m");
   assert.equal(api.runText(7200), "2h");
   assert.equal(api.runText(200000), "2d");
-  assert.equal(api.countText(1), "1 job");
-  assert.equal(api.countText(2), "2 jobs");
+  assert.equal(api.countText(1), "1 job running");
+  assert.equal(api.countText(2), "2 jobs running");
+  assert.equal(api.countText(0), "no job running");
   const j = api.jobOf({ job_id: 7, status: "running", started_at: 100, command: "cargo", args: ["build"], last_line: "  Compiling\tfoo ", pty: false });
   assert.deepEqual(j, { id: 7, status: "running", started: 100, cmd: "cargo build", last: "Compiling foo" });
   assert.equal(api.jobOf({ job_id: 7, status: "done", pty: false }), null, "an ended job is no line");
@@ -64,6 +65,7 @@ class El {
   children = [];
   className = "";
   hidden = false;
+  style = { at: {}, setProperty: (k, v) => (this.style.at[k] = v), removeProperty: (k) => delete this.style.at[k] };
   title = "";
   removed = false;
   text = "";
@@ -120,6 +122,7 @@ function start(table) {
     shown,
     calls,
     head,
+    room: () => body.style.at,
     tick: () => ticks.forEach((f) => f()),
     emit: async (ev) => {
       heard(ev);
@@ -136,12 +139,12 @@ test("the head lists the agent's live pipe jobs, follows their lines and drops t
   const table = { 1: job(1, { status: "running", pty: true }), 7: job(7, { last_line: "Compiling a" }) };
   const h = start(table);
   await flush();
-  assert.deepEqual(h.shown(), ["1 job", "#7|cargo test|1m|running|Compiling a"], "the PTY job is not a line");
+  assert.deepEqual(h.shown(), ["1 job running", "#7|cargo test|1m|running|Compiling a"], "the PTY job is not a line");
   assert.deepEqual(h.calls, ["status", "status 7"]);
 
   table[8] = job(8, { command: "npm", args: ["run", "build"], started_at: 150 });
   await h.emit({ type: "job_started", job_id: 8, command: "npm", args: ["run", "build"] });
-  assert.deepEqual(h.shown(), ["2 jobs", "#7|cargo test|1m|running|Compiling a", "#8|npm run build|10s|running|"]);
+  assert.deepEqual(h.shown(), ["2 jobs running", "#7|cargo test|1m|running|Compiling a", "#8|npm run build|10s|running|"]);
 
   const reads = h.calls.length;
   await h.emit({ type: "progress", job_id: 8, n: 1, line: "built", stream: "stdout" });
@@ -153,11 +156,10 @@ test("the head lists the agent's live pipe jobs, follows their lines and drops t
 
   delete table[7];
   await h.emit({ type: "job_done", job_id: 7, exit_code: 0, ok: true, lines: 3, last_line: "ok" });
-  assert.deepEqual(h.shown(), ["1 job", "#8|npm run build|10s|running|built"]);
+  assert.deepEqual(h.shown(), ["1 job running", "#8|npm run build|10s|running|built"]);
   delete table[8];
   await h.emit({ type: "job_done", job_id: 8, exit_code: 1, ok: false, lines: 1, last_line: "built" });
-  assert.deepEqual(h.shown(), [], "no job: no head");
-  assert.equal(h.head().hidden, true);
+  assert.deepEqual(h.shown(), ["no job running"]);
 
   h.unmount();
   assert.deepEqual(h.ended(), { heardOff: true, termOff: 1, ticking: 0 }, "unmount ends the terminal, the events and the clock");
@@ -168,22 +170,33 @@ test("a job that ends before its snap arrives never comes back", async () => {
   const table = {};
   const h = start(table);
   await flush();
-  assert.deepEqual(h.shown(), []);
+  assert.deepEqual(h.shown(), ["no job running"]);
   table[3] = job(3);
   // the start and the end are heard before the snap read lands
   h.emit({ type: "job_started", job_id: 3 });
   await h.emit({ type: "job_done", job_id: 3, exit_code: 0, ok: true });
-  assert.deepEqual(h.shown(), []);
+  assert.deepEqual(h.shown(), ["no job running"]);
   h.unmount();
 });
 
-test("an agent with no job has no head, and the clock draws none", async () => {
-  const h = start({});
+test("an agent with no job says so over a terminal that starts under its lines, and the clock draws nothing new (#1506)", async () => {
+  const table = {};
+  const h = start(table);
   await flush();
-  assert.deepEqual(h.shown(), []);
+  assert.deepEqual(h.shown(), ["no job running"]);
   h.tick();
-  assert.deepEqual(h.shown(), [], "the clock draws nothing with no job");
+  assert.deepEqual(h.shown(), ["no job running"], "the clock draws nothing with no job");
+  assert.deepEqual(h.room(), { "--term-top": "min(45%, 27px)" });
+  for (const job_id of [3, 4]) {
+    table[job_id] = job(job_id);
+    await h.emit({ type: "job_started", job_id });
+  }
+  assert.equal(h.shown()[0], "2 jobs running");
+  assert.deepEqual(h.room(), { "--term-top": "min(45%, 61px)" }, "a line more for each job");
+  for (const job_id of [3, 4]) await h.emit({ type: "job_done", job_id, exit_code: 0, ok: true });
+  assert.deepEqual(h.room(), { "--term-top": "min(45%, 27px)" });
   h.unmount();
+  assert.deepEqual(h.room(), {});
 });
 
 // THE VIEW-MODEL ALONE, on the test kit's fakes: no DOM.

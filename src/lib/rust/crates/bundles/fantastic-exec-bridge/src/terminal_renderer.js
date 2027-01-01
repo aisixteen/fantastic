@@ -9,10 +9,15 @@ import { ViewModel, computed, signal, view } from "@fantastic/client/vm.js";
 // output line). MVVM (#1100): `ExecTermVM` holds the head. It reads the agent's own `status`
 // and is kept live by the agent's own job events (`ctx.agent.on`: `job_started`, `progress`,
 // `job_done`); an ended job leaves. A PTY job is the terminal itself, not a line of the head.
-// No job: no head.
+// The count is always there, "no job running" too, and the terminal starts under the whole head, however
+// many jobs it lists: it is as high as its lines, up to HEAD_MAX of the view, then it scrolls.
 
+const HEAD_MAX = "45%";
+const LINE = 17; // px, a line of the head
+// the room the head takes with `n` jobs: the count and a line each, 4 + 5 around them and the border
+export function headRoom(n) { return `min(${HEAD_MAX}, ${10 + LINE * (n + 1)}px)`; }
 const HEAD_CSS = `
-.jobs-head{position:absolute;top:0;left:0;right:0;z-index:5;max-height:45%;overflow-y:auto;box-sizing:border-box;padding:4px 10px 5px;background:var(--fc-color-surface-raised);border-bottom:1px solid var(--fc-color-line-button);font:11px/1.55 var(--fc-font-family-mono);color:var(--fc-color-text-primary)}
+.jobs-head{position:absolute;top:0;left:0;right:0;z-index:5;max-height:${HEAD_MAX};overflow-y:auto;box-sizing:border-box;padding:4px 10px 5px;background:var(--fc-color-surface-raised);border-bottom:1px solid var(--fc-color-line-button);font:11px/${LINE}px var(--fc-font-family-mono);color:var(--fc-color-text-primary)}
 .jobs-head[hidden]{display:none}
 .jobs-head .n{font-weight:600;color:var(--fc-color-text-muted)}
 .jobs-head .j{display:flex;align-items:baseline;gap:8px;min-width:0;white-space:nowrap}
@@ -61,8 +66,8 @@ export function runText(secs) {
   }
   return Math.floor(s / 86400) + "d";
 }
-// "1 job", "2 jobs"
-export function countText(n) { return n + (n === 1 ? " job" : " jobs"); }
+// "no job running", "1 job running", "2 jobs running"
+export function countText(n) { return (n || "no") + (n === 1 || !n ? " job" : " jobs") + " running"; }
 // the head's lines at `now` (epoch seconds), oldest job first: {id: "#7", cmd, run, state, last}
 export function headRows(jobs, now) {
   return Object.keys(jobs).map(function (k) { return jobs[k]; }).sort(function (a, b) { return a.id - b.id; }).map(function (j) {
@@ -81,7 +86,7 @@ export function jobHeard(ev) {
 
 //   inputs     jobs ({id: job}: the live pipe jobs the head keeps), now (epoch seconds, moved by
 //              the clock while a job is held)
-//   outputs    rows (`headRows`: the head's lines, oldest job first)
+//   outputs    rows (`headRows`: the head's lines, oldest job first), known (the job table was read)
 //   commands   readAll(), readOne(id), heard(event), tick()
 //   services   agent (ctx.agent: call, on), clock ({now, setInterval, clearInterval}), later
 //              (optional: coalesces the output lines to one draw per frame), page (ctx.page:
@@ -89,6 +94,7 @@ export function jobHeard(ev) {
 export class ExecTermVM extends ViewModel {
   jobs = signal({});
   now = signal(0);
+  known = signal(false);
   rows = computed(() => headRows(this.jobs.value, this.now.value));
 
   // `ended` holds the jobs whose end was heard, so a snap read before the end never brings one back;
@@ -154,6 +160,7 @@ export class ExecTermVM extends ViewModel {
         const kept = {};
         for (const k of Object.keys(this.jobs.peek())) if (ids.includes(Number(k))) kept[k] = this.jobs.peek()[k];
         this.jobs.value = kept;
+        this.known.value = Array.isArray(r?.jobs);
         return Promise.all(ids.map((id) => this.readOne(id)));
       },
       () => {},
@@ -187,7 +194,7 @@ export class ExecTermVM extends ViewModel {
   }
 }
 
-/** The view: `box` (the head) drawn from `vm.rows`; hidden with no job. */
+/** The view: `box` (the head) drawn from `vm.rows`; with no job, the count alone; hidden until the job table was read. */
 export function render(box, vm) {
   const rows = vm.rows.value;
   const el = (tag, cls, text) => {
@@ -197,8 +204,7 @@ export function render(box, vm) {
     return e;
   };
   box.textContent = "";
-  box.hidden = rows.length === 0;
-  if (!rows.length) return;
+  box.hidden = !vm.known.value;
   box.appendChild(el("div", "n", countText(rows.length)));
   for (const r of rows) {
     const line = el("div", "j", "");
@@ -230,11 +236,15 @@ function mountHead(ctx) {
   };
   const later = typeof requestAnimationFrame === "function" ? (fn) => requestAnimationFrame(fn) : null;
   const vm = new ExecTermVM({ agent: ctx.agent, clock, later, page: ctx.page });
-  const off = view(box, vm, render);
+  const off = view(box, vm, (b, m) => {
+    ctx.body.style.setProperty("--term-top", headRoom(m.rows.value.length));
+    render(b, m);
+  });
   return () => {
     off();
     vm.dispose();
     box.remove();
+    ctx.body.style.removeProperty("--term-top");
     style.remove();
   };
 }

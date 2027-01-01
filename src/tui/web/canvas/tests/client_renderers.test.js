@@ -125,6 +125,7 @@ function rig(sources, modules, o = {}) {
     canvas: "canvas_root",
     services,
     load: async (src) => modules[src],
+    later: (fn) => void (o.later ?? []).push(fn),
     ...(o.placeOf !== undefined ? { placeOf: o.placeOf } : {}),
   });
   return { r, sent, reflected, watching, emit: (src, ev) => ears.filter(([s]) => s === src).forEach(([, fn]) => fn(ev)) };
@@ -173,6 +174,37 @@ test("redraw_swaps_in_place_and_calls_unmount", async () => {
   assert.deepEqual(watching, [], "what A listened to ended with it");
 });
 
+// a chat opened again waited for its renderer each time, over a slow line half a second and more (#1509)
+test("an_agent_opened_again_is_drawn_at_once_from_what_it_had_and_swaps_when_the_kernel_has_another_renderer", async () => {
+  const sources = { p: "A", other: "B" }, log = [], later = [];
+  const mod = (name) => ({ mount: () => (log.push(`mount ${name}`), () => log.push(`unmount ${name}`)) });
+  const { r, sent } = rig(sources, { A: mod("A"), A2: mod("A2"), B: mod("B") }, { later });
+  const asked = () => sent.filter(([, p]) => p.type === "renderer").map(([, p]) => p.id);
+  const host = new El("div");
+  await r.mount("p", host, { name: "p" });
+  r.unmount("p");
+  await r.mount("p", host, { name: "p" });
+  assert.deepEqual([log, asked()], [["mount A", "unmount A", "mount A"], ["p"]], "drawn again, the kernel not asked");
+  // asked later: the same one changes nothing
+  await later.shift()();
+  assert.deepEqual([log.length, asked()], [3, ["p", "p"]]);
+  // left before it is asked: it is not
+  r.unmount("p");
+  await r.mount("p", host, { name: "p" });
+  r.unmount("p");
+  await later.shift()();
+  assert.equal(asked().length, 2);
+  // another one by then: it swaps in place
+  sources.p = "A2";
+  await r.mount("p", host, { name: "p" });
+  await later.shift()();
+  assert.deepEqual(log.slice(-3), ["mount A", "unmount A", "mount A2"]);
+  // told by the canvas (`redraw`) it is asked at once
+  sources.p = "B";
+  await r.redraw("p");
+  assert.deepEqual(log.slice(-2), ["unmount A2", "mount B"]);
+});
+
 test("no_renderer_shows_the_name_only", async () => {
   const { r, sent, reflected } = rig({ q: null }, {});
   const known = new El("div");
@@ -182,7 +214,7 @@ test("no_renderer_shows_the_name_only", async () => {
   const asked = new El("div");
   await r.mount("q", asked, { name: "q agent" });
   assert.equal(asked.shadowRoot.find("name-only")?.textContent, "q agent", "source null: the name");
-  assert.deepEqual(reflected, [], "a name-only frame reads no reflect");
+  assert.deepEqual(reflected.map(([t]) => t), ["q"], "known to have none, it reads no reflect; else the two are asked together");
 });
 
 test("a_refused_renderer_says_the_same_reason_in_a_cell_and_in_a_card", async () => {
@@ -206,7 +238,7 @@ test("a_refused_renderer_says_the_same_reason_in_a_cell_and_in_a_card", async ()
   assert.equal(cell.shadowRoot.find("refused-why")?.textContent, why);
   assert.equal(card.shadowRoot.find("name-only")?.textContent, "secret");
   assert.equal(card.shadowRoot.find("refused-why")?.textContent, why, "the card says the cell's reason");
-  assert.deepEqual(reflected.map(([t]) => t), ["chat"], "a refused frame reads no reflect");
+  assert.deepEqual(reflected.map(([t]) => t), ["secret", "chat", "secret"], "one reflect a frame");
   // no refusal: the name alone
   const plain = new El("div");
   await r.mount("q", plain, { name: "q" });
@@ -448,7 +480,7 @@ test("a_card_of_a_deleted_agent_says_deleted_and_its_view_is_taken_down", async 
 // #1327: the reads of a view are cut when the socket closes under them
 test("a_view_whose_read_the_socket_cut_is_drawn_when_the_socket_is_back", async () => {
   const page = fakePage(), cut = { error: "the page's socket closed", reason: "transport_error" };
-  const mounts = [], left = { renderer: 1, reflect: 1 };
+  const mounts = [], left = { renderer: 1, reflect: 2 };
   const { r } = rig({ p: "A" }, { A: { mount: (c) => void mounts.push(c.reflect.id) } }, {
     onReconnect: page.onReconnect,
     cut: (read) => (left[read]-- > 0 ? cut : null),

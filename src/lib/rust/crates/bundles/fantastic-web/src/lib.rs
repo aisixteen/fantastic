@@ -584,7 +584,8 @@ async fn start_serving(
         state: state.clone(),
         table: Arc::clone(table),
     };
-    let serve = axum::serve(listener, dynamic.into_make_service());
+    // an answer leaves at once: held back for the page's receipt of the frame before it, each call took 40 ms more
+    let serve = axum::serve(listener, dynamic.into_make_service()).tcp_nodelay(true);
     let failed_id = agent_id.clone();
     let task = fantastic_kernel::spawn_inherit(async move {
         if let Err(e) = serve.await {

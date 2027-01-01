@@ -152,3 +152,14 @@ test("the agents list's rows have no hover text of their own that says the name,
   const src = readFileSync(fileURLToPath(new URL("../../../bundles/fantastic-agents/src/agents_renderer.js", import.meta.url)), "utf8");
   assert.doesNotMatch(src, /\.title = (row|vm)\./);
 });
+
+// the path's box let a white picture under it through (#1510)
+test("the box covers what is under it: its ground is one the stock skins draw solid", async () => {
+  const { CUT_TEXT_CSS } = await import("../src/bundles/canvas/cut_text.js");
+  const { tok } = await import("../src/bundles/skin/css.js");
+  assert.ok(CUT_TEXT_CSS.includes(`background: ${tok("color.surface.popup")}`));
+  for (const name of ["dark", "day"]) {
+    const skin = Object.values(await import(`../src/bundles/skin/stock/${name}.js`))[0];
+    assert.equal(skin.color.surface.popup.$value.alpha ?? 1, 1, name);
+  }
+});

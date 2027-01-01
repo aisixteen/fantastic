@@ -21,6 +21,8 @@ export function cmNew(me) {
     phase: "idle", reason: "", asks: 0, askTs: 0, line: null,
     // what the running call's last retry says: "malformed, retry 1 of 2"
     retry: "",
+    // the pass that ended said that replies to its calls are out
+    told: false,
     // a call of the agent runs (whoever made it); the send id of this page's own running call
     running: false, inflight: null,
     // when the running call began (the kernel's clock, in seconds; 0: none runs), and the call a waiting message's "Send now" cut
@@ -32,6 +34,8 @@ export function cmNew(me) {
     calls: [], jobs: {}, monitors: {}, ended: {},
     // the cursors: the smallest and the largest id drawn
     firstRow: 0, lastRow: 0,
+    // the chat's whole rows read so far ({from, last, rows}: every one after row `from` up to row `last`); null: none
+    whole: null,
     // rows may have been missed (a reconnect, dropped events): the next read draws the stored rows again
     stale: false,
     // the chat's running cost in USD (#970), from the newest row that carries it (`costRow`); null while no pass was priced
@@ -156,6 +160,9 @@ export function cmPhase(m, phase, reason) {
   m.phase = phase;
   if (reason !== undefined) m.reason = reason;
 }
+// a pass ended and said whether replies to its calls are out (`waits`): known at once, before the rows that hold
+// those calls are read (#1502)
+export function cmTold(m, detail) { m.told = detail.waits === true; }
 // a `retrying` status's detail: the attempt of how many, and whether the call written wrong is asked again or the request
 export function cmRetry(m, detail) {
   m.retry = (detail.kind === "call" ? "malformed, " : "") + "retry " + detail.attempt + " of " + detail.of;
@@ -175,6 +182,7 @@ export function cmLost(m) {
   m.since = 0;
   m.calls = [];
   m.retry = "";
+  m.told = false;
 }
 
 // MESSAGES THAT WAIT (#1354): a call reads what was stored when it began; a message stored later waits

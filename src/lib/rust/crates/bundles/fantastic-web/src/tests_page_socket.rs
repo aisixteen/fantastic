@@ -275,6 +275,26 @@ async fn a_page_reaches_what_the_legs_line_gives() {
     );
 }
 
+/// An answer is two frames (the ack, then the answer): the second one waited for the page's
+/// receipt of the first, 40 ms a call (#1509). The fastest of ten says it, whatever else runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_leaves_without_waiting_for_the_pages_receipt() {
+    let tmp = TempDir::new().unwrap();
+    let (_kernel, port, host) = stage(&tmp).await;
+    let mut ws = open(port, &host).await;
+    // the first calls of a connection are acknowledged at once
+    for n in 0..20 {
+        hi(&mut ws, &format!("w{n}"), "c", None).await;
+    }
+    let mut fastest = Duration::MAX;
+    for n in 0..10 {
+        let asked = std::time::Instant::now();
+        hi(&mut ws, &format!("h{n}"), "c", None).await;
+        fastest = fastest.min(asked.elapsed());
+    }
+    assert!(fastest < Duration::from_millis(30), "{fastest:?}");
+}
+
 /// NO HOST IS SPECIAL: a page opened on any agent whose bundle declares a renderer
 /// (the canvas stand-in `c`, the agent `x` under it, the sibling `s`) answers the
 /// same calls the same way, as the leg.

@@ -11,7 +11,7 @@ Start the tick loop; idempotent. Persistence is THROUGH the loader. Answers {run
 Stop the tick loop before the kernel stops; sent by the kernel at shutdown.
 
 @@ verb.schedule
-Add a recurring call: every fire runs AS THE SCHEDULER, so it reaches what the scheduler's own lines reach. Persisted THROUGH the loader; refused when no store is wired. Returns {schedule_id, schedule}.
+Add a recurring call to the ones it holds: one scheduler takes any number of them, for any targets, so the next thing to time needs no new scheduler. Every fire runs AS THE SCHEDULER, so it reaches what the scheduler's own lines reach. Persisted THROUGH the loader; refused when no store is wired. Returns {schedule_id, schedule}.
 
 @@ verb.schedule.target
 The agent each fire calls.

@@ -108,7 +108,7 @@ async fn a_helpers_task_request_is_a_step_and_its_settle_runs_the_helper_again()
     })
     .await;
     assert_eq!(provider.asked(), 1, "the first request is out, and only it");
-    let _ = provider.open.send(true);
+    provider.open.send_replace(true);
     let got = tokio::time::timeout(Duration::from_secs(60), rx)
         .await
         .expect("the helper never ran to its end")

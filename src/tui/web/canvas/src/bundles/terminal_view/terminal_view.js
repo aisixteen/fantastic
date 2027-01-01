@@ -27,7 +27,8 @@ export const PARTS = ["terminal", "terminal-input", "terminal-stopped", "termina
 export const TERM_CSS = `
   :host(:not(:hover)) .xterm .scrollbar,
   :host(:not(:hover)) .xterm-decoration-overview-ruler { display: none; }
-  .term-host { position: absolute; inset: 0; }
+  /* --term-top: the room a strip over the terminal takes (the exec agent's list of running jobs) */
+  .term-host { position: absolute; inset: var(--term-top, 0) 0 0; }
   .term-last { position: absolute; top: 6px; right: 14px; z-index: 3; display: flex; align-items: center; gap: 6px;
     max-width: calc(100% - 40px); padding: 2px 4px 2px 8px; border-radius: ${tok("radius.control")}; background: ${tok("color.surface.badge")};
     border: 1px solid ${tint("color.ink", 8)}; font: 11px ${tok("font.family.mono")}; color: ${tint("color.ink", 55)};
