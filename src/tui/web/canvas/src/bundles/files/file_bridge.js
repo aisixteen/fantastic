@@ -28,6 +28,9 @@ export function changeOf(ev) {
 export const isRefusal = (r) =>
   r !== null && typeof r === "object" && typeof r["error"] === "string";
 
+/** Whether the refusal `r` says that its agent is no more: it may come before the page is told so. */
+const noAgent = (r) => r["reason"] === "unknown_agent";
+
 /** A refusal's one line for the screen. */
 export const said = (r) => `${r.error}${typeof r["hint"] === "string" ? ` — ${r["hint"]}` : ""}`;
 
@@ -158,7 +161,7 @@ export class WatchHub {
 
   async arm(p) {
     const r = await this.bridge.call({ type: "watch_path", path: wire(p) });
-    if (isRefusal(r)) throw new Error(`watch ${p || "."}: ${said(r)}`);
+    if (isRefusal(r)) throw Object.assign(new Error(`watch ${p || "."}: ${said(r)}`), { gone: noAgent(r) });
   }
 
   /** The bridge let go of `p`, still held here: it is watched again, then its holders, told `watched`, read what they missed. */
@@ -167,7 +170,7 @@ export class WatchHub {
     this.arming.set(p, arm);
     await arm.catch((e) => {
       // let go meanwhile, or the agent went with its watches: nothing here is unwatched
-      if (this.ledger.held().includes(p) && this.bridge.gone?.() !== true) console.error(`[files] ${e.message}`);
+      if (this.ledger.held().includes(p) && !e.gone && this.bridge.gone?.() !== true) console.error(`[files] ${e.message}`);
     });
     if (this.arming.get(p) === arm) this.arming.delete(p);
     this.tell(p, { path: p, kind: "watched" });
@@ -188,7 +191,7 @@ export class WatchHub {
     if (this.bridge.gone?.() === true) return;
     if (this.ledger.held().includes(p)) return; // held again meanwhile: its watch stays
     const r = await this.bridge.call({ type: "unwatch_path", path: wire(p) });
-    if (isRefusal(r)) console.error(`[files] unwatch ${p || "."}: ${said(r)}`);
+    if (isRefusal(r) && !noAgent(r)) console.error(`[files] unwatch ${p || "."}: ${said(r)}`);
   }
 
   /** The events source ends with the last hold. */

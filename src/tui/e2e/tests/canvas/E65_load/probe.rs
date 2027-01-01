@@ -75,13 +75,15 @@ fn rnd1(x: f64) -> f64 {
 
 /// The `n` terminals: exec agents placed on the canvas in a square grid, each its login
 /// shell's terminal (started by [`start_shells`]).
+/// Each is as high as its terminal needs under the line that counts the jobs (#1506). On a
+/// terminal of four rows the stream scrolls an echo away before a busy page draws it.
 fn seeds(n: usize) -> Vec<Value> {
     let cols = ((n as f64).sqrt() + 0.999) as usize;
     let cols = cols.max(1);
     (0..n)
         .map(|i| {
             json!({"id": format!("exec_bridge_load{i:04}"), "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login",
-                   "x": 20 + (i % cols) * 250, "y": 20 + (i / cols) * 170, "w": 240, "h": 160})
+                   "x": 20 + (i % cols) * 250, "y": 20 + (i / cols) * 198, "w": 240, "h": 188})
         })
         .collect()
 }
@@ -461,7 +463,10 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
             pg.js(&term::arm_expr(cid, &mk)).await?;
             ui.terminal(cid).type_raw(&format!(": {mk}")).await?;
             // the page's own change events end the wait (the guard bounds a marker that never draws)
-            pg.until(&format!("{} !== null", term::lat_expr(&mk)), 5.0).await?;
+            if !pg.until(&format!("{} !== null", term::lat_expr(&mk)), 5.0).await? {
+                // what tells a marker that never came from one the output cut in two
+                info.insert("echo not seen".into(), json!({"marker": mk, "screen": pg.js(&term::screen_expr(cid)).await?}));
+            }
             let ms = pg.js(&term::lat_expr(&mk)).await?;
             lat.push(ms.as_f64().unwrap_or(5000.0));
         }
@@ -567,8 +572,8 @@ mod tests {
         let cells = seeds(10);
         assert_eq!(cells.len(), 10);
         // cols = int(10 ** 0.5 + 0.999) = 4
-        assert_eq!((cells[4]["x"].as_i64(), cells[4]["y"].as_i64()), (Some(20), Some(190)));
-        assert_eq!((cells[4]["w"].as_i64(), cells[4]["h"].as_i64()), (Some(240), Some(160)));
+        assert_eq!((cells[4]["x"].as_i64(), cells[4]["y"].as_i64()), (Some(20), Some(218)));
+        assert_eq!((cells[4]["w"].as_i64(), cells[4]["h"].as_i64()), (Some(240), Some(188)));
         assert_eq!(cells[0]["id"], "exec_bridge_load0000");
         assert_eq!((cells[3]["handler_module"].as_str(), cells[3]["shell"].as_str()), (Some("exec_bridge.tools"), Some("login")));
         assert_eq!(seeds(1)[0]["x"], 20);

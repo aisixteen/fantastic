@@ -535,17 +535,24 @@ impl Held {
         }
     }
 
-    /// Hold `paths`, some of what was held. What is left was armed before; a re-arm that
-    /// fails now, or a `root` that is no folder it may serve, leaves no watch for it.
+    /// Hold `paths`, some of what was held. What is left was armed before, so a re-arm that
+    /// fails now (the system has no watch left to give), or a `root` that is no folder it may
+    /// serve, leaves the watch that stands: whoever still holds a path goes on hearing it.
     async fn keep(&mut self, at: &At, root: Option<PathBuf>, paths: Paths) {
         if paths == self.paths {
             return;
+        }
+        if paths.is_empty() {
+            return self.put(at, paths, None);
         }
         let armed = match root {
             Some(root) => arm(at, root, &paths).await.ok().flatten(),
             None => None,
         };
-        self.put(at, paths, armed);
+        match armed {
+            Some(armed) => self.put(at, paths, Some(armed)),
+            None => self.paths = paths,
+        }
     }
 }
 
