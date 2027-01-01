@@ -58,6 +58,19 @@ function at(re, s, i) {
 export function tokens(src, lang) {
   if (lang === "plain") return src === "" ? [] : [{ k: "plain", t: src }];
   const out = [];
+  lexed(src, lang, 0, out);
+  return out;
+}
+
+/** How many characters past its end a token's rule reads at most (`<` is no comment for want of the third one after it). */
+const READS = 3;
+/** A text still being written is read again from the last token that ends this far before its end: what stands before it cannot
+ *  change any more, nor when the code block's closing marks, read as code while they came, leave it. */
+const AHEAD = READS + 5;
+
+/** Puts the tokens of `src` from place `i` on behind those in `out`. Answers the place a longer text may be read on from:
+ *  `{i, n, len}`, with `n` tokens in `out` by then, the last of them `len` long (it may have grown since). */
+function lexed(src, lang, i, out) {
   const push = (k, t) => {
     if (t === "") return;
     const last = out[out.length - 1];
@@ -68,8 +81,13 @@ export function tokens(src, lang) {
   const line = LINE[lang];
   const block = BLOCK[lang];
   const n = src.length;
-  let i = 0;
+  const stay = { i, n: out.length, len: out.length > 0 ? out[out.length - 1].t.length : 0 };
   while (i < n) {
+    if (i <= n - AHEAD) {
+      stay.i = i;
+      stay.n = out.length;
+      stay.len = out.length > 0 ? out[out.length - 1].t.length : 0;
+    }
     const c = src[i];
     // comments
     if (block !== null && src.startsWith(block[0], i)) {
@@ -137,22 +155,50 @@ export function tokens(src, lang) {
     push(/[{}()[\];,.:<>=+\-*/%!&|^~?@#]/.test(c) ? "punct" : "plain", c);
     i++;
   }
-  return out;
+  return stay;
 }
 
 const KIND = { kw: "kw", str: "str", com: "com", num: "num", type: "type", punct: "punct" };
 
+/** The node of a token, put behind what `into` holds. */
+function drawn(t, doc, into) {
+  const k = KIND[t.k];
+  if (k === undefined) return into.appendChild(doc.createTextNode(t.t));
+  const s = doc.createElement("span");
+  s.className = `tk-${k}`;
+  s.textContent = t.t;
+  return into.appendChild(s);
+}
+
 /** Highlighted source as nodes in `into`: spans of the token classes, the text exactly as given. */
 export function highlighted(src, lang, doc, into) {
-  for (const t of tokens(src, lang)) {
-    const k = KIND[t.k];
-    if (k === undefined) {
-      into.appendChild(doc.createTextNode(t.t));
-    } else {
-      const s = doc.createElement("span");
-      s.className = `tk-${k}`;
-      s.textContent = t.t;
-      into.appendChild(s);
-    }
-  }
+  for (const t of tokens(src, lang)) drawn(t, doc, into);
+}
+
+/** What an element holds of the source `highlightedOn` drew in it: `{src, lang, i, last, nodes}` — the place to read on
+ *  from, the token that ends there (`{k, t, shown}`: as far as it stays, and as it is drawn; null: none) with its node
+ *  first in `nodes`, then the nodes after it. */
+const HELD = new WeakMap();
+
+/** `highlighted`, for a source that grows: called again for the same element, it reads and draws only what may have
+ *  changed, and the nodes before that stay. What it holds in the end is what `highlighted` makes of the whole. */
+export function highlightedOn(src, lang, doc, into) {
+  if (lang === "plain") return uncoloured(src, into);
+  const had = HELD.get(into);
+  const on = had !== undefined && had.lang === lang && src.length >= had.i + READS && src.startsWith(had.src.slice(0, had.i + READS));
+  if (had !== undefined && !on) into.textContent = "";
+  const { i, last, nodes: after } = on ? had : { i: 0, last: null, nodes: [] };
+  const out = last === null ? [] : [{ k: last.k, t: last.t }];
+  const stay = lexed(src, lang, i, out);
+  for (const n of after.slice(last === null ? 0 : 1)) n.remove();
+  const nodes = out.map((t, at) => (at === 0 && last !== null ? after[0] : drawn(t, doc, into)));
+  if (last !== null && last.shown !== out[0].t) nodes[0][KIND[last.k] === undefined ? "data" : "textContent"] = out[0].t;
+  const end = stay.n > 0 ? out[stay.n - 1] : null;
+  HELD.set(into, { src, lang, i: stay.i, last: end === null ? null : { k: end.k, t: end.t.slice(0, stay.len), shown: end.t }, nodes: nodes.slice(Math.max(0, stay.n - 1)) });
+}
+
+/** The source in `into` in no colours. */
+export function uncoloured(src, into) {
+  HELD.delete(into);
+  into.textContent = src;
 }

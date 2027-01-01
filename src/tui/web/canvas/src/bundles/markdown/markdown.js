@@ -1,6 +1,6 @@
 import { norm, parentOf } from "../files/paths.js";
 import { codePaths, foundPaths } from "./found_paths.js";
-import { highlighted, langNamed } from "./highlight.js";
+import { highlightedOn, langNamed, uncoloured } from "./highlight.js";
 import { drawMath } from "./math.js";
 
 // MARKDOWN AND MATH, for the chat's messages and the previewer (#1353): a small parser to a block
@@ -377,20 +377,94 @@ function cells(l) {
 
 const alignOf = (c) => (c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : c.startsWith(":") ? "left" : "");
 
+/** What is known of a text whose blocks were read, by its blocks, for the same text once it is longer (`parseMarkdown`):
+ *  `{src, keep, at, line, fence}` — the first `keep` blocks cannot change any more, and the one after them begins at line
+ *  `line`, character `at`. `fence`, when that one is a code block still open: `{head, body, lines, at}`, its first line,
+ *  the lines of it that are whole (null: none), how many, and where the one after them begins. */
+const GROWS = new WeakMap();
+/** A line that may open a formula of its own: what it is, is only known once its end or an empty line came. */
+const OPENS_MATH = /^\s*(?:\$\$|\\\[|\\begin\{)/;
+
 /**
- * The blocks of `src`. Each keeps `src`, the lines it was read from, and `at`, the first of them
+ * The blocks of `src`. `was`: the blocks of this text as it was when it was shorter (a message being written); what cannot
+ * have changed since is taken from them and not read again. Each keeps `src`, the lines it was read from, and `at`, the first of them
  * and the first past it: `heading` {level, c}, `para` {c}, `hr`, `quote` {c}, `code` {lang, v},
  * `math` {v, display}, `list` {ordered, start, items: [{task, c, src}]}, `table` {align, head, rows: [{cells, src}]}.
  */
-export function parseMarkdown(src) {
-  return blocks(src.replace(/\r\n?/g, "\n").split("\n"), 0);
+export function parseMarkdown(src, was = []) {
+  const known = GROWS.get(was);
+  const on = known !== undefined && src.startsWith(known.src) ? known : { keep: 0, at: 0, line: 0, fence: null };
+  const { fence } = on;
+  const from = fence === null ? on.at : fence.at;
+  const lines = (fence === null ? "" : `${fence.head}\n`).concat(src.slice(from)).replace(/\r\n?/g, "\n").split("\n");
+  const base = on.line + (fence === null ? 0 : fence.lines);
+  const got = blocks(lines, 0, base, was.slice(on.keep));
+  if (fence !== null) got[0] = refilled(got[0], fence, lines, on.line, base);
+  const ast = was.slice(0, on.keep).concat(got);
+  GROWS.set(ast, settled(src, on, got, lines, base, from));
+  return ast;
 }
 
-function blocks(lines, deep) {
+/** Code block `b`, read from its first line and what came since, with the lines of it that were whole before (`fence`). */
+function refilled(b, fence, lines, line, base) {
+  if (fence.body === null) return b;
+  const n = b.at[1] - base;
+  const own = n - 1 - (n > 1 && closes(lines[n - 1], fenceOf(fence.head)) ? 1 : 0);
+  return { ...b, v: own === 0 ? fence.body : `${fence.body}\n${b.v}`, src: [fence.head, fence.body, ...lines.slice(1, n)].join("\n"), at: [line, b.at[1]] };
+}
+
+/**
+ * What a longer text may take over from this reading (`GROWS`). A block begins at a place for good once its first line is
+ * whole and nothing before it waits for more: an empty line stands before it, or no line from the last empty one on may
+ * open a formula. `got`: the blocks read from `lines` (the first of them line `base` of the text, character `from`).
+ */
+function settled(src, on, got, lines, base, from) {
+  const starts = (b) => b.at[0] - base;
+  const holds = (at) => {
+    for (let i = at; i >= 0 && (i === at || !blank(lines[i])); i--) if (OPENS_MATH.test(lines[i])) return blank(lines[at - 1]);
+    return true;
+  };
+  let k = got.length - 1;
+  // what a table begins at is known by the line under it
+  const first = (b) => starts(b) + (tableAt(lines, starts(b)) ? 1 : 0);
+  while (k > 0 && !(first(got[k]) < lines.length - 1 && holds(starts(got[k])))) k--;
+  const b = got[k];
+  // the first of them begins where this reading did, or past the empty lines there
+  const moved = b !== undefined && starts(b) > 0;
+  const at = moved ? lineAt(src, from, starts(b) - (on.fence === null ? 0 : 1)) : on.at;
+  const last = lines[lines.length - 1];
+  const f = k === got.length - 1 && b !== undefined && b.t === "code" && !src.endsWith("\r") ? fenceOf(b.src.slice(0, `${b.src}\n`.indexOf("\n"))) : null;
+  // an open one runs to the text's end, and its last line may go on
+  const open = f !== null && f.indent === 0 && b.at[1] - b.at[0] > 1 && b.at[1] - base === lines.length && !closes(last, f);
+  const whole = open ? b.v.lastIndexOf("\n") : -1;
+  return {
+    src,
+    keep: on.keep + Math.max(0, k),
+    at,
+    line: moved ? b.at[0] : on.line,
+    fence: open ? { head: b.src.slice(0, b.src.indexOf("\n")), body: whole < 0 ? null : b.v.slice(0, whole), lines: b.at[1] - b.at[0] - 2, at: src.length - last.length } : null,
+  };
+}
+
+/** Where the `n`th line after the one that begins at `i` begins. */
+function lineAt(src, i, n) {
+  const end = /\r\n?|\n/g;
+  end.lastIndex = i;
+  for (; n > 0; n--) end.exec(src);
+  return end.lastIndex;
+}
+
+/** The blocks of `lines`, the first of them line `base` of the text; `was`: these blocks as they were read before. */
+function blocks(lines, deep, base = 0, was = []) {
   const out = [];
   let i = 0;
   const push = (from, b) => {
-    out.push({ ...b, src: lines.slice(from, i).join("\n"), at: [from, i] });
+    out.push({ ...b, src: lines.slice(from, i).join("\n"), at: [base + from, base + i] });
+  };
+  // the block read at this place before, when it was of this kind
+  const old = (t) => {
+    const b = was[out.length];
+    return b !== undefined && b.t === t ? b : undefined;
   };
   if (deep > DEEP) {
     i = lines.length;
@@ -427,11 +501,11 @@ function blocks(lines, deep) {
     if (QUOTE.test(line)) {
       const q = [];
       while (i < lines.length && QUOTE.test(lines[i])) q.push(lines[i++].replace(QUOTE, ""));
-      push(from, { t: "quote", c: blocks(q, deep + 1) });
+      push(from, { t: "quote", c: blocks(q, deep + 1, 0, old("quote")?.c) });
       continue;
     }
     if (ITEM.test(line)) {
-      const r = list(lines, i, deep);
+      const r = list(lines, i, deep, old("list")?.items ?? []);
       i = r.next;
       push(from, r.block);
       continue;
@@ -444,7 +518,10 @@ function blocks(lines, deep) {
     }
     if (tableAt(lines, i)) {
       const head = cells(line);
-      const row = (l) => {
+      const had = old("table");
+      const read = had !== undefined && had.head.cells.length === head.length ? had.rows : [];
+      const row = (l, same) => {
+        if (same !== undefined && same.src === l) return same;
         const cs = cells(l).slice(0, head.length);
         while (cs.length < head.length) cs.push("");
         return { cells: cs.map(parseInline), src: l };
@@ -452,16 +529,21 @@ function blocks(lines, deep) {
       const align = cells(lines[i + 1]).map(alignOf);
       const rows = [];
       i += 2;
-      while (i < lines.length && lines[i].includes("|")) rows.push(row(lines[i++]));
+      while (i < lines.length && lines[i].includes("|")) rows.push(row(lines[i++], read[rows.length]));
       push(from, { t: "table", align, head: { ...row(line), src: lines.slice(from, from + 2).join("\n") }, rows });
       continue;
     }
     i++;
     while (i < lines.length && !blank(lines[i]) && !interrupts(lines, i)) i++;
-    push(from, { t: "para", c: parseInline(lines.slice(from, i).join("\n").trimEnd()) });
+    const text = lines.slice(from, i).join("\n");
+    const same = old("para");
+    push(from, { t: "para", c: same !== undefined && same.src === text && !asWritten(same) ? same.c : parseInline(text.trimEnd()) });
   }
   return out;
 }
+
+/** Whether paragraph `b` is its source and nothing else: so a formula still open is read too. */
+const asWritten = (b) => b.c.length === 1 && b.c[0].v === b.src;
 
 /** A line that ends the paragraph above it. */
 function interrupts(lines, i) {
@@ -526,8 +608,8 @@ function mathOf(lines, at) {
   return { closed: false, v: "", next: at + body.length };
 }
 
-/** A list starting at `at`: items at its indent; deeper lines belong to the item above. */
-function list(lines, at, deep) {
+/** A list starting at `at`: items at its indent; deeper lines belong to the item above. `was`: its items as they were read before. */
+function list(lines, at, deep, was) {
   const first = ITEM.exec(lines[at]);
   const base = first[1].length;
   const numbered = (m) => /\d/.test(m[2]);
@@ -562,7 +644,9 @@ function list(lines, at, deep) {
       body.push(l.trim()); // a lazy continuation of the item's paragraph
       i++;
     }
-    items.push({ ...(task === null ? {} : { task: task[1] !== " " }), c: blocks(body, deep + 1), src: lines.slice(from, i).join("\n") });
+    const src = lines.slice(from, i).join("\n");
+    const same = was[items.length];
+    items.push(same !== undefined && same.src === src ? same : { ...(task === null ? {} : { task: task[1] !== " " }), c: blocks(body, deep + 1, 0, same?.c), src });
     let j = i;
     while (j < lines.length && blank(lines[j])) j++;
     const next = j > i && j < lines.length ? ITEM.exec(lines[j]) : null;
@@ -580,11 +664,17 @@ const HIGHLIGHT_MAX = 50_000;
 const READ = new WeakMap();
 /** What a drawn root holds: its blocks and the node of each, in order. */
 const DRAWN = new WeakMap();
+/** The nodes drawn in an element for the parts it is made of (blocks, a list's items, a table's rows), in order. */
+const PARTS = new WeakMap();
+/** A code block's `code` in its `pre`, and a table and its body in the box they scroll in. */
+const CODE = new WeakMap();
+const TABLE = new WeakMap();
 
 /**
  * Draw `ast` into `root` (a new `div.md` when absent) and return it. Drawn again into the same
- * root, the blocks at its start that did not change keep their nodes: a message being written
- * redraws its last block only. `hooks`, each optional:
+ * root, what did not change at its start keeps its nodes, and the first block that did is drawn on
+ * from there where it can be: the items a list had, a quote's blocks, a table's rows, a code block's
+ * tokens. A message being written draws its last words only. `hooks`, each optional:
  *
  *   dir     the folder a relative path is taken from
  *   open    called with the project path of a link to a file; absent: such a link is its text
@@ -595,22 +685,17 @@ const DRAWN = new WeakMap();
  *           `unread`, so a copy gives the text as it was written. Absent: no path is looked for
  */
 export function renderMarkdown(ast, doc, hooks, root = doc.createElement("div")) {
-  let had = DRAWN.get(root);
-  if (had === undefined) {
-    root.className = "md";
-    had = { ast: [], nodes: [] };
-  }
-  let keep = 0;
-  while (keep < ast.length && keep < had.ast.length && ast[keep].t === had.ast[keep].t && ast[keep].src === had.ast[keep].src) keep++;
-  for (const n of had.nodes.slice(keep)) n.remove();
-  const nodes = had.nodes.slice(0, keep);
-  const draw = drawer(doc, hooks);
-  for (const b of ast.slice(keep)) nodes.push(draw(b, root));
+  const had = DRAWN.get(root);
+  if (had === undefined) root.className = "md";
+  const nodes = drawer(doc, hooks)(root, had === undefined ? [] : had.ast, ast);
   DRAWN.set(root, { ast, nodes });
   return root;
 }
 
-/** Draws one block into a parent and returns its node. */
+/** Whether `b` is drawn as `a` is. */
+const same = (a, b) => a === b || (a.t === b.t && a.src === b.src && (a.t !== "para" || (a.c.length === b.c.length && a.c[0]?.v === b.c[0]?.v)));
+
+/** Draws blocks into an element, over the ones it was drawn from, and returns their nodes: `(parent, was, now)`. */
 function drawer(doc, hooks) {
   const el = (tag, parent, cls) => {
     const e = doc.createElement(tag);
@@ -727,6 +812,72 @@ function drawer(doc, hooks) {
       }
     }
   };
+  // `parent`, drawn from the parts `was`, holds `now`: the first ones that are the same stay, `grow` may take the next one
+  // on as it stands (false: it cannot), and the rest is drawn
+  const again = (parent, was, now, { same, grow, draw }) => {
+    const nodes = PARTS.get(parent) ?? [];
+    let k = 0;
+    while (k < now.length && k < was.length && same(was[k], now[k])) k++;
+    if (k < now.length && k < was.length && grow(nodes[k], was[k], now[k])) k++;
+    for (const n of nodes.splice(k)) n.remove();
+    for (const x of now.slice(k)) nodes.push(draw(x, parent));
+    PARTS.set(parent, nodes);
+    return nodes;
+  };
+  const inBlocks = { same, grow: (n, a, b) => a.t === b.t && grown(n, a, b), draw: (b, parent) => block(b, parent) };
+  const inList = {
+    same: (a, b) => a.src === b.src,
+    grow: (li, a, b) => {
+      if (a.task !== b.task) return false;
+      again(read(li, b.src, "\n"), a.c, b.c, inBlocks);
+      return true;
+    },
+    draw: (item, l) => {
+      const li = read(el("li", l), item.src, "\n");
+      if (item.task !== undefined) {
+        li.className = "md-task";
+        const box = el("input", li);
+        box.type = "checkbox";
+        box.checked = item.task;
+        box.disabled = true;
+      }
+      again(li, [], item.c, inBlocks);
+      return li;
+    },
+  };
+  const inTable = (align) => ({ same: (a, b) => a.src === b.src, grow: () => false, draw: (r, body) => row(r, "td", align, body) });
+  const rowsOf = (b) => b.rows.map((r) => r.src).join("\n");
+  // node `n` of block `a` as block `b` of the same kind; false: it is to be drawn anew
+  const grown = (n, a, b) => {
+    switch (b.t) {
+      case "code":
+        // the paths found in a code block stand beside its text
+        if (a.lang !== b.lang || hooks.path !== undefined) return false;
+        coloured(b, CODE.get(n));
+        read(n, b.src);
+        return true;
+      case "quote":
+        again(read(n, b.src, "\n"), a.c, b.c, inBlocks);
+        return true;
+      case "list":
+        if (a.ordered !== b.ordered || a.start !== b.start) return false;
+        again(read(n, b.src, "\n"), a.items, b.items, inList);
+        return true;
+      case "table": {
+        if (a.head.src !== b.head.src) return false;
+        const { table, body } = TABLE.get(n);
+        read(n, b.src, "\n");
+        read(table, b.src, "\n");
+        again(read(body, rowsOf(b), "\n"), a.rows, b.rows, inTable(b.align));
+        return true;
+      }
+    }
+    return false;
+  };
+  const coloured = (b, code) => {
+    if (b.v.length > HIGHLIGHT_MAX) uncoloured(b.v, code);
+    else highlightedOn(b.v, langNamed(b.lang), doc, code);
+  };
   const row = (r, tag, align, parent) => {
     const tr = read(el("tr", parent), r.src, " | ");
     r.cells.forEach((c, k) => {
@@ -734,6 +885,7 @@ function drawer(doc, hooks) {
       if (align[k]) e.dataset["align"] = align[k];
       inline(c, e);
     });
+    return tr;
   };
   const block = (b, parent) => {
     switch (b.t) {
@@ -753,9 +905,8 @@ function drawer(doc, hooks) {
         const pre = read(el("pre", parent), b.src);
         const code = el("code", pre);
         if (b.lang !== "") code.dataset["lang"] = b.lang;
-        const lang = langNamed(b.lang);
-        if (lang === "plain" || b.v.length > HIGHLIGHT_MAX) code.textContent = b.v;
-        else highlighted(b.v, lang, doc, code);
+        CODE.set(pre, code);
+        coloured(b, code);
         if (hooks.path !== undefined) {
           const found = foundPaths(b.v);
           if (found.length > 0) hooks.path(pre, found);
@@ -766,23 +917,13 @@ function drawer(doc, hooks) {
         return math(b, parent);
       case "quote": {
         const q = read(el("blockquote", parent), b.src, "\n");
-        for (const x of b.c) block(x, q);
+        again(q, [], b.c, inBlocks);
         return q;
       }
       case "list": {
         const l = read(el(b.ordered ? "ol" : "ul", parent), b.src, "\n");
         if (b.ordered && b.start !== 1) l.start = b.start;
-        for (const item of b.items) {
-          const li = read(el("li", l), item.src, "\n");
-          if (item.task !== undefined) {
-            li.className = "md-task";
-            const box = el("input", li);
-            box.type = "checkbox";
-            box.checked = item.task;
-            box.disabled = true;
-          }
-          for (const x of item.c) block(x, li);
-        }
+        again(l, [], b.items, inList);
         return l;
       }
       case "table": {
@@ -790,13 +931,14 @@ function drawer(doc, hooks) {
         const box = read(el("div", parent, "md-scroll"), b.src, "\n");
         const t = read(el("table", box), b.src, "\n");
         row(b.head, "th", b.align, el("thead", t));
-        const body = read(el("tbody", t), b.rows.map((r) => r.src).join("\n"), "\n");
-        for (const r of b.rows) row(r, "td", b.align, body);
+        const body = read(el("tbody", t), rowsOf(b), "\n");
+        again(body, [], b.rows, inTable(b.align));
+        TABLE.set(box, { table: t, body });
         return box;
       }
     }
   };
-  return block;
+  return (parent, was, now) => again(parent, was, now, inBlocks);
 }
 
 // ─── a copy of what is drawn ─────────────────────────────────────────────

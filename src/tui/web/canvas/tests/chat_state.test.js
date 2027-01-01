@@ -443,3 +443,30 @@ test("a row that moved is drawn from where it was; not where that would make the
   assert.equal(api.cmMoved(0, 0, 900, 0, 400), 0);
   assert.equal(api.cmMoved(0, 100, 100, 0, 400), 0);
 });
+
+test("sentOrder: rows stand as the kernel sends them: an answer after what its request read, then what came meanwhile (#1520)", () => {
+  const u = (id, kind = "user") => ({ id, role: "user", kind }), a = (id, parent, kind = "assistant") => ({ id, role: "assistant", kind, parent });
+  const order = (...rows) => api.sentOrder(rows).map((r) => r.id);
+  assert.deepEqual(order(u(1), u(2), u(3), a(4, 3)), [1, 2, 3, 4]);
+  assert.deepEqual(order(u(1), u(2), a(3, 1)), [1, 3, 2]);
+  assert.deepEqual(order(u(1), u(2), u(3, "recall"), a(4, 1)), [1, 3, 4, 2], "what the answer itself put there stays with it");
+  assert.deepEqual(order(u(1), u(2, "reply"), u(3, "late"), a(4, 1), u(5)), [1, 4, 2, 3, 5]);
+});
+
+test("cmJoined: the held rows and the new ones, or null where what is held may be wrong (#1520)", () => {
+  const u = (id, kind = "user") => ({ id, role: "user", kind });
+  const held = { rows: [u(3), u(4)], total: 4 };
+  const join = (rows, total, more = {}, keep = 300) => api.cmJoined(held, { rows, total, next: null, ...more }, keep);
+  assert.equal(join([], 4), held, "nothing came");
+  assert.deepEqual(join([u(5)], 5), { rows: [u(3), u(4), u(5)], total: 5 });
+  assert.deepEqual(join([u(5)], 5, {}, 2), { rows: [u(4), u(5)], total: 5 }, "the newest it keeps");
+  assert.equal(join([u(5)], 6), null, "a row was missed");
+  assert.equal(join([], 2), null, "another store");
+  assert.equal(join([u(5)], 5, { next: 5 }), null, "more to read");
+  assert.equal(join([u(5, "fold")], 5), null);
+  assert.equal(join([u(5, "clear")], 5), null);
+  assert.equal(join([{ role: "user" }], 5), null, "no id");
+  assert.equal(join([{ id: 5, role: "assistant", kind: "assistant", parent: 1 }], 5), null, "its place is above the rows held");
+  assert.equal(api.cmJoined(held, null, 300), null, "the read failed");
+  assert.equal(api.cmJoined(null, { rows: [], total: 0 }, 300), null);
+});
