@@ -43,7 +43,7 @@ class El extends Node_ {
   value = "";
   placeholder = "";
   dataset = {};
-  style = {};
+  style = { setProperty(k, v) { this[k] = v; } };
   attrs = {};
   scrollTop = 0;
   scrollHeight = 0;
@@ -1817,7 +1817,7 @@ test("a retry says what it repeats and its count, until the next attempt writes"
     say("streaming");
     say("retrying", { attempt: 1, of: 2, error: "line 1", kind: "call" });
     assert.equal(row.textContent, "malformed, retry 1 of 2", client_id);
-    assert.equal(badge.dataset["state"], "working");
+    assert.deepEqual([badge.dataset["state"], badge.hidden, badge.textContent], ["working", false, ""], "at work: the border of its picture (#1523)");
     say("streaming");
     assert.equal(row.textContent, "writing…");
     say("retrying", { attempt: 2, of: 5, error: "the link broke" });
@@ -1825,6 +1825,7 @@ test("a retry says what it repeats and its count, until the next attempt writes"
     say("done", { reason: "ok" });
     while (pg.t.fire() > 0) await drain();
     assert.equal(row.hidden, true);
+    assert.deepEqual([badge.dataset["state"], badge.hidden], ["done", true], "done: no sign (#1523)");
   }
   v.unmount();
 });

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { view } from "@fantastic/client/vm.js";
+import { FACE_CSS, badgeOf, ringAt, ringCss, sublineOf } from "@fantastic/client/face.js";
 import * as api from "../../../bundles/fantastic-agents/src/agents_renderer.js";
 import { fakeClock } from "./testkit.js";
 
@@ -106,16 +107,15 @@ test("a status_changed with the phase the agent already has repaints nothing", a
   unmount();
 });
 
-test("animDelay: a negative delay from the shared clock, the same for every row built at that moment", () => {
-  assert.equal(api.animDelay(1100 * 7 + 300, 1100), "-300ms");
-  assert.equal(api.animDelay(1600 * 3 + 400, 1600), "-400ms");
-  // one clock: a row rebuilt a moment later is that much further on
-  assert.equal(api.animDelay(10250, 1100), "-350ms");
+test("the border that runs: a negative delay from the shared clock, the same for every picture drawn at that moment", () => {
+  assert.equal(ringAt(1600 * 3 + 400), "-400ms");
+  // one clock: a picture drawn a moment later is that much further on
+  assert.equal(ringAt(1600 * 3 + 650), "-650ms");
 });
 
 test("a rebuilt row keeps its animation: --sd from the shared clock, on a working chat's tile only", async () => {
   const { tree, hear, unmount, clock } = await mounted(123456);
-  const want = (now) => [["--sd", api.animDelay(now, 1100)]];
+  const want = (now) => [["--sd", ringAt(now)]];
   assert.deepEqual(glyphOf(tree, "chat_a").props, want(123456), "the working chat's tile");
   assert.deepEqual(glyphOf(tree, "chat_b").props, [], "a chat at rest has no delay");
   assert.deepEqual(glyphOf(tree, "notes").props, [], "a tool has no delay");
@@ -129,8 +129,31 @@ test("a rebuilt row keeps its animation: --sd from the shared clock, on a workin
   unmount();
 });
 
-test("the style reads the delay on the spinner", () => {
-  assert.match(src, /\.badge\.active\{[^}]*animation:spin 1100ms linear infinite;animation-delay:var\(--sd,0ms\)\}/);
+// AT WORK THE BORDER OF THE PICTURE RUNS (#1523): in the list, in a cell's head and in the chat's own head
+test("at work: a line around the picture with no size of its own, a light that only turns in it, by the page's clock; still for less motion", () => {
+  const css = ringCss(".x").replace(/\s+/g, " ");
+  const [, line] = /\.x \{([^}]*)\}/.exec(css), [, light] = /\.x::before \{([^}]*)\}/.exec(css);
+  assert.match(line, /inset: calc\(-1 \* var\(--off\)\);.*width: auto; height: auto;.*overflow: hidden; pointer-events: none;.*border-radius: calc\(var\(--corner, var\(--fc-radius-card\)\) \+ var\(--off\)\).*mask: .*content-box exclude/);
+  assert.match(light, /animation: ring-round 1600ms linear infinite; animation-delay: var\(--sd, 0ms\)/);
+  assert.match(css, /@keyframes ring-round \{ to \{ transform: rotate\(1turn\); \} \}/, "nothing but a transform moves");
+  assert.match(css, /prefers-reduced-motion: reduce\) \{ \.x \{ background: [^}]*\} \.x::before \{ display: none; \} \}/);
+  const chat = readFileSync(new URL("../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js", import.meta.url), "utf8");
+  assert.ok(src.includes('ringCss(".badge.active")') && chat.includes('ringCss(".badge[data-state=working]")') && FACE_CSS.includes(".bdg.working::before"));
+});
+
+test("a chat that is done has no sign on its picture, in the list and in a cell's head; its word stays", async () => {
+  const { tree, hear, unmount } = await mounted(1000);
+  hear({ type: "status_changed", agent: "chat_a", phase: "thinking" });
+  assert.deepEqual(glyphOf(tree, "chat_a").children.slice(1).map((b) => b.className), ["badge active"]);
+  hear({ type: "status_changed", agent: "chat_a", phase: "done" });
+  assert.equal(glyphOf(tree, "chat_a").children.length, 1, "the picture alone");
+  hear({ type: "status_changed", agent: "chat_a", phase: "failed" });
+  assert.deepEqual(glyphOf(tree, "chat_a").children.slice(1).map((b) => b.className), ["badge failed"]);
+  unmount();
+  assert.deepEqual(badgeOf("done"), { cls: "", sign: "" });
+  assert.deepEqual(badgeOf("working"), { cls: "bdg working", sign: "" });
+  assert.equal(sublineOf("ai_chat.tools", { state: "done", label: "" }), "Done");
+  assert.deepEqual([api.stateOf("done", false).label, api.stateOf("done", false).glyph], ["done", ""]);
 });
 
 // WHAT MOVES IN A REBUILT LIST: the rows are made anew at each change; only what differs from the last drawing moves
@@ -159,17 +182,19 @@ test("the first rows are just there; a rebuild moves none of them; a row that ca
   unmount();
 });
 
-test("a badge pops when its state changes, and only that one; a working chat's spins instead", async () => {
+test("a sign pops when its state changes, and only that one; a chat at work has its border, a done one nothing", async () => {
   const { tree, hear, unmount, clock } = await mounted(1000);
   await settled();
   const phase = (agent, p) => hear({ type: "status_changed", agent, phase: p });
   phase("chat_b", "thinking");
-  assert.deepEqual(moving(tree), [], "it works: it spins");
+  assert.deepEqual(moving(tree), [], "it works: its border runs");
   phase("chat_a", "done");
+  assert.deepEqual(moving(tree), [], "done has no sign");
+  phase("chat_a", "failed");
   assert.deepEqual(moving(tree), ["chat_a: m-pop"]);
   clock.tick(1000);
   phase("chat_b", "failed");
-  assert.deepEqual(moving(tree), ["chat_b: m-pop"], "the one that was done before does not pop again");
+  assert.deepEqual(moving(tree), ["chat_b: m-pop"], "the one that failed before does not pop again");
   unmount();
 });
 

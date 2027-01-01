@@ -1,6 +1,6 @@
 import { ViewModel, batch, computed, signal, untracked, view } from "@fantastic/client/vm.js";
 import { stand } from "@fantastic/robot/stand.js";
-import { FACE_CSS, faceOf, icon, iconSvg, kindOf } from "@fantastic/client/face.js";
+import { FACE_CSS, faceOf, icon, iconSvg, kindOf, ringAt, ringCss } from "@fantastic/client/face.js";
 import { faceBox } from "@fantastic/client/face_view.js";
 
 // THE AGENT LIST'S RENDERER (`agents.tools`): the agent tree with each chat's state, what waits for
@@ -85,9 +85,8 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .badge{position:absolute;right:-5px;bottom:-4px;display:none;place-items:center;box-sizing:border-box;width:17px;height:17px;border-radius:50%;font:750 11px/1 var(--fc-font-family-sans);box-shadow:0 0 0 2.5px var(--fc-color-surface-cell)}
 .badge.ask{display:grid;background:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on)}
 .badge.failed{display:grid;background:var(--fc-color-status-error);color:var(--fc-color-accent-on)}
-.badge.done{display:grid;background:var(--fc-color-status-ok);color:var(--fc-color-status-ok-on)}
 .badge.paused{display:grid;background:var(--fc-color-text-subtle);color:var(--fc-color-accent-on)}
-.badge.active{display:grid;border:2px solid var(--fc-color-status-info);border-top-color:transparent;background:var(--fc-color-surface-cell);animation:spin 1100ms linear infinite;animation-delay:var(--sd,0ms)}
+${ringCss(".badge.active")}
 .gl>svg{display:block;width:100%;height:100%}
 .gl.paused>.face{filter:grayscale(1) opacity(.6)}
 /* the project's files */
@@ -120,7 +119,6 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .sw.moved i{transition:background-color 160ms var(--fc-easing-standard)}
 .sw.moved i::after{transition:transform 160ms var(--fc-easing-standard),background-color 160ms var(--fc-easing-standard)}
 .fold.moved svg{transition:transform 160ms var(--fc-easing-standard)}
-@keyframes spin{to{transform:rotate(360deg)}}
 /* a row slides from the side, never up or down: the scroll place is read from the rows' tops (rebuilt) */
 .m-in{animation:m-in ${MOVES["m-in"]}ms var(--fc-easing-standard);animation-delay:var(--m-in,0ms)}
 .m-pop .badge{animation:m-pop ${MOVES["m-pop"]}ms var(--fc-easing-standard);animation-delay:var(--m-pop,0ms)}
@@ -177,13 +175,13 @@ export function chatSet(reply) {
   return out;
 }
 // the state of a chat: what it asks > its last phase as its agent list
-// published it (none: at rest). A running pass is Working (the spinner) with its word; a
-// pass's end keeps its badge until the next one.
+// published it (none: at rest). A running pass is Working (the border of its picture runs) with its
+// word; a pass's end keeps its word until the next one, a failed one its badge too.
 // `waiting`: the model stopped and a reply to one of its calls is still out, so it is not done
 var WORKING = { thinking: "thinking", streaming: "writing", retrying: "retrying", waiting: "waiting" };
 var ENDED = {
   failed: { kind: "failed", label: "failed", glyph: "\u00d7" },
-  done: { kind: "done", label: "done", glyph: "\u2713" },
+  done: { kind: "done", label: "done", glyph: "" },
   paused: { kind: "paused", label: "paused", glyph: "II" }
 };
 export function stateOf(phase, asks) {
@@ -439,9 +437,6 @@ export function withPhase(phases, agent, phase) {
 export function sameStatus(phases, agent, phase) {
   return phase === "idle" ? !(phases && Object.prototype.hasOwnProperty.call(phases, agent)) : !!phases && phases[agent] === phase;
 }
-// ONE CLOCK for the animations: a negative delay puts a row built at `now` where every running
-// spin (period ms) is, so a rebuilt row carries on instead of restarting from 0
-export function animDelay(now, period) { return "-" + (now % period) + "ms"; }
 // the chats' lines after `line_summary_changed {agent, text, ts}`: each chat keeps its latest
 export function withLine(lines, agent, text, ts) {
   var out = {};
@@ -1048,7 +1043,7 @@ export function rebuilt(box, build) {
 // drawing, and only what differs from it moves: a row that was not there comes in, a badge whose state changed
 // pops, a twisty that was turned turns. Nothing moves in a list's first drawing, in what a filter leaves, or while
 // the view reads what was there before it (`vm.still`). A motion under way when the list is rebuilt goes on from
-// where it was, as the spins do.
+// where it was, as the borders do.
 var drawings = new WeakMap();
 export function motions(host, vm) {
   var last = drawings.get(host), now = vm.clock.now(), filter = vm.filter.value, still = !last || vm.still;
@@ -1069,8 +1064,8 @@ export function motions(host, vm) {
     } else if (!still && last.filter === filter) r.came = now;
     rows.set(key, r);
     play(w, "m-in", r.came);
-    // a working chat's badge spins (`active`)
-    if (m.state !== "active") play(w, "m-pop", r.popped);
+    // a sign pops; a chat at work has its border, one that is done has nothing
+    if (m.state !== "active" && m.state !== "done") play(w, "m-pop", r.popped);
     if (m.open !== undefined) play(w, m.open ? "m-turn" : "m-shut", r.turned);
   };
 }
@@ -1147,9 +1142,9 @@ function agentRow(host, vm, row, moves) {
   var g = glyph("", state ? state.kind : "");
   g.appendChild(rowFace(host, vm, row, filesId !== "" && row.id === filesId));
   g.dataset.part = "row-face";
-  // ONE CLOCK for the animations: a rebuilt row carries on where every running spin is
-  if (state && state.kind === "active") g.style.setProperty("--sd", animDelay(vm.clock.now(), 1100));
-  if (state) { var bd = el("span", "badge " + state.kind, state.glyph); bd.dataset.part = "row-badge"; g.appendChild(bd); }
+  // ONE CLOCK for the borders that run: a rebuilt row's goes on where the others are
+  if (state && state.kind === "active") g.style.setProperty("--sd", ringAt(vm.clock.now()));
+  if (state && state.kind !== "done") { var bd = el("span", "badge " + state.kind, state.glyph); bd.dataset.part = "row-badge"; g.appendChild(bd); }
   b.appendChild(g);
   var two = el("span", "two"), line = el("span", "line");
   line.appendChild(el("span", "name" + (row.chat ? "" : " tool"), row.name));

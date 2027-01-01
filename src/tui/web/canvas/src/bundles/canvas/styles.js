@@ -148,8 +148,8 @@ export const CANVAS_CSS = `
   .far-card b, .far-card small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .far-card b { font-weight: 680; }
   .far-card small { font-size: 0.8em; color: ${tok("color.text.muted")}; }
-  .far-card .bdg { width: 1.45em; height: 1.45em; font-size: 0.8em; }
-  .far-card .bdg.working::before { width: 1.05em; height: 1.05em; border-width: 0.16em; }
+  .far-card .bdg:not(.working) { width: 1.45em; height: 1.45em; font-size: 0.8em; }
+  .far-card .bdg.working { --off: 0.24em; --corner: ${tok("radius.bezel")}; padding: 0.11em; }
   #canvas.far .far-card { display: grid; }
   #canvas.far .agent-frame > .frame-head, #canvas.far .agent-frame > .frame-body { visibility: hidden; }
   #canvas.far .agent-frame > .resize-handle { display: none; }

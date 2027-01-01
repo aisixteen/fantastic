@@ -523,8 +523,9 @@ async fn goes_on(
                 .map(|j| j["job_id"].clone()),
         )
     };
-    let says = |text: &'static str| async move {
-        let rows = chat.rows().await?;
+    let drawn = &chat;
+    let says = move |text: &'static str| async move {
+        let rows = drawn.rows().await?;
         Ok(rows["agent"].as_array().is_some_and(|a| {
             a.iter()
                 .any(|m| m.as_str().is_some_and(|m| m.contains(text)))

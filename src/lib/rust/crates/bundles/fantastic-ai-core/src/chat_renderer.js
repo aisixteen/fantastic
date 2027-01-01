@@ -1,6 +1,7 @@
 import { ViewModel, batch, computed, effect, signal, untracked } from "@fantastic/client/vm.js";
 import { parseMarkdown, renderMarkdown, selectedSource, unread } from "@fantastic/markdown/markdown.js";
 import { markdownCss } from "@fantastic/markdown/styles.js";
+import { ringAt, ringCss } from "@fantastic/client/face.js";
 import { MOODS, moodOf } from "@fantastic/robot/moods.js";
 import { mountRobot } from "@fantastic/robot/robot.js";
 import { stand } from "@fantastic/robot/stand.js";
@@ -31,13 +32,12 @@ var STYLE = `
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--fc-color-accent-base);outline-offset:2px}
 .head{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:14px var(--pad);border-bottom:1px solid var(--fc-color-line-button)}
-.avatar{position:relative;flex:none;width:44px;height:44px;border-radius:var(--fc-radius-panel);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);display:flex;align-items:center;justify-content:center}
+.avatar{--corner:var(--fc-radius-panel);position:relative;flex:none;width:44px;height:44px;border-radius:var(--fc-radius-panel);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);display:flex;align-items:center;justify-content:center}
 .badge{position:absolute;right:-5px;bottom:-5px;width:18px;height:18px;border-radius:var(--fc-radius-pill);box-shadow:0 0 0 2px var(--fc-color-surface-raised);background:var(--fc-color-text-subtle);color:var(--fc-color-accent-on);font:700 11px/18px var(--fc-font-family-sans);text-align:center}
 .badge[hidden]{display:none}
 .badge[data-state=asks]{background:var(--fc-color-status-warn)}
 .badge[data-state=failed]{background:var(--fc-color-status-error)}
-.badge[data-state=done]{background:var(--fc-color-status-ok)}
-.badge[data-state=working]{background:transparent;border:2px solid var(--fc-color-line-strong);border-top-color:var(--fc-color-accent-base);animation:spin 900ms linear infinite}
+${ringCss(".badge[data-state=working]")}
 .titles{flex:1 1 160px;min-width:0;display:flex;flex-direction:column;gap:3px}
 .titles .line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .head .name{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
@@ -201,7 +201,6 @@ details.report .n{color:var(--fc-color-status-warn)}
 .field .send:hover{background:var(--fc-color-accent-deep-hover)}
 :host([data-host-head]) .dialog{padding-top:4px}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
-@keyframes spin{to{transform:rotate(360deg)}}
 /* MOTION: a class and its keyframes share a name (MOTIONS). An offset downward stays under the dialog's 18px of
    bottom padding: past it the conversation would grow for a moment */
 .m-in{animation:m-in var(--m-mid) var(--fc-easing-standard)}
@@ -235,7 +234,7 @@ details.report .n{color:var(--fc-color-status-warn)}
 .view{--pad:14px}
 .head{flex-wrap:nowrap;gap:12px;padding:10px 12px 10px 16px}
 .avatar{width:38px;height:38px}
-.badge{width:16px;height:16px;line-height:16px;right:-4px;bottom:-4px}
+.badge:not([data-state=working]){width:16px;height:16px;line-height:16px;right:-4px;bottom:-4px}
 .titles{flex:1 1 0;gap:0}
 .titles .line{flex-direction:column;align-items:flex-start;gap:0}
 .head .name{font-size:16px;line-height:1.3;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -855,7 +854,7 @@ export function headOf(m, nowMs, st) {
   var label = line !== "" ? line : state === "asks" ? "asks you" + (age ? " · " + age : "") : state === "working" ? phaseWord(m.phase) : state === "failed" ? "failed · " + m.reason : "";
   return {
     state: state,
-    glyph: { asks: "?", failed: "×", done: "✓" }[state] || "",
+    glyph: { asks: "?", failed: "×" }[state] || "",
     label: label,
     phase: m.phase,
     reason: m.phase === "idle" ? m.reason : "",
@@ -2684,9 +2683,11 @@ export function render(root, vm) {
       const h = vm.head.value;
       const badge = $("badge"), pill = $("state"), cost = $("cost");
       if (badge.dataset.state !== h.state && h.glyph) play(badge, "m-pop");
+      if (badge.dataset.state !== h.state) badge.style.setProperty("--sd", ringAt(vm.clock.now()));
       badge.dataset.state = h.state;
       badge.textContent = h.glyph;
-      badge.hidden = h.state === "idle";
+      // at work the border of the robot's picture runs; at rest and done it has no sign
+      badge.hidden = h.state === "idle" || h.state === "done";
       pill.dataset.state = h.state;
       pill.dataset.phase = h.phase;
       pill.dataset.reason = h.reason;

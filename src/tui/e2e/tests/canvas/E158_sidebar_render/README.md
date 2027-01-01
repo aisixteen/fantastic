@@ -71,9 +71,9 @@ do not depend on the page's width.
    - at rest: no badge, no word;
    - the group's fold twisty (8a2, #923): the canvas heads the two chats' group in the compact
      list; a press folds it (the chats' rows leave), a second press unfolds it (they come back);
-   - Working: `thinking` (the stub holds its answer; a second message meanwhile keeps it
+   - Working: a line around the whole picture with a light that runs in it, no circle beside it (#1523): `thinking` (the stub holds its answer; a second message meanwhile keeps it
      Working and is read by the next pass), `writing` (the answer's first line, then a hold), `retrying` (a stream that dies);
-   - Done: a call that completed: ✓ on ok, kept after the call;
+   - Done: a call that completed: no sign on the picture (#1523), its word kept after the call;
    - Failed: the retried stream dies again: × on error, kept (#795: nothing re-runs it);
    - an empty answer (no text, no call) fails its pass at once, nothing asked again (#1359):
      Working, then Failed, read from the row's drawn states (a MutationObserver);
