@@ -1142,7 +1142,7 @@ fn relay_args(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<RelayArgs, Str
 fn transport_error_text(e: &TransportError) -> String {
     match e {
         TransportError::ConnectionClosed(m) | TransportError::Other(m) => m.clone(),
-        TransportError::Dropped => REFUSALS.text("transport_closed").to_string(),
+        TransportError::Dropped | TransportError::PartnerAbsent => e.to_string(),
     }
 }
 
@@ -1749,7 +1749,12 @@ async fn read_loop(
                 fail_pending(&kernel, &state, REFUSALS.text("transport_closed"));
                 continue;
             }
-            Err(TransportError::ConnectionClosed(_)) => break,
+            // The relay's word that the other kernel is not there: a call to it ends now,
+            // not at its deadline.
+            Err(e @ TransportError::PartnerAbsent) => {
+                fail_pending(&kernel, &state, &e.to_string());
+                continue;
+            }
             Err(_) => break,
         };
         // Normalize text/binary into (envelope, body). For a binary frame the

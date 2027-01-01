@@ -55,6 +55,9 @@ pub enum TransportError {
     /// The socket dropped and the transport dials again by itself (a relay leg): the
     /// link is not over, but the answers to what went out on that socket may be lost.
     Dropped,
+    /// The other kernel is not connected to the relay, or has just left it: the link to the
+    /// relay stands, and what went out to that kernel gets no answer.
+    PartnerAbsent,
     /// Serialization / network error that isn't a clean close.
     /// Treated equivalently — the bridge can't distinguish, and
     /// the caller's reply is already lost either way.
@@ -66,6 +69,7 @@ impl fmt::Display for TransportError {
         match self {
             Self::ConnectionClosed(m) => write!(f, "ConnectionClosed: {m}"),
             Self::Dropped => write!(f, "{}", crate::REFUSALS.text("transport_closed")),
+            Self::PartnerAbsent => write!(f, "{}", crate::REFUSALS.text("partner_absent")),
             Self::Other(m) => write!(
                 f,
                 "{}",

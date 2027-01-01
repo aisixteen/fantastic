@@ -1373,10 +1373,13 @@ dependencies = [
  "fantastic-kernel",
  "flate2",
  "httparse",
+ "ring",
  "schemars 0.8.22",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-rustls",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -1413,6 +1416,7 @@ dependencies = [
  "base64 0.22.1",
  "fantastic-ai",
  "fantastic-credential-store",
+ "fantastic-io-bridge",
  "fantastic-kernel",
  "futures-util",
  "lettre",
@@ -1422,8 +1426,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "tokio-rustls",
- "webpki-roots",
 ]
 
 [[package]]

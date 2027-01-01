@@ -199,10 +199,7 @@ async fn drive(
                 .is_some_and(|l| l.ends_with(": idle")),
     );
     // the chat's own view: what stands beside its field, and its own head, which the window's stands for
-    let within = chat
-        .part("text")?
-        .eval("(e) => [...e.getRootNode().querySelectorAll('canvas')].filter((c) => c.getBoundingClientRect().width > 0).length")
-        .await?;
+    let within = chat.part("text")?.robots_in_its_view().await?;
     r.set(
         "E370: j) the chat's own part of the window shows none: nothing stands by the composer",
         within == 0,

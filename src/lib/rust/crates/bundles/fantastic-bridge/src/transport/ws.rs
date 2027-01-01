@@ -45,7 +45,14 @@ use tokio_tungstenite::tungstenite::stream::Mode;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
-type WsStream = WebSocketStream<DeflateStream<Heard<TcpStream>>>;
+/// What a leg's bytes travel on: a TCP connection, or TLS over one (`wss://`).
+pub(super) trait Line: AsyncRead + AsyncWrite + Unpin + Send + Sync {}
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync> Line for S {}
+
+/// The dialled socket, noting its arrivals.
+pub(super) type Dialled = Heard<Box<dyn Line>>;
+
+type WsStream = WebSocketStream<DeflateStream<Dialled>>;
 
 /// THE SILENCE LIMIT of a dialled link: with no byte from the far side for this long,
 /// the link counts as lost, as if the socket had dropped. The far side (`web_ws`) pings
@@ -103,13 +110,13 @@ impl<S> Heard<S> {
 }
 
 /// The TCP half of tokio-tungstenite's `connect_async`, the socket noting its arrivals:
-/// the host, the port, the connect and the refusal of `wss://` (no TLS is built in) fail
-/// with the same errors.
+/// the host, the port and the connect fail with the same errors. `wss://` is TLS, done
+/// before anything of the request is sent.
 #[allow(clippy::result_large_err)] // tungstenite's own error, as `connect_async` returns it
 pub(super) async fn dial_heard(
     request: &tokio_tungstenite::tungstenite::handshake::client::Request,
     last: Arc<LastHeard>,
-) -> Result<Heard<TcpStream>, WsError> {
+) -> Result<Dialled, WsError> {
     let domain = request
         .uri()
         .host()
@@ -124,12 +131,18 @@ pub(super) async fn dial_heard(
             _ => None,
         })
         .ok_or(WsError::Url(UrlError::UnsupportedUrlScheme))?;
-    let inner = TcpStream::connect(format!("{domain}:{port}"))
+    let mode = tokio_tungstenite::tungstenite::client::uri_mode(request.uri())?;
+    let tcp = TcpStream::connect(format!("{domain}:{port}"))
         .await
         .map_err(WsError::Io)?;
-    if let Mode::Tls = tokio_tungstenite::tungstenite::client::uri_mode(request.uri())? {
-        return Err(WsError::Url(UrlError::TlsFeatureNotEnabled));
-    }
+    let inner: Box<dyn Line> = match mode {
+        Mode::Plain => Box::new(tcp),
+        Mode::Tls => Box::new(
+            fantastic_io_bridge::tls::connect(&domain, tcp)
+                .await
+                .map_err(WsError::Io)?,
+        ),
+    };
     Ok(Heard { inner, last })
 }
 

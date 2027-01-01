@@ -70,6 +70,9 @@ remote error: {err}
 @@ transport_closed
 bridge transport closed
 
+@@ partner_absent
+the other kernel is not connected to the relay
+
 @@ memory_needs_injection
 bridge: memory transport requires test injection
 

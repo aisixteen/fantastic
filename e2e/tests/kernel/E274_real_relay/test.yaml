@@ -1,8 +1,8 @@
 # WHAT to measure and HOW LONG to allow. NO MODEL: two packaged kernels with a relay_connector
-# each, wired through the REAL relay kernel (`relayd`, named by RELAYD), over web_rest.
+# each, wired through the REAL relay (its program named by RELAY), over web_rest.
 id: real_relay
 group: kernel
-title: "kernels through the real relay: any-to-any forward, an outsider's wrong password refused at the dial, a serving leg without its line refusing one direction, and both legs back after the relay restarts"
+title: "kernels through the real relay: any-to-any forward, an outsider's wrong password refused at the dial, a serving leg without its line refusing one direction, a call to a kernel that left ending at once, and both legs back after the relay restarts"
 runner: probe.rs
 runtimes: [rust]
 costs: free

@@ -277,7 +277,7 @@ your user, until the container is removed. Proxy variables are not passed. `HOME
 These skip, by name:
 
 - `container_bridge` starts containers itself, and podman inside finds no image.
-- `real_relay` needs the relay program `RELAYD` names, which is not passed.
+- `real_relay` needs the relay program `RELAY` names, which is not passed.
 - `repo_map` and `self_managed_groups`, when their checkout is not under `tmp/repos/`: nothing
   can be fetched into the read-only copy. A run outside the container fetches it.
 
