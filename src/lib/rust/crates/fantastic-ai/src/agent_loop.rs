@@ -561,9 +561,15 @@ impl Prep {
             return;
         }
         let run = &self.run;
-        // a setup reads its own rows as they are stored: the recall stays owed to the model (#1474)
-        let due = *run.state.recall_due.lock().expect("recall_due poisoned")
-            && !crate::setup::runs(&run.kernel, &run.self_id);
+        // a setup reads its own rows as they are stored: the recall stays owed to the model (#1474),
+        // and is owed no more when the chat held nothing before its setup (#1495)
+        let in_setup = crate::setup::runs(&run.kernel, &run.self_id);
+        let rows = run.history.as_deref().unwrap_or_default();
+        let due = {
+            let mut owed = run.state.recall_due.lock().expect("recall_due poisoned");
+            *owed &= !(in_setup && crate::setup::first_in(&run.kernel, &run.self_id, rows));
+            *owed && !in_setup
+        };
         if !due {
             let store = run.history.clone();
             return self.assemble(store).await;

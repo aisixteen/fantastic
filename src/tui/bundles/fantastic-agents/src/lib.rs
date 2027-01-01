@@ -489,6 +489,47 @@ mod tests {
         assert_eq!(r["robots"], json!({"boss": "lead"}), "{r}");
     }
 
+    /// A chat of a product's own bundle, a folder over `ai_chat.tools`, is an AI chat of the list: its colour, its line,
+    /// its pause and its open questions are read like any other's (#1494).
+    #[tokio::test]
+    async fn a_chat_of_a_bundle_over_the_ai_chat_is_a_chat_of_the_list() {
+        let mut kernel = Kernel::new();
+        kernel.bundles.register(HANDLER_MODULE, AgentsBundle);
+        // a stand-in for the AI chat's own program
+        kernel.bundles.register("ai_chat.tools", AgentsBundle);
+        kernel
+            .bundles
+            .register_meta_yaml(
+                "boss",
+                "base: ai_chat.tools\nsentence: A chat of a product.\n",
+            )
+            .expect("a bundle over the chat");
+        let kernel = Arc::new(kernel);
+        for (id, handler) in [
+            ("one", "boss"),
+            ("two", "ai_chat.tools"),
+            ("list", HANDLER_MODULE),
+        ] {
+            let mut meta = Map::new();
+            meta.insert("ui".to_string(), json!({"robot": "lead"}));
+            fantastic_kernel::test_support::register(
+                &kernel,
+                fantastic_kernel::Agent::new(
+                    AgentId::from(id),
+                    Some(handler.to_string()),
+                    None,
+                    meta,
+                    std::path::PathBuf::new(),
+                    false,
+                ),
+            );
+        }
+        assert_eq!(
+            Value::Object(follow::robots(&kernel)),
+            json!({"one": "lead", "two": "lead"})
+        );
+    }
+
     /// The agent list's renderer: an ES module the page mounts, keeping the DOM the twins read.
     #[test]
     fn renderer_is_declared() {

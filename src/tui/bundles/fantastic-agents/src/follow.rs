@@ -172,7 +172,7 @@ pub fn lines(kernel: &Kernel, me: &AgentId) -> Value {
     json!(all.get(me.as_str()).cloned().unwrap_or_default())
 }
 
-/// The `handler_module` of an AI chat: the agents whose line and pause the list reads.
+/// The bundle of an AI chat, or the base of its bundle: the agents whose line, pause, questions and colour the list reads.
 const AI_CHAT: &str = "ai_chat.tools";
 
 /// What an AI chat holds when the agent list starts following it: its current line
@@ -192,7 +192,8 @@ fn chats(kernel: &Kernel) -> Vec<AgentId> {
         .filter(|id| {
             kernel
                 .resolve_target(id.as_str())
-                .is_some_and(|a| a.handler_module.as_deref() == Some(AI_CHAT))
+                .and_then(|a| a.handler_module.clone())
+                .is_some_and(|m| kernel.bundles.base_of(&m) == AI_CHAT)
         })
         .collect()
 }

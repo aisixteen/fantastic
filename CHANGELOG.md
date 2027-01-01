@@ -5,6 +5,11 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed, setup (#1495): the first message to a new chat's model after its setup is one request. It was two: the chat asked its model
+  first which of the setup's few rows it wants in full.
+- Fixed, agents list (#1494): a chat made by a product's own bundle over `ai_chat.tools` is a chat in the list too. Its question to
+  the person, its pause after a restart and the colour of its robot are shown; before, its row said `Done` while it waited for an
+  answer.
 - Fixed, products (#1492): a product whose blueprint brings an agent `lead` starts again. The stock AI chat `lead` is left out then; every other clash of ids stays refused. A chat's setup offers a provider that is there only when its record has what its bundle requires (its address): one shipped empty was offered, and could not work. A chat's `status` says `no_model` while its setup answers.
 - A link to another kernel may use TLS: `wss://` in a `relay_connector`'s `relay_url` and in a `ws_bridge`'s address (#1490). It was refused, "TLS support not compiled in", so a relay behind a tunnel or a TLS server could not be reached. The certificate is checked against the public roots and the host's name before anything is sent.
 - Fixed, relay links (#1490): a call to a kernel that is not connected to the relay, or leaves it, ends at once and says so. It waited until its deadline.

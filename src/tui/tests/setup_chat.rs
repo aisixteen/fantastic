@@ -447,6 +447,8 @@ async fn first_time(me: &mut Person, server: &Server, url: &str) {
     me.told("assistant: ready").await;
     let asked = server.lock().unwrap().seen.last().unwrap().2.to_string();
     assert!(asked.contains("who are you?"), "{asked}");
+    // one message, one request: a chat that held nothing before its setup has nothing to choose a view of (#1495)
+    assert_eq!(server.lock().unwrap().seen.len(), 2);
     let read = me
         .as_agent("lead", "cli_credentials", json!({"type": "list"}))
         .await;

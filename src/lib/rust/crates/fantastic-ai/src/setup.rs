@@ -70,6 +70,13 @@ pub fn runs(kernel: &Kernel, agent_id: &AgentId) -> bool {
     running(kernel, agent_id).is_some()
 }
 
+/// Whether the running setup is the first thing in the chat: none of its stored `rows` is older.
+pub(crate) fn first_in(kernel: &Kernel, agent_id: &AgentId, rows: &[crate::row::Row]) -> bool {
+    use crate::row::AsRow;
+    let at = |r: &crate::row::Row| r.stored()["attributes"]["ts"].as_f64();
+    running(kernel, agent_id).is_some_and(|s| rows.iter().all(|r| at(r) >= Some(s.since)))
+}
+
 /// Whether the chat is in setup, or boots and has not read yet whether it is.
 #[must_use]
 pub fn may_run(kernel: &Kernel, agent_id: &AgentId) -> bool {
