@@ -10,8 +10,8 @@ Scripted (a stub vLLM model, no key), with a browser (`costs: free`).
 | | 2 | the rows of the older pages are drawn above, out of the view |
 | `E353_finished` (#983) | 1 | a chat has an exec agent run a command; the message that says the command ended is one muted row at the left, and the person's own bubble beside it is at the right, on another background |
 | | 2 | that row holds its head on a line of its own, then the command's result, one field a line |
-| `E353_steady` (#989) | 1 | a chat is held in the middle of its answer and the agent list says its phase once more; after the page received that, the row and its spinning badge in the agent list are the elements they were |
-| | 2 | the phase that comes next is drawn: the row says done |
+| `E353_steady` (#989) | 1 | a chat is held in the middle of its answer and the agent list says its phase once more; after the page received that, the row and the running border of its picture in the agent list are the elements they were |
+| | 2 | the phase that comes next is drawn: the row says done, with no sign on its picture (#1523) |
 | | 3 | the model stops while a command it ran has not replied: the row and the chat's head say waiting, and the row says done only after the reply |
 | (#1507) | 4 | as that reply lands a light runs over the call: seen from its start, moving, a second long |
 | `E353_goes_on` (#1519) | 1 | a chat makes two calls and goes on from the first reply with a command of a minute; the second reply is read and answered while that command runs, and the chat's head says waiting |

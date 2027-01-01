@@ -391,11 +391,12 @@ async fn steady(
         return Err(format!("the chat view {HELD} or its row in the agent list never drew").into());
     }
     chat.say("go").await?;
-    let says = |word: &'static str, kind: &'static str| async move {
-        Ok(list.badge_kind(HELD).await?.as_deref() == Some(kind)
+    // the sign on the picture (done has none, #1523) and the word under the name
+    let says = |word: &'static str, kind: Option<&'static str>| async move {
+        Ok(list.badge_kind(HELD).await?.as_deref() == kind
             && list.word_of(HELD).await?.as_deref() == Some(word))
     };
-    if !ui.until(30.0, || says(WORD, "active")).await? {
+    if !ui.until(30.0, || says(WORD, Some("active"))).await? {
         rest.notify_one();
         return Err(format!("the row of {HELD} never said {WORD}").into());
     }
@@ -410,7 +411,7 @@ async fn steady(
         .await?;
     pg.settled().await?;
     let same = row.marked().await? && badge.marked().await?;
-    let still = says(WORD, "active").await?;
+    let still = says(WORD, Some("active")).await?;
     info.insert(
         "E353_steady: told".into(),
         json!({"at the mark": before, "after": told(pg, HELD, PHASE), "marked": marked, "same": same, "still": still}),
@@ -421,7 +422,7 @@ async fn steady(
     );
     // the next phase is drawn: the list still follows the chat
     rest.notify_one();
-    let done = ui.until(45.0, || says("done", "done")).await?;
+    let done = ui.until(45.0, || says("done", None)).await?;
     r.set(
         "E353_steady: 2 the phase after it is drawn: the row says done",
         done,
@@ -441,7 +442,7 @@ async fn steady(
     let dones = told(pg, HELD, "done");
     pg.js(&js::wrap(files::NOTE_SWEEPS)).await?;
     chat.say(WAIT_FOR_IT).await?;
-    let waits = ui.until(30.0, || says("waiting", "active")).await?;
+    let waits = ui.until(30.0, || says("waiting", Some("active"))).await?;
     let early = told(pg, HELD, "done") - dones;
     // the chat reads which call is out from its stored rows, so its head may follow the list
     let state = chat.part("state")?;
@@ -450,7 +451,7 @@ async fn steady(
             Ok(state.text().await?.as_deref() == Some("waiting"))
         })
         .await?;
-    let over = ui.until(45.0, || says("done", "done")).await?;
+    let over = ui.until(45.0, || says("done", None)).await?;
     info.insert(
         "E353_steady: a call out".into(),
         json!({"waits": waits, "done told meanwhile": early, "head": head, "over": over}),
