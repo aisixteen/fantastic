@@ -85,7 +85,8 @@ fn scratch() -> PathBuf {
     for sub in ["home", "w"] {
         std::fs::create_dir_all(d.join(sub)).unwrap();
     }
-    d
+    // the real path: a channel's name is made from it, and macOS's temp folder is a link
+    d.canonicalize().unwrap()
 }
 
 #[test]

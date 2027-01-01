@@ -360,17 +360,3 @@ async fn a_refused_identity_write_is_the_answer() {
     let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
     assert_eq!(r["role"], "kernel", "{r}");
 }
-
-/// A `wss://` address is refused with what is missing: no TLS is built in.
-#[tokio::test]
-async fn a_tls_address_is_refused_by_the_ws_transport() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("wss://{}/peer/ws", listener.local_addr().unwrap());
-    let Err(TransportError::Other(e)) = WsTransport::connect(&url).await else {
-        panic!("a TLS address connected");
-    };
-    assert_eq!(
-        e,
-        format!("ws connect {url}: URL error: TLS support not compiled in")
-    );
-}

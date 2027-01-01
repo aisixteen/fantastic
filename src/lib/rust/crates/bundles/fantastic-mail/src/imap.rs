@@ -2,7 +2,6 @@
 //! Nothing is kept between calls, so a changed password is used by the next one.
 
 use std::fmt;
-use std::sync::Arc;
 
 use async_imap::types::Flag;
 use base64::Engine;
@@ -11,8 +10,6 @@ use mail_parser::{MessageParser, MimeHeaders};
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-use tokio_rustls::rustls::pki_types::ServerName;
-use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
 /// The largest message `fetch` reads whole.
 pub(crate) const MAX_MESSAGE: usize = 10 * 1024 * 1024;
@@ -50,20 +47,6 @@ pub(crate) fn scrub(text: &str, secret: &str) -> String {
     }
 }
 
-pub(crate) fn tls_config() -> Arc<ClientConfig> {
-    let roots = RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
-    Arc::new(
-        ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .expect("ring supports the default protocol versions")
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    )
-}
-
 /// Connect and log in. `secret` is what error text is scrubbed of.
 pub(crate) async fn open(
     host: &str,
@@ -86,14 +69,7 @@ pub(crate) async fn open(
         )
     })?;
     let conn: Conn = if tls {
-        let name = ServerName::try_from(host.to_string()).map_err(|e| {
-            Fail::new(
-                fantastic_kernel::refusal::BAD_ARG,
-                crate::REFUSALS.render("imap_host", &[("host", host), ("e", &e.to_string())]),
-            )
-        })?;
-        let s = tokio_rustls::TlsConnector::from(tls_config())
-            .connect(name, tcp)
+        let s = fantastic_io_bridge::tls::connect(host, tcp)
             .await
             .map_err(|e| {
                 Fail::new(

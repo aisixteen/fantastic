@@ -438,3 +438,28 @@ async fn a_dropped_leg_reflects_down_and_boot_dials_again() {
     )
     .await;
 }
+
+/// `wss://` opens with a TLS hello naming the host, and nothing of the request goes out before
+/// the far side's certificate is checked.
+#[tokio::test]
+async fn a_wss_address_is_dialled_with_tls() {
+    use tokio::io::AsyncReadExt;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let far = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut hello = vec![0; 4096];
+        let n = sock.read(&mut hello).await.unwrap();
+        hello.truncate(n);
+        hello
+    });
+    let url = format!("wss://localhost:{port}/x/ws");
+    assert!(crate::transport::ws::WsTransport::connect(&url)
+        .await
+        .is_err());
+    let hello = far.await.unwrap();
+    assert_eq!(hello[0], 22, "a TLS handshake record");
+    let has = |what: &[u8]| hello.windows(what.len()).any(|w| w == what);
+    assert!(has(b"localhost"), "the host is named");
+    assert!(!has(b"GET "), "no request in the clear");
+}

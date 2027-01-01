@@ -1,7 +1,7 @@
-# `real_relay` (E274) — the relay matrix against the real relay kernel
+# `real_relay` (E274) — kernels through the real relay
 
-Free: no model. `RELAYD` names our relay binary (`relayd`); without it the test skips by name. Two packaged kernels with a `relay_connector` each: any-to-any forward, an outsider's wrong password refused at the dial, a sealed leg refusing one direction, and both legs back after the relay restarts. Dropped from the original matrix, each named: `relay_directory` (Rust units `tests_relay_directory.rs`), `kernelgroup_typing` and the password-group member forward (Rust units `tests_relay_credentials.rs`; the group-token gate is the old grant model), raw-bytes streaming (E118's stub relay carries binary frames). The stub-relay half is `kernel_bridges` (E118). Nothing in it needs the peer addresses of `#763` (`<guid>|<agent>`): every call goes through the kernel's own leg with `forward`.
+Free: no model. `RELAY` names the relay's program, a kernel of its own with the bundle `relay.tools`; without it the test skips by name. Two packaged kernels with a `relay_connector` each: a forward both ways, an outsider's wrong password refused at the dial, a leg without its line refusing one direction, a call to a kernel that left ending at once, and both legs back after the relay restarts. The rest of the relay's contract is in its own units and in the base's (`tests_relay_directory.rs`, `tests_relay_credentials.rs`, `tests_relay_blip.rs`); binary frames go through the stub relay of `kernel_bridges` (E118).
 
 ```sh
-RELAYD=/path/to/relayd cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id real_relay
+RELAY=/path/to/the/relay cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id real_relay
 ```

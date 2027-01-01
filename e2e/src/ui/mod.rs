@@ -935,6 +935,16 @@ impl<'p> Part<'p> {
             .await
     }
 
+    /// How many robots are drawn in the view it belongs to (its shadow root), hidden ones not counted.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn robots_in_its_view(&self) -> crate::Result<u64> {
+        self.eval("(e) => [...e.getRootNode().querySelectorAll('canvas')].filter((c) => c.getBoundingClientRect().width > 0).length")
+            .await
+            .map(|n| n.as_u64().unwrap_or(0))
+    }
+
     /// Keep, from now on, each mood its robot comes to and count its drawings; [`Part::robot_seen`] reads them.
     ///
     /// # Errors

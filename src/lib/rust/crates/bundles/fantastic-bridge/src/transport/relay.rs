@@ -1,4 +1,4 @@
-//! Relay-kernel router transport — `tokio-tungstenite` to `../fantastic_relay`.
+//! Relay-kernel router transport — `tokio-tungstenite` to a relay.
 //!
 //! The relay is itself a kernel: we dial `ws://<host>/<guid>` (subprotocol
 //! `fantastic.relay.v1`, header `X-Fantastic-Auth: <group password>` checked once
@@ -37,7 +37,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -45,7 +44,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
-type WsStream = WebSocketStream<ws::Heard<TcpStream>>;
+type WsStream = WebSocketStream<ws::Dialled>;
 type WsSink = SplitSink<WsStream, Message>;
 /// The one live writer, behind a lock. Generic in the sink so the bounded-write
 /// path can be driven by a test sink that never completes — the stalled-peer
@@ -485,6 +484,12 @@ async fn pump(mut source: SplitStream<WsStream>, heard: &LastHeard, sup: &Sup) {
         let frame = match msg {
             // STRICT: `decode_frame` → `io_bridge.loads`.
             Ok(Message::Text(t)) => match fantastic_io_bridge::codec::loads(&t) {
+                Ok(env) if says_absent(&env, partner) => {
+                    if tx.send(Err(TransportError::PartnerAbsent)).await.is_err() {
+                        return;
+                    }
+                    None
+                }
                 Ok(env) => classify_text(env, partner, relay_pending),
                 Err(_) => None,
             },
@@ -504,6 +509,12 @@ async fn pump(mut source: SplitStream<WsStream>, heard: &LastHeard, sup: &Sup) {
             heard.now();
         }
     }
+}
+
+/// Whether the relay says that `partner` is not connected to it, or no more: what was sent to
+/// it gets no answer.
+fn says_absent(env: &Value, partner: &str) -> bool {
+    env["type"] == "error" && env["reason"] == "no_connection" && env["target"] == partner
 }
 
 /// A relay envelope, typed once: the two kinds the connector reads.
@@ -1239,7 +1250,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_stalled_write_is_redialled_while_the_old_socket_stays_open() {
         use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
-        async fn accept(l: &tokio::net::TcpListener) -> WebSocketStream<TcpStream> {
+        async fn accept(l: &tokio::net::TcpListener) -> WebSocketStream<tokio::net::TcpStream> {
             let (stream, _) = tokio::time::timeout(Duration::from_secs(5), l.accept())
                 .await
                 .expect("the leg dialled in time")
@@ -1349,7 +1360,9 @@ mod tests {
     }
 
     /// The relay's end of one accepted dial, the pairing header answered.
-    async fn accepted(listener: &tokio::net::TcpListener) -> WebSocketStream<TcpStream> {
+    async fn accepted(
+        listener: &tokio::net::TcpListener,
+    ) -> WebSocketStream<tokio::net::TcpStream> {
         use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
         let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
             .await
@@ -1369,7 +1382,7 @@ mod tests {
     }
 
     /// A one-shot leg `A` paired with `B`, and the relay's end of its socket.
-    async fn linked() -> (Arc<RelayTransport>, WebSocketStream<TcpStream>) {
+    async fn linked() -> (Arc<RelayTransport>, WebSocketStream<tokio::net::TcpStream>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
         let kernel = Arc::new(Kernel::new());

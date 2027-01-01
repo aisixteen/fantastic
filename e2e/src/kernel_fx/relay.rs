@@ -1,5 +1,5 @@
 //! A kernel's `relay_connector` leg, as two probes wire it (E118 against a stub relay, E274
-//! against a real `relayd`): the password ref on `creds`, the leg `rly` created, booted, and
+//! against the real relay): the password ref on `creds`, the leg `rly` created, booted, and
 //! polled up. One owner for the wiring; the probes keep their own relays and their checks.
 
 use super::poll;

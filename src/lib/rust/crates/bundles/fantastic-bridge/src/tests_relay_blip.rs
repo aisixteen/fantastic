@@ -242,6 +242,38 @@ async fn a_forward_in_flight_settles_when_the_relay_socket_drops() {
     assert_eq!(out, json!({"ok": true}));
 }
 
+/// The relay says that the other kernel is not connected: a call to it settles at once with
+/// that reason, the link stands, and the next call goes out on the same socket. Such a word
+/// about another kernel ends nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forward_to_a_kernel_that_is_not_there_settles_at_once() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id, _listener, mut relay, _go) = leg(&tmp, "blip_absent").await;
+    let absent = |who: &str| {
+        let env = json!({"type": "error", "reason": "no_connection", "target": who});
+        Message::Text(env.to_string())
+    };
+    let lost = forward(&kernel, &id);
+    sent(&mut relay, "the call", |f| f["type"] == "call").await;
+    relay.send(absent("B")).await.unwrap();
+    let out = tokio::time::timeout(BOUND, lost)
+        .await
+        .expect("the forward never settled")
+        .unwrap();
+    assert_eq!(
+        out,
+        json!({"error": "bridge.forward: the other kernel is not connected to the relay"})
+    );
+
+    let next = forward(&kernel, &id);
+    let call = sent(&mut relay, "the next call", |f| f["type"] == "call").await;
+    relay.send(absent("C")).await.unwrap();
+    let reply = json!({"type": "reply", "id": call["id"], "data": {"ok": true}});
+    deliver(&mut relay, reply).await;
+    let out = tokio::time::timeout(BOUND, next).await.unwrap().unwrap();
+    assert_eq!(out, json!({"ok": true}));
+}
+
 /// THE SERVING SIDE: a watched agent's event and a served call's settle that come while
 /// the socket is down go out on the next one, in their order, and the watch lives on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
