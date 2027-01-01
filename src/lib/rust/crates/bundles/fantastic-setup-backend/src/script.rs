@@ -40,7 +40,7 @@ pub(crate) struct There {
     pub credentials: Value,
     /// The other chats that run on it.
     pub serves: Vec<String>,
-    /// The chat may call it, and so may this backend.
+    /// The chat may call it, and so may this backend, and its record has what its bundle requires.
     pub open: bool,
 }
 

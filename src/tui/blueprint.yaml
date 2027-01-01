@@ -16,7 +16,8 @@
 # record field) adds its `can:` lines to, and writes its `agents:` under, every agent of that
 # bundle written before it; its other keys are fields of that bundle's own record, set on each
 # (`bundle: skin.tools` with `skin: ember`), judged as `update_agent` judges them. An entry with both `id` and `bundle`, and a `bundle:` that
-# matches no agent, are refused. `id: '@root'` writes its `agents:` at the top.
+# matches no agent, are refused. `id: '@root'` writes its `agents:` at the top. A product with an
+# agent `lead` of its own gets no stock `lead`.
 #
 # THE SEEDED LINES ARE HERE: each line below is ONE line in the holder's own `can`,
 # and every agent reaches its own tree by position, which is never written into a
