@@ -60,7 +60,7 @@ do not depend on the page's width.
    a folder's open button (`docs`) does the same with a folder view of it, a new cell;
 5. a reload: the switch is still on and `docs/a.md` is drawn again without a click (the open
    state is kept by the page and given back to the view);
-6. the filter narrows the tree to the match and the rows above it;
+6. the filter narrows the tree to the match and the rows above it, and the ring around the search box is seen whole (#1513);
 7. no page error is logged;
 8. agent states (#714): two `vllm_backend` chats `c714a`, `c714b` on the parity OpenAI chat stub
    (a scripted model, no GPU; the newest message's marker picks the answer), made as the canvas

@@ -30,6 +30,8 @@ futures-util = "0.3"
 # The outbound `request` verb: the same HTTP client the other bundles use.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 base64 = "0.22"
+# A served file's tag: the hash of its bytes.
+sha2 = "0.10"
 
 [dev-dependencies]
 fantastic-bridge = { path = "../fantastic-bridge", features = ["test-support"] }

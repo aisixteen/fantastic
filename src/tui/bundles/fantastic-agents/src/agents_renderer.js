@@ -35,7 +35,8 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .agents{--end:14px;height:100%;min-width:0;display:flex;flex-direction:column;gap:10px;padding-top:8px}
 .agents>:not(.scroll):not(.pins){margin-right:var(--end)}
 .fl{flex:none;display:flex;align-items:center;gap:8px;height:38px;padding:0 12px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-button);color:var(--fc-color-text-muted)}
-.fl:focus-within{box-shadow:0 0 0 2px var(--fc-color-accent-base)}
+/* inside the box: it starts at the edge of the area that scrolls, which cuts off what is outside */
+.fl:focus-within{box-shadow:inset 0 0 0 2px var(--fc-color-accent-base)}
 .fl svg{flex:none}
 .fl input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:0;background:transparent;font:inherit;color:var(--fc-color-text-primary)}
 .fl input::placeholder{color:var(--fc-color-text-muted);opacity:1}

@@ -91,7 +91,7 @@ const BUDGET = {
   "bundles/files/tree_panel.js": 26,
   "bundles/canvas/canvas.js": 89,
   "bundles/canvas/dock_page.js": 8,
-  "bundles/canvas/dock_view.js": 25,
+  "bundles/canvas/dock_view.js": 24,
   "bundles/canvas/dock_dnd.js": 4,
 };
 

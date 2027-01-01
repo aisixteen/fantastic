@@ -38,10 +38,11 @@ const CANVAS: &str = "canvas_root";
 /// The group's one launch state: the host with every case's chat seeded, and the stub.
 const LAUNCH: &str = "page";
 /// The cases of this group, each with its budget in seconds.
-const CASES: [(&str, f64); 7] = [
+const CASES: [(&str, f64); 8] = [
     ("E353_newest", 150.0),
     ("E353_finished", 90.0),
     ("E353_steady", 120.0),
+    ("E353_goes_on", 90.0),
     ("E353_icon", 60.0),
     ("E353_hidden", 60.0),
     ("E353_folders", 120.0),

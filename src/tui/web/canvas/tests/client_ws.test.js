@@ -194,3 +194,52 @@ test("events_dropped_runs_the_open_listeners_like_a_reconnect", () => {
   assert.equal(reread, 1, "any other srcless event does not");
   ws.close();
 });
+
+// #1517: a line that died with nobody closing the socket
+test("a silent line is asked, and with no answer a new socket reads the state again", async () => {
+  const f = fakeSockets();
+  const ws = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory, retryMs: 1, quietMs: 30, patienceMs: 40 });
+  let reads = 0;
+  ws.onOpen(() => reads++);
+  ws.watch("lead", () => {});
+  const dead = f.last();
+  dead.open();
+  const waiting = ws.call("lead", { type: "history" });
+  await tick(60);
+  assert.equal(dead.frames("call").at(-1)["payload"]["type"], "presets", "it asked the canvas");
+  await tick(80);
+  const next = f.last();
+  assert.notEqual(next, dead, "nothing came back: a new socket");
+  assert.equal((await waiting)["reason"], "transport_error", "what the dead line carried is cut off, not left hanging");
+  next.open();
+  assert.equal(reads, 2, "the views read their state again");
+  assert.deepEqual(next.frames("watch").map((w) => w["src"]), ["lead"]);
+  // what the dead line still brings is old: not taken
+  let old = 0;
+  ws.watch("lead", () => old++);
+  dead.push({ type: "event", src: "lead", payload: { type: "token" } });
+  assert.equal(old, 0);
+  ws.close();
+});
+
+test("a line that answers, however little it says, is kept; each one given up makes the page more patient", async () => {
+  const f = fakeSockets();
+  const ws = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory, retryMs: 1, quietMs: 30, patienceMs: 40 });
+  const s = f.last();
+  s.open();
+  let answered = 0;
+  const server = setInterval(() => {
+    for (const c of s.frames("call").slice(answered)) {
+      answered++;
+      s.push({ type: "reply", id: c["id"], data: { error: "no line", reason: "unauthorized" } });
+    }
+  }, 5);
+  await tick(250);
+  clearInterval(server);
+  assert.equal(f.sockets.length, 1, "a refusal is an answer too");
+  assert.ok(answered >= 2, "it went on asking");
+  assert.equal(ws.patience, 40);
+  await tick(150);
+  assert.ok(f.sockets.length >= 2 && ws.patience > 40);
+  ws.close();
+});

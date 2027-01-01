@@ -2108,6 +2108,8 @@ const MOTIONS = ["m-in", "m-sent", "m-solid", "m-place", "m-ask", "m-show", "m-o
 // per entry (its DOM cache), so a redraw moves nothing that stays and a live part keeps its node.
 export function render(root, vm) {
   const $ = (id) => root.getElementById(id);
+  let pressed = false;
+  const glide = glider($("dialog"), vm.st, () => pressed, () => hand());
   const dialog = $("dialog"), statusEl = $("livestatus"), down = $("down"), queue = $("queue"), text = $("text");
   const el = (tag, cls, txt) => {
     const e = document.createElement(tag);
@@ -2787,7 +2789,8 @@ export function render(root, vm) {
     // scrolled up when the view went: the same place again; the down control: the end
     effect(() => {
       const t = vm.scrollTo.value;
-      if (t) dialog.scrollTop = t.end === true ? dialog.scrollHeight : t.top;
+      if (t && t.end === true) glide.toEnd();
+      else if (t) dialog.scrollTop = t.top;
     }),
   ];
 
@@ -2796,6 +2799,7 @@ export function render(root, vm) {
   const toAsk = (e) => {
     const n = e && nodes.get(e);
     if (!n) return false;
+    glide.land();
     const a = n.node.getBoundingClientRect(), d = dialog.getBoundingClientRect(), z = d.height / dialog.offsetHeight || 1;
     dialog.scrollTop += (a.top - d.top) / z - Math.max(12, (d.height / z - a.height / z) / 2);
     const first = n.node.querySelector("button,input");
@@ -2880,10 +2884,14 @@ export function render(root, vm) {
   // A READER'S MOVE has a hand in it: a wheel, a finger, a pointer held on the bar, a key; it goes on while the view
   // coasts. A browser moves the view by itself too, right after the rows changed (Safari, when a bubble is taken out to be
   // put in again): that is never the reader's scroll up, and following, the view goes back to the end
-  let until = 0, pressed = false, changed = 0;
+  let until = 0, changed = 0;
   const byHand = (ms = 400) => (until = Math.max(until, Date.now() + ms)), hand = () => pressed || Date.now() < until;
   const letGo = () => (pressed = false);
-  ["wheel", "touchmove", "keydown"].forEach((k) => dialog.addEventListener(k, () => byHand(), { passive: true }));
+  ["wheel", "touchmove", "keydown"].forEach((k) => dialog.addEventListener(k, () => {
+    // the reader takes the view from where the glide was going
+    glide.land();
+    byHand();
+  }, { passive: true }));
   dialog.addEventListener("pointerdown", () => {
     pressed = true;
     byHand();
@@ -2892,6 +2900,8 @@ export function render(root, vm) {
   dialog.addEventListener("pointermove", (e) => { if (e.buttons === 0) letGo(); });
   dialog.addEventListener("scroll", () => {
     held = dialog.scrollHeight;
+    // the glide's own steps: the view is counted as at the end it goes to
+    if (glide.scrolled()) return;
     if (hand()) byHand(200);
     else if (vm.following() && Date.now() - changed < 300) dialog.scrollTop = held;
     vm.scrolled(dialog.scrollTop, held, dialog.clientHeight);
@@ -2906,8 +2916,7 @@ export function render(root, vm) {
     if (!grew) return;
     if (hand()) vm.scrolled(dialog.scrollTop, before, dialog.clientHeight);
     if (!vm.following()) return;
-    dialog.scrollTop = h;
-    vm.scrolled(dialog.scrollTop, dialog.scrollHeight, dialog.clientHeight);
+    vm.scrolled(glide.toEnd(), dialog.scrollHeight, dialog.clientHeight);
   });
   follower.observe(dialog, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
   // A box that changed size (the window, the frame, the composer) moves the end with no scroll of the
@@ -2915,14 +2924,14 @@ export function render(root, vm) {
   const sized = new ResizeObserver(() => {
     held = dialog.scrollHeight;
     if (!vm.following()) return;
-    dialog.scrollTop = held;
-    vm.scrolled(dialog.scrollTop, held, dialog.clientHeight);
+    vm.scrolled(glide.toEnd(true), held, dialog.clientHeight);
   });
   sized.observe(dialog);
 
   return () => {
     offs.forEach((off) => off());
     follower.disconnect();
+    glide.stop();
     sized.disconnect();
     window.removeEventListener("keydown", onKey);
     ["pointerup", "pointercancel"].forEach((k) => window.removeEventListener(k, letGo));
@@ -2932,6 +2941,105 @@ export function render(root, vm) {
       if (n.off) n.off();
     });
     nodes.clear();
+  };
+}
+
+/** THE CHAT'S SOFT MOVES in `dialog`: the way to its end, and the rows that changed place (one folded or opened, the
+ *  status row that left). Both are steps of the same kind (`cmGlide`), at the screen's pace, and nothing runs once all
+ *  is at its place. No glide: for a reader who asked for less motion, while the chat is first filled, in a hidden tab. */
+function glider(dialog, st, held, hand) {
+  const { cmGlide, cmGlideFrom, cmMoved } = st;
+  const calm = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion:reduce)") : { matches: false };
+  const offs = new Map();
+  let at = null, set = 0, last = 0, frame = null, filled = 0, tops = new Map(), top = 0, moved = 0;
+  const end = () => dialog.scrollHeight - dialog.clientHeight;
+  const still = () => calm.matches || typeof requestAnimationFrame !== "function" || document.hidden === true || !filled || Date.now() - filled < 600;
+  const put = (y) => {
+    dialog.scrollTop = y;
+    set = top = dialog.scrollTop;
+  };
+  const run = () => {
+    if (frame !== null) return;
+    last = performance.now();
+    frame = requestAnimationFrame(step);
+  };
+  const step = (now) => {
+    frame = null;
+    const ms = Math.min(64, now - last);
+    last = now;
+    // a pointer held down keeps what it is on under it
+    if (!held()) {
+      if (at !== null) {
+        const e = end();
+        at = e - cmGlide(e - at, ms);
+        put(at);
+        if (at >= e) at = null;
+      }
+      for (const [n, d] of offs) {
+        const left = cmGlide(d, ms);
+        n.style.translate = left === 0 ? "" : "0 " + left.toFixed(2) + "px";
+        if (left === 0) offs.delete(n);
+        else offs.set(n, left);
+      }
+    }
+    if (at !== null || offs.size > 0) frame = requestAnimationFrame(step);
+  };
+  const land = () => {
+    if (at === null) return;
+    at = null;
+    put(dialog.scrollHeight);
+  };
+  const look = () => {
+    top = dialog.scrollTop;
+    tops = new Map();
+    for (const n of dialog.children) if (n.offsetHeight > 0) tops.set(n, n.offsetTop);
+    if (!filled && dialog.scrollHeight > dialog.clientHeight) filled = Date.now();
+  };
+  // a row's move is the page's own: what the reader's scroll moved is none
+  const rows = new MutationObserver(() => {
+    const was = tops, before = top;
+    look();
+    if (still() || Date.now() - moved < 200) return;
+    const h = dialog.clientHeight, all = dialog.scrollHeight;
+    for (const [n, y] of tops) {
+      if (!was.has(n) || y - top > h || y + n.offsetHeight < top) continue;
+      const off = offs.get(n) || 0, d = cmMoved(off, was.get(n) - before, y - top, all - y - n.offsetHeight, h);
+      if (d === off) continue;
+      n.style.translate = d === 0 ? "" : "0 " + d.toFixed(2) + "px";
+      if (d === 0) offs.delete(n);
+      else offs.set(n, d);
+    }
+    if (offs.size > 0) run();
+  });
+  rows.observe(dialog, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "open"] });
+  return {
+    /** To the end, `now` at once; where the view will stand. */
+    toEnd(now) {
+      const e = end(), from = at ?? dialog.scrollTop;
+      // no glide against the reader: while a hand moves the view, the end is taken at once as it was before
+      if ((now && at === null) || hand() || still() || e - from < 1) {
+        at = null;
+        put(dialog.scrollHeight);
+        return dialog.scrollTop;
+      }
+      at = cmGlideFrom(from, e, dialog.clientHeight);
+      run();
+      return e;
+    },
+    land,
+    /** A scroll was heard: whether it was the glide's own. */
+    scrolled() {
+      // what the browser itself moved on the way, the next step puts right
+      if (at !== null && (!hand() || Math.abs(dialog.scrollTop - set) <= 1)) return true;
+      at = null;
+      if (Math.abs(dialog.scrollTop - set) > 1) moved = Date.now();
+      top = dialog.scrollTop;
+      return false;
+    },
+    stop() {
+      rows.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    },
   };
 }
 
@@ -2963,7 +3071,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmTold, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmStay, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, aboutParts, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines, REWIND_TEXT, REWIND_ASK, REWIND_NONE, foldsOf, rewound, rewindFrom, rewindInside, rowSaid, asideText },
+    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmTold, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmStay, cmFollow, cmGlide, cmGlideFrom, cmMoved, cmDownShown, cmSendAction, passCost, runningCost, aboutParts, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines, REWIND_TEXT, REWIND_ASK, REWIND_NONE, foldsOf, rewound, rewindFrom, rewindInside, rowSaid, asideText },
     clock: CLOCK,
   });
 }

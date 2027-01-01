@@ -258,7 +258,6 @@ pub(crate) fn new_thread(kernel: &Kernel, self_id: &AgentId) -> Option<CurrentEn
         let mut life = state.life.lock().expect("life poisoned");
         life.unread.retain(|a| held.contains(&a.row_id));
         life.clears += 1;
-        life.asked = None;
         let old = state
             .current_meta
             .lock()
@@ -404,60 +403,40 @@ pub(crate) async fn notice_then<F, Fut>(
     .await;
 }
 
-/// THE NEWEST ANSWER'S CALLS, held by its routing and by each call whose reply comes back to
-/// the agent: gone once the last of them is answered, however it ended. What waited for them
-/// ([`behind`]) is read then.
+/// AN ANSWER'S CALLS WHOSE REPLIES COME BACK to the agent, held by its routing and by each of
+/// them: gone once the last is answered, however it ended. Counted in
+/// [`crate::state::Life::waits`]: it says how the agent does and holds nothing back. Every reply
+/// is read at once, whatever else is still out ([`wake`]).
 pub(crate) struct Asked {
     kernel: Arc<Kernel>,
     me: AgentId,
-    row: i64,
-    /// Counted in [`crate::state::Life::waits`].
-    waits: bool,
 }
 
 impl Asked {
-    /// `row` is the agent's newest answer; `waits`: a reply to a call of it comes back.
-    pub(crate) fn new(
-        kernel: &Arc<Kernel>,
-        self_id: &AgentId,
-        row: i64,
-        waits: bool,
-    ) -> Arc<Self> {
+    pub(crate) fn new(kernel: &Arc<Kernel>, self_id: &AgentId) -> Arc<Self> {
         let state = state_for(kernel, self_id);
-        {
-            let mut life = state.life.lock().expect("life poisoned");
-            life.asked = Some(row);
-            life.waits += usize::from(waits);
-        }
+        state.life.lock().expect("life poisoned").waits += 1;
         Arc::new(Self {
             kernel: Arc::clone(kernel),
             me: self_id.clone(),
-            row,
-            waits,
         })
     }
 }
 
 impl Drop for Asked {
     fn drop(&mut self) {
-        let (kernel, me) = (&self.kernel, &self.me);
         // an agent deleted meanwhile has none
-        let Some(state) = crate::state::existing(kernel, me) else {
+        let Some(state) = crate::state::existing(&self.kernel, &self.me) else {
             return;
         };
-        let mine = {
+        {
             let mut life = state.life.lock().expect("life poisoned");
-            life.waits = life.waits.saturating_sub(usize::from(self.waits));
-            life.asked.take_if(|r| *r == self.row).is_some()
-        };
-        // a runtime that is gone takes no pass
-        if tokio::runtime::Handle::try_current().is_err() {
-            return;
+            life.waits = life.waits.saturating_sub(1);
         }
-        if mine {
-            wake(kernel, me);
+        // a runtime that is gone is told nothing
+        if tokio::runtime::Handle::try_current().is_ok() {
+            at_rest(&self.kernel, &self.me);
         }
-        at_rest(kernel, me);
     }
 }
 
@@ -491,17 +470,9 @@ pub fn waits(kernel: &Kernel, agent_id: &AgentId) -> bool {
         .is_some_and(|s| s.life.lock().expect("life poisoned").waits > 0)
 }
 
-/// LATE REPLIES START NO PASS while the newest answer's own calls are unanswered: each unread
-/// message answers a call of an older answer, which the model has gone on from. They are read
-/// with the first reply to a newer call. Any other message is a reason to start.
-fn behind(life: &crate::state::Life, self_id: &AgentId) -> bool {
-    let up = |a: &Arrival| crate::agent_loop::incoming_parent(&a.text, &a.origin, self_id.as_str());
-    life.asked
-        .is_some_and(|row| life.unread.iter().all(|a| up(a).is_some_and(|p| p != row)))
-}
-
 /// WAKE: start ONE pass over everything unread, when no pass runs and the agent is
-/// not paused, more than late replies is there ([`behind`]) and the kernel is not stopping
+/// not paused and the kernel is not stopping. A reply is a reason as any message is: what other
+/// calls are still out, of this answer or of a newer one, never holds it back
 /// (a stop takes in no new pass: what is unread stays stored, and the next start reads it,
 /// [`restore_unread`]). Its first step runs as a task of the agent's own (a `ps` row while
 /// it assembles); it ends when the request is sent.
@@ -513,14 +484,12 @@ pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
             || life.paused
             || life.booting
             || life.unread.is_empty()
-            || behind(&life, self_id)
             || kernel.draining()
         {
             None
         } else {
             life.running = true;
             life.epoch += 1;
-            life.asked = None;
             life.told_waits = false;
             let tail = std::mem::take(&mut life.unread);
             // the pass is there to stop from its first moment, its reads included
@@ -619,7 +588,6 @@ pub(crate) fn abandon(kernel: &Kernel, self_id: &AgentId) -> Option<CurrentEntry
         life.running = false;
         life.epoch += 1;
         life.stops += 1;
-        life.asked = None;
         state.current_meta.lock().expect("current poisoned").take()
     };
     state.changed();
@@ -633,7 +601,6 @@ pub(crate) fn forget_unread(kernel: &Kernel, self_id: &AgentId) {
     {
         let mut life = state.life.lock().expect("life poisoned");
         life.unread.clear();
-        life.asked = None;
     }
     state.changed();
 }

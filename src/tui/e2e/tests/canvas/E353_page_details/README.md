@@ -14,6 +14,8 @@ Scripted (a stub vLLM model, no key), with a browser (`costs: free`).
 | | 2 | the phase that comes next is drawn: the row says done |
 | | 3 | the model stops while a command it ran has not replied: the row and the chat's head say waiting, and the row says done only after the reply |
 | (#1507) | 4 | as that reply lands a light runs over the call: seen from its start, moving, a second long |
+| `E353_goes_on` (#1519) | 1 | a chat makes two calls and goes on from the first reply with a command of a minute; the second reply is read and answered while that command runs, and the chat's head says waiting |
+| | 2 | the long command's end is read too: four requests all in all |
 | `E353_icon` (#984) | 1 | the page's head links an icon |
 | | 2 | the link, asked for by the page, answers 200 with an image type, and the browser decodes a picture from it |
 | `E353_hidden` (#1251) | 1 | the person hides the lists of the sidebar; the canvas says its `redraw` of the sidebar, and the page draws the sidebar anew without a reload |

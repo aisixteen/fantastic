@@ -108,7 +108,7 @@ impl JsonSchema for Start {
     }
 }
 
-/// Start a command; its reply comes when it EXITS: {job_id, status, exit_code, lines, printed, dropped}, the last `tail` lines; `dropped` counts the printed lines the reply leaves out, those before the last `tail` and those older than the 256 KiB ring. The call's own deadline bounds it. For a long or interactive job use start. Read files with files.read, not run.
+/// Start a command; its reply comes when it EXITS: {job_id, status, exit_code, lines, printed, dropped}, the last `tail` lines; `dropped` counts the printed lines the reply leaves out, those before the last `tail` and those older than the 256 KiB ring. The call's own deadline bounds it: past it the command is killed. For a long or interactive job use start: its end is sent to you, status and tail show it meanwhile, and a monitor, if you set one, sends its output as it comes. Read files with files.read, not run.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {

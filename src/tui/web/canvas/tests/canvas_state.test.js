@@ -11,6 +11,7 @@ import {
   centreOn,
   closedOf,
   deleted,
+  besideCells,
   dropSteps,
   historyStep,
   poppedStep,
@@ -619,14 +620,28 @@ test("a drop: an agent here moves (shown first when hidden), one elsewhere is sa
     { item: { kind: "agent", id: "a" }, x: 5, y: 6 },
     { item: { kind: "agent", id: "h" }, x: 7, y: 8 },
     { item: { kind: "agent", id: "gone" }, x: 0, y: 0 },
-    { item: { kind: "file", path: "r.md" }, x: 1.4, y: 2.6 },
+    { item: { kind: "file", path: "r.md" }, x: 901.4, y: 2.6 },
   ], RECORDS);
   assert.deepEqual(steps, [
     { kind: "move", id: "a", show: false, box: { x: 5, y: 6, w: 300, h: 200 } },
     { kind: "move", id: "h", show: true, box: { x: 7, y: 8, w: 10, h: 20 } },
     { kind: "say", text: "gone is not on this canvas" },
-    { kind: "make", payload: { type: "create", record: fileRecord(RECORDS.file, "file", "r.md"), meta: { x: 1, y: 3, w: DROP_SLOT.width, h: DROP_SLOT.height } } },
+    { kind: "make", payload: { type: "create", record: fileRecord(RECORDS.file, "file", "r.md"), meta: { x: 901, y: 3, w: DROP_SLOT.width, h: DROP_SLOT.height } } },
   ]);
+});
+
+test("a cell made where another lies is put beside it, so neither covers the other whole", () => {
+  const cells = new Map();
+  const made = [];
+  for (let n = 0; n < 12; n++) {
+    const p = besideCells(cells, 100.4, 50);
+    made.push(p);
+    cells.set(`f${n}`, cell(`f${n}`, { x: p.x, y: p.y, hidden: n === 1 }));
+  }
+  assert.deepEqual(made.slice(0, 3), [{ x: 100, y: 50 }, { x: 132, y: 82 }, { x: 164, y: 114 }]);
+  assert.equal(new Set(made.slice(0, 10).map((p) => p.x)).size, 10);
+  assert.ok(made.every((p) => p.x <= 100 + 9 * 32), "the row starts again: no cell wanders off");
+  assert.deepEqual(besideCells(cells, 900, 50), { x: 900, y: 50 });
 });
 
 test("a drop with no presets: agents still move; the first file stops the drop", () => {

@@ -507,6 +507,13 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String,
         pg.until_fn(10.0, || async { Ok(files.row("docs/a.md").present().await? && !files.row("notes.txt").present().await? && files.rows().await?.len() < 12) }).await?,
     );
 
+    let ring = list.filter_ring().await?;
+    info.insert("filter ring".into(), ring.clone());
+    r.set(
+        &format!("{tag}: 6c the ring around the search box that is typed in is seen whole"),
+        ring["drawn"] == json!(true) && ring["cut"].as_f64().is_some_and(|c| c <= 0.5),
+    );
+
     states(rig, pg, r, info, tag).await?;
     job_row(rig, pg, r, info, tag).await?;
     served(rig, pg, r, info, tag).await?;

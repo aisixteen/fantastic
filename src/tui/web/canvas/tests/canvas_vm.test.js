@@ -373,10 +373,11 @@ test("the person goes elsewhere: a pick in the list, another view mode, the view
   await open("a.md", { beside: true });
   kernel.emit("c", { type: "drop", id: "view:a.md" });
   assert.equal(vm.opened.value, null);
+  // in the columns a view hidden by anyone is opened no more, and is shown again when its file is opened
+  vm.setMode("col");
   await open("b.md", { beside: true });
   came("b.md", { hidden: true });
   assert.equal(vm.opened.value, null);
-  // a hidden view is shown again when its file is opened
   await vm.open({ kind: "file", path: "b.md" }, async () => "never", { beside: true });
   assert.equal(vm.opened.value.path, "b.md");
   assert.ok(kernel.calls.some((c) => c.payload.type === "show" && c.payload.id === "view:b.md"));
@@ -487,7 +488,7 @@ test("the agents list is waited for until it says it is ready; after that its id
   assert.equal(await vm.whenList(), "agents");
 });
 
-test("under 768px Back hides the views the opened file showed, so the column's dock is as it was before the file; wide, they stay cells", async () => {
+test("under 768px Back hides the views the opened file showed, so the column's dock is as it was before the file", async () => {
   const { vm, open, kernel } = withFiles({ width: 500 });
   vm.select("a");
   const dock = vm.plan.value.dock;
@@ -498,12 +499,64 @@ test("under 768px Back hides the views the opened file showed, so the column's d
   vm.back();
   assert.deepEqual(vm.plan.value.dock, dock);
   assert.deepEqual(kernel.sent("c", "hide").map((p) => p.id), ["view:x/a.png", "view:x/b.png"]);
-  // wide: nothing is hidden
+});
+
+// ONE LEAVES THE CANVAS ALONE (#1515): a file opened in One is hidden for the canvas from the start, however it is left.
+const visible = (vm) => [...vm.model.value.cells.values()].filter((c) => !c.place.hidden).map((c) => c.id);
+
+test("a file opened in One never stands on the free canvas: not after Back, a pick in the list, the view switched or its view deleted", async () => {
+  const ways = {
+    back: ({ vm }) => vm.back(),
+    pick: ({ vm }) => vm.select("b"),
+    switch: ({ vm }) => vm.setMode("spatial"),
+    deleted: ({ kernel }) => kernel.emit("c", { type: "drop", id: "view:b.md" }),
+  };
+  for (const beside of [true, false]) {
+    for (const [way, leave] of Object.entries(ways)) {
+      const w = withFiles();
+      w.vm.select("chat");
+      const before = visible(w.vm);
+      await w.open("a.md", { beside });
+      await w.open("b.md", { beside });
+      assert.ok(shown(w.vm).includes("view:b.md"), `${way}: One shows it`);
+      assert.deepEqual(w.kernel.sent("c", "hide").map((p) => p.id), ["view:a.md", "view:b.md"], `${way}: hidden for the canvas while it is open`);
+      // the canvas's own word of the hide does not close it here
+      if (way !== "deleted") w.came("b.md", { hidden: true });
+      assert.equal(w.vm.opened.value?.path, "b.md", way);
+      leave(w);
+      assert.equal(w.vm.opened.value, null, way);
+      assert.deepEqual(visible(w.vm), before, `${way}: the canvas as it was`);
+      w.vm.setMode("spatial");
+      assert.deepEqual(w.vm.plan.value.frames.map((f) => f.id), before, `${way}: and so in Free`);
+      assert.deepEqual(w.kernel.sent("c", "show"), [], `${way}: nothing was shown there`);
+      w.vm.setMode("fit");
+      assert.ok(!shown(w.vm).some((id) => id.startsWith("view:")), `${way}: One again shows no closed file`);
+    }
+  }
+});
+
+test("a file that stands on the canvas already stays there when it was opened in One too; one hidden there stays hidden", async () => {
+  const w = withFiles();
+  w.came("a.md");
+  w.came("b.md", { hidden: true });
+  const before = visible(w.vm);
+  w.vm.select("chat");
+  for (const path of ["a.md", "b.md"]) {
+    await w.vm.open({ kind: "file", path }, async () => "never", { beside: true });
+    assert.ok(shown(w.vm).includes(`view:${path}`));
+    w.vm.back();
+  }
+  assert.deepEqual(visible(w.vm), before);
+  assert.deepEqual([w.kernel.sent("c", "hide"), w.kernel.sent("c", "show")], [[], []]);
+});
+
+test("a state read again while a file is open in One keeps it open", async () => {
   const w = withFiles();
   w.vm.select("chat");
-  await w.open("x/a.png", { beside: true, among });
-  w.vm.back();
-  assert.deepEqual(w.kernel.sent("c", "hide"), []);
+  await w.open("a.md", { beside: true });
+  w.vm.took({ ...STATE, cells: [...STATE.cells, { id: "view:a.md", display_name: "a.md", handler_module: "h", has_renderer: true, place: { hidden: true } }], order: [...STATE.order, "view:a.md"] });
+  assert.equal(w.vm.opened.value?.path, "a.md");
+  assert.ok(shown(w.vm).includes("view:a.md"));
 });
 
 // A HIDDEN VIEW OPENED WHILE OLDER NEWS IS STILL ON ITS WAY: the page sent `show`, and a `state` asked for before it, or

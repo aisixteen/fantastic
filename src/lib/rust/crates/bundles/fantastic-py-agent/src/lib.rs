@@ -559,6 +559,11 @@ async fn launch(
     );
     run.task_ids.lock().expect("task ids").insert(task.0);
     run.job.send_replace(Job::Asked);
+    // a delete that came during the steps above saw no start on its way and did not wait for one: nothing starts
+    if run.stopped() {
+        run.job.send_replace(Job::Refused);
+        return Ok(());
+    }
     let (tx, rx) = oneshot::channel();
     let (k, r, to) = (Arc::clone(kernel), Arc::clone(run), spec.exec.clone());
     kernel

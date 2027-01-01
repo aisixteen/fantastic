@@ -6,7 +6,7 @@
 import { effect, untracked } from "../../client/vm.js";
 import { DockVM, GroupVM } from "./dock_vm.js";
 import { createDnd } from "./dock_dnd.js";
-import { columnLeaf, isGroup, ofCells } from "./dock_state.js";
+import { columnLeaf, dragOver, isGroup, ofCells } from "./dock_state.js";
 import { mountDock } from "./dock_view.js";
 import { columnsTop, leafHead } from "./canvas_state.js";
 
@@ -29,14 +29,16 @@ export function createDocking(o) {
   // ─── what the canvas feeds it: a frame's box, a cell head's drag ───
   const register = (cell, el) => (isGroup(cell) ? () => {} : dnd.register(cell.id, el));
   /** A cell's head is being dragged: the zone under the pointer shows. `moved` is what ends the drag where nothing took it: it is
-   *  called with the box, and not called when a dock took the drop. */
-  const dragCell = (id, moved) => {
+   *  called with the box, and not called when a dock took the drop. A press that stays where it is (`from`, its event) is
+   *  no drag: over a cell that lies under this one it docks nothing. */
+  const dragCell = (from, id, moved) => {
     let took = false;
-    const move = (e) => dnd.over(e.clientX, e.clientY, id);
+    const drag = dragOver(from, dnd, id);
+    const move = (e) => drag.over(e);
     const up = (e) => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up, true);
-      const h = dnd.hit(e.clientX, e.clientY, id);
+      const h = drag.hit(e);
       dnd.end();
       took = h !== null;
       if (took) void vm.drop(id, h.id, h.zone);

@@ -5,6 +5,22 @@
 
 import { dropZone, insert, leaf, members, normalize } from "./dock.js";
 
+/** A press at `from` became a drag: asked with each later event of the pointer, true from the first one more than 5 px off it. */
+export function dragFrom(from) {
+  let on = false;
+  return (e) => (on = on || Math.hypot(e.clientX - from.clientX, e.clientY - from.clientY) > 5);
+}
+
+/** The drag of agent `id` from the press `from` over the targets of `dnd`: `over(e)` shows the zone under the pointer, `hit(e)` is
+ *  where it is let go; both are nothing while the press has not become a drag. */
+export function dragOver(from, dnd, id) {
+  const far = dragFrom(from);
+  return {
+    over: (e) => (far(e) ? dnd.over(e.clientX, e.clientY, id) : null),
+    hit: (e) => (far(e) ? dnd.hit(e.clientX, e.clientY, id) : null),
+  };
+}
+
 /** The bundle a view group runs. */
 export const GROUP = "view_group.tools";
 

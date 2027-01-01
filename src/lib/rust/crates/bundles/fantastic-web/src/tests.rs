@@ -428,7 +428,7 @@ async fn stage_web_with_ws_leg(tmp: &TempDir, web_id: &str, open_leg: bool) -> (
 }
 
 /// The common case: an OPEN leg.
-async fn stage_web_with_ws(tmp: &TempDir, web_id: &str) -> (Arc<Kernel>, u16) {
+pub(crate) async fn stage_web_with_ws(tmp: &TempDir, web_id: &str) -> (Arc<Kernel>, u16) {
     stage_web_with_ws_leg(tmp, web_id, true).await
 }
 
@@ -1495,7 +1495,7 @@ async fn finished_call_handles_are_pruned_before_the_next_push() {
 /// Stage one `web` host with an OPEN `web_rest` child and an OPEN
 /// `file_bridge` rooted at `<tmp>/served`, booted and accepting. The shape
 /// every HTTP-envelope twin below needs.
-async fn stage_host(tmp: &TempDir, web_id: &str, rest_id: &str, fb_id: &str) -> (Arc<Kernel>, u16) {
+pub(crate) async fn stage_host(tmp: &TempDir, web_id: &str, rest_id: &str, fb_id: &str) -> (Arc<Kernel>, u16) {
     let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
         state_dir: tmp.path().join(".fantastic"),
         work_dir: tmp.path().to_path_buf(),
@@ -1613,7 +1613,7 @@ fn event_frame_bytes_use_spaced_separators_and_ascii_escapes() {
 
 /// Freeze the clock: from here on only `tokio::time::advance` moves it. The task that
 /// always yields keeps the runtime from idling, which would advance it by itself.
-fn hold_clock() {
+pub(crate) fn hold_clock() {
     tokio::time::pause();
     tokio::spawn(async {
         loop {
@@ -1623,7 +1623,7 @@ fn hold_clock() {
 }
 
 /// Move the held clock on by `by` and let the server react to it.
-async fn pass_time(by: Duration) {
+pub(crate) async fn pass_time(by: Duration) {
     tokio::time::advance(by).await;
     for _ in 0..2000 {
         tokio::task::yield_now().await;
@@ -1631,7 +1631,7 @@ async fn pass_time(by: Duration) {
 }
 
 /// The next item of `ty` on `rx` while the clock is held, within 5 s of real time.
-async fn next_held(rx: &mut fantastic_kernel::inbox::InboxReceiver, ty: &str) -> Value {
+pub(crate) async fn next_held(rx: &mut fantastic_kernel::inbox::InboxReceiver, ty: &str) -> Value {
     let end = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         while let Some(item) = rx.try_recv() {
@@ -1888,7 +1888,7 @@ async fn rest_post_accepts_bodies_over_2mb() {
 }
 
 /// Shared teardown.
-async fn stop(kernel: &Arc<Kernel>, web_id: &str) {
+pub(crate) async fn stop(kernel: &Arc<Kernel>, web_id: &str) {
     let _ = fantastic_kernel::test_support::send_settled(
         kernel,
         vec![Item::new(AgentId::from(web_id), json!({"type": "stop"}))],

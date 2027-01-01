@@ -6,6 +6,7 @@ Wide:
 
 1. no agents list, no kernels list, no view switch; every shown cell is drawn, its head says its name;
 2. a press on a cell's head chooses it, and it alone;
+   2b. a press on the head of a cell that lies over another leaves both as they are, docked into no group;
 3. two chats ask the person (one of them twice): each head says it asks, each chat counts its open questions over its input, and no question takes the focus;
 4. Alt+N goes to the next open question of the chat, after its last to the next asking chat, and round again; a digit answers the question it is at;
 5. zoomed far out every cell is a card with its name, zoomed back it is its view again;

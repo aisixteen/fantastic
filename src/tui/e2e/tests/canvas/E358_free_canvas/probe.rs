@@ -173,6 +173,12 @@ async fn zoom(pg: &Page, dy: i32) -> Result<()> {
     pg.settled().await
 }
 
+/// Whether the second chat's cell stands `x` px right of the first one's.
+async fn apart(ui: &Ui<'_>, x: f64) -> Result<bool> {
+    let (a, b) = (ui.cell(CHATS[0].0).frame().rect().await?, ui.cell(CHATS[1].0).frame().rect().await?);
+    Ok(a.zip(b).is_some_and(|(a, b)| (b.x - a.x - x).abs() < 3.0))
+}
+
 /// The wide page: every promise of the free canvas.
 async fn wide(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let ui = Ui::new(pg);
@@ -215,6 +221,21 @@ async fn wide(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
         "wide: 2 a press on a cell's head chooses it, and it alone",
         ok,
     );
+    // 2b: a press on the head of a cell that lies over another docks nothing (#1516)
+    let [x, y, w, h] = CHATS[1].1;
+    let lay = |x: i64| rig.page_call(CANVAS, CANVAS, json!({"type": "move", "id": ids[1], "x": x, "y": y, "w": w, "h": h}));
+    // the chosen cell is the one on top
+    ui.cell(&ids[1]).part("frame-face").click().await?;
+    lay(240).await?;
+    let laid = ui.until(10.0, || apart(&ui, 200.0)).await?;
+    ui.cell(&ids[1]).part("frame-face").click().await?;
+    // NO EVENT: a group that never comes says nothing; its `create` takes far less
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let cells = canvas.cells().await?;
+    info.insert("pressed over another".into(), json!({"laid": laid, "cells": cells}));
+    r.set("wide: 2b a press on the head of a cell that lies over another leaves both as they are", laid && ids.iter().all(|id| cells.contains(id)) && !cells.iter().any(|c| c.starts_with("view_group")));
+    lay(x).await?;
+    ui.until(10.0, || apart(&ui, 440.0)).await?;
     questions(pg, &ui, r, info).await?;
     // 5: far away
     let card = |id: &str| ui.cell(id).part("far-card");

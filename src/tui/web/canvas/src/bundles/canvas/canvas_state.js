@@ -600,6 +600,19 @@ export async function landSteps(
   return dropSteps(m, plan, (await presets())?.records);
 }
 
+/** How far a cell made where another lies is put from it, px, and after how many of these steps the row starts again. */
+const STEP_ASIDE = 32;
+const STEPS_ASIDE = 10;
+
+/** World point (x, y), moved aside while a cell of `cells` lies there (a hidden one too: it may come back): a cell made on
+ *  top of another would cover it whole. */
+export function besideCells(cells, x, y) {
+  const at = (n) => ({ x: Math.round(x) + n * STEP_ASIDE, y: Math.round(y) + n * STEP_ASIDE });
+  const lies = (p) => [...cells.values()].some((c) => Math.abs(c.place.x - p.x) < STEP_ASIDE / 2 && Math.abs(c.place.y - p.y) < STEP_ASIDE / 2);
+  for (let n = 0; n < STEPS_ASIDE; n++) if (!lies(at(n))) return at(n);
+  return at(cells.size % STEPS_ASIDE);
+}
+
 /** The steps a drop takes: each planned item where `dropPlan` put it. */
 export function dropSteps(m, plan, records) {
   const out = [];
@@ -614,7 +627,7 @@ export function dropSteps(m, plan, records) {
       out.push({ kind: "stop", text: NO_PRESETS });
       return out;
     }
-    out.push({ kind: "make", payload: { type: "create", record: fileRecord(records.file, it.kind, it.path), meta: { x: Math.round(x), y: Math.round(y), w: DROP_SLOT.width, h: DROP_SLOT.height } } });
+    out.push({ kind: "make", payload: { type: "create", record: fileRecord(records.file, it.kind, it.path), meta: { ...besideCells(m.cells, x, y), w: DROP_SLOT.width, h: DROP_SLOT.height } } });
   }
   return out;
 }

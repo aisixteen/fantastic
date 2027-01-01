@@ -487,7 +487,7 @@ export class PreviewVM extends ViewModel {
     const c = this.content;
     switch (c.k) {
       case "none":
-        return { k: "message", cls: "pv-empty", text: "Select a file or an agent in the tree." };
+        return { k: "message", cls: "pv-empty", text: untracked(() => this.target()).path === null ? "Select a file or an agent in the tree." : "Loading…" };
       case "error":
         return { k: "message", cls: "pv-error", text: c.error };
       case "deleted":

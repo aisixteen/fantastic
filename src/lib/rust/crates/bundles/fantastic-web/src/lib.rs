@@ -35,7 +35,9 @@
 
 #![deny(missing_docs)]
 
+mod alive;
 mod handlers;
+mod kept;
 pub(crate) mod mimetypes;
 mod mimetypes_table;
 pub(crate) mod origin;
@@ -582,6 +584,7 @@ async fn start_serving(
     let port = listener.local_addr().map_or(port, |a| a.port());
     let dynamic = DynamicRouter {
         state: state.clone(),
+        port,
         table: Arc::clone(table),
     };
     // an answer leaves at once: held back for the page's receipt of the frame before it, each call took 40 ms more
@@ -769,6 +772,8 @@ pub(crate) fn read_rec(agent_id: &AgentId, kernel: &Kernel) -> Map<String, Value
 #[derive(Clone)]
 struct DynamicRouter {
     state: AppState,
+    /// The port the listener has: known here before the record is written.
+    port: u16,
     table: Arc<AsyncRwLock<RouteTable>>,
 }
 
@@ -812,11 +817,13 @@ impl tower::Service<Request<Body>> for DynamicRouter {
         let state = self.state.clone();
         let table = Arc::clone(&self.table);
         let inherited = state.inherited.clone();
+        let port = self.port;
         Box::pin(async move {
             inherited
                 .scope(async move {
                     // The origin guard: in front of EVERY route, the record read per request.
-                    let rec = read_rec(&state.web_agent_id, &state.kernel);
+                    let mut rec = read_rec(&state.web_agent_id, &state.kernel);
+                    rec.insert("port".into(), json!(port));
                     if let Some(refused) = origin::guard(state.web_agent_id.as_str(), &rec, &req) {
                         return Ok(refused);
                     }
@@ -829,6 +836,10 @@ impl tower::Service<Request<Body>> for DynamicRouter {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_alive;
+#[cfg(test)]
+mod tests_kept;
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =

@@ -714,7 +714,7 @@ pub(crate) fn forget(kernel: &Kernel, self_id: &str) {
 pub(crate) struct Routed {
     /// The agent's own incarnation, stops and clears when its pass ended.
     pub(crate) own: Born,
-    /// Holds the late replies back until its calls are answered ([`crate::life::Asked`]).
+    /// Its calls whose replies come back, counted while they are out ([`crate::life::Asked`]).
     pub(crate) asked: Option<Arc<crate::life::Asked>>,
     /// The answer's raw text (thinking marked).
     pub(crate) text: String,

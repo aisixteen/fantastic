@@ -19,6 +19,7 @@ import { members, resize, show } from "./dock.js";
 import { DOCK_CSS } from "./dock_styles.js";
 import { drawFace } from "../../client/face_view.js";
 import { inPlace } from "./scroll_places.js";
+import { dragFrom } from "./dock_state.js";
 
 /** The parts this draws (a keyed part is its name and a colon). */
 export const PARTS = ["dock", "leaf", "leaf-head", "leaf-title", "leaf-line", "leaf-body", "tab:", "dock-handle"];
@@ -85,10 +86,10 @@ export function mountDock(o) {
   // ─── a drag of a leaf or a tab: the grey zone under the pointer, then a drop or the way out ───
   const drag = (e, id) => {
     if (e.button !== 0) return;
-    const [sx, sy] = [e.clientX, e.clientY];
+    const far = dragFrom(e);
     let on = false;
     const move = (ev) => {
-      on = on || Math.hypot(ev.clientX - sx, ev.clientY - sy) > 5;
+      on = far(ev);
       if (on) dnd.over(ev.clientX, ev.clientY, id);
     };
     const done = (ev) => {

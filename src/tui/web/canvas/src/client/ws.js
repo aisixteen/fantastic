@@ -19,6 +19,12 @@ import { decodeFrame, encodeFrame } from "./frame.js";
 // the launch answered. A socket that drops cuts off the calls it carried (they resolve
 // with a `transport_error` refusal), reconnects, and sends every watch again; a call made
 // while there is no socket waits for the next one.
+//
+// A LINE CAN DIE WITH NOBODY CLOSING THE SOCKET (a stalled tunnel, a computer that slept): the
+// page would show the last state it had for good. So a page that heard nothing for a while asks
+// the canvas for its `reflect`, and when nothing at all comes back it takes a new socket, which
+// reads the state again (#1517). Each socket given up doubles the patience with the next, so a
+// slow line that carries one large answer is not cut again and again; an answer resets it.
 
 /** `ws://<host>/<canvas>/ws` for this page's location. */
 export function socketUrl(loc, canvas) {
@@ -26,6 +32,9 @@ export function socketUrl(loc, canvas) {
 }
 
 const OPEN = 1;
+/** A silence this long is asked about; an answer may take this long before the socket is given up. */
+const QUIET_MS = 15000;
+const PATIENCE_MS = 10000;
 const CUT = { error: "the page's socket closed before the answer came", reason: "transport_error", hint: "the page reconnects on its own; send it again" };
 
 /** A reply the page reads again on its next (re)connect, never a refusal to show: the socket
@@ -57,12 +66,47 @@ export class Ws {
   retry;
   closed = false;
   timer = null;
+  /** when the last frame came (or the socket was asked for) */
+  heard = 0;
+  /** since when an answer is waited for, or null */
+  asked = null;
+  patience;
+  pulse = null;
+  wake = () => this.beat(true);
 
   constructor(o) {
     const socket = o.socket ?? ((url) => new WebSocket(url));
-    this.o = { url: o.url, canvas: o.canvas, retryMs: o.retryMs ?? 250, socket };
+    this.o = { url: o.url, canvas: o.canvas, retryMs: o.retryMs ?? 250, quietMs: o.quietMs ?? QUIET_MS, patienceMs: o.patienceMs ?? PATIENCE_MS, socket };
     this.retry = this.o.retryMs;
+    this.patience = this.o.patienceMs;
     this.open();
+    this.pulse = setInterval(() => this.beat(), this.o.quietMs / 3);
+    this.pulse?.unref?.(); // never what keeps a program running
+    globalThis.document?.addEventListener?.("visibilitychange", this.wake);
+  }
+
+  /** Is the line alive? Asks after a silence (at once when the page comes back to sight), and
+   *  takes a new socket when nothing came back in time. */
+  beat(back = false) {
+    const s = this.sock;
+    if (s === null || (back && globalThis.document?.hidden)) return;
+    const now = Date.now();
+    if (this.asked !== null) {
+      if (now - this.asked < this.patience) return;
+      this.patience = Math.min(this.patience * 2, 8 * this.o.patienceMs);
+      console.warn("[ws] the line went silent; taking a new socket");
+      this.lost(s);
+      s.close();
+      return;
+    }
+    if (s.readyState !== OPEN) this.asked = this.heard; // still connecting: the same patience
+    else if (back || now - this.heard >= this.o.quietMs) {
+      this.asked = now;
+      // the canvas's fixed list: an answer that reads no agent (its reflect walks the tree)
+      void this.sendCall(this.o.canvas, { type: "presets" }).then((a) => {
+        if (!wasCut(a)) this.patience = this.o.patienceMs;
+      });
+    }
   }
 
   /** The opened canvas. */
@@ -74,28 +118,40 @@ export class Ws {
     const s = this.o.socket(this.o.url);
     s.binaryType = "arraybuffer";
     this.sock = s;
+    this.heard = Date.now();
+    this.asked = null;
     s.onopen = () => {
+      this.heard = Date.now();
+      this.asked = null;
       this.retry = this.o.retryMs;
       // every watch again (a fresh socket holds none), then what waited for the socket
       for (const [src, c] of this.counts) if (c > 0) s.send(JSON.stringify({ type: "watch", src }));
       for (const c of this.queued.splice(0)) this.carry(s, c);
       this.reread();
     };
-    s.onmessage = (e) => this.onFrame(e.data);
-    s.onerror = () => {};
-    s.onclose = () => {
-      if (this.sock !== s) return;
-      this.sock = null;
-      // the calls it carried are cut off: they resolve as a refusal, never hang
-      for (const [, done] of this.pending) done({ ...CUT });
-      this.pending.clear();
-      if (this.closed) return;
-      this.timer = setTimeout(() => {
-        this.timer = null;
-        if (!this.closed) this.open();
-      }, this.retry);
-      this.retry = Math.min(this.retry * 2, 5000);
+    s.onmessage = (e) => {
+      if (this.sock !== s) return; // given up: the new socket reads the state
+      this.heard = Date.now();
+      this.asked = null;
+      this.onFrame(e.data);
     };
+    s.onerror = () => {};
+    s.onclose = () => this.lost(s);
+  }
+
+  /** Socket `s` is gone: what it carried is cut off, and the next one is opened after the pause. */
+  lost(s) {
+    if (this.sock !== s) return;
+    this.sock = null;
+    // the calls it carried are cut off: they resolve as a refusal, never hang
+    for (const [, done] of this.pending) done({ ...CUT });
+    this.pending.clear();
+    if (this.closed) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (!this.closed) this.open();
+    }, this.retry);
+    this.retry = Math.min(this.retry * 2, 5000);
   }
 
   /** Every open listener: the views read their state again (a reconnect, or events the server dropped). */
@@ -258,6 +314,8 @@ export class Ws {
   close() {
     this.closed = true;
     if (this.timer !== null) clearTimeout(this.timer);
+    clearInterval(this.pulse);
+    globalThis.document?.removeEventListener?.("visibilitychange", this.wake);
     this.sock?.close();
     // no socket comes any more for what waited for one
     for (const c of this.queued.splice(0)) c.done({ ...CUT });

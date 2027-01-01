@@ -11,6 +11,9 @@
 //! then the model stops while a call of it is out.
 //! That reaches the page, and the chat's row in the list stays the very element it was, so its animation runs on.
 //!
+//! E353_goes_on (#1519): a chat makes two calls, goes on from the first reply with a command of a minute, and the second
+//! reply comes: it is read and answered while that command runs. The command's own end is read too.
+//!
 //! E353_icon (#984): the page's head links an icon, and the link answers with an image the browser decodes.
 //!
 //! E353_hidden (#1251): the person hides a part of the sidebar, then the canvas says its `redraw` of the sidebar, as it does
@@ -53,6 +56,14 @@ const WORD: &str = "writing";
 /// The person's message that has [`HELD`] run [`SLOW`], so its reply is out for a while.
 const WAIT_FOR_IT: &str = "e353 run the slow one";
 const SLOW: [&str; 2] = ["sleep", "4"];
+/// The chat of [`goes_on`], the person's message that has it make its two calls, and what it says to each reply.
+const GOES_ON: &str = "chat_e353_goes_on";
+const BOTH: &str = "e353 run both";
+const SAID: [&str; 3] = [
+    "the quick one is in, now the long one",
+    "the second one is in",
+    "the long one is in",
+];
 /// What runs in [`EXEC`] until the test stops it.
 const LASTS: [&str; 2] = ["sleep", "60"];
 /// The sidebar, whose lists [`hidden`] hides, and the agents list in it.
@@ -80,6 +91,7 @@ pub fn shown(id: &str) -> &'static [&'static str] {
         "E353_newest" => &[LONG],
         "E353_finished" => &[RUNS],
         "E353_steady" => &[HELD],
+        "E353_goes_on" => &[GOES_ON],
         _ => &[],
     }
 }
@@ -103,6 +115,7 @@ pub fn seeds(url: &str) -> (Vec<Value>, Vec<(String, Value)>) {
         chat(url, LONG, json!({}), json!({})),
         chat(url, RUNS, json!({EXEC: {"call": ["start"]}}), json!({})),
         chat(url, HELD, json!({EXEC: {"call": ["run"]}}), json!({})),
+        chat(url, GOES_ON, json!({EXEC: {"call": ["run"]}}), json!({})),
     ];
     let (mut cells, agents): (Vec<_>, Vec<_>) = chats.into_iter().unzip();
     cells.push(json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^echo {PRINTS}$"), format!("^{}$", SLOW.join(" ")), format!("^{}$", LASTS.join(" "))]}));
@@ -132,6 +145,7 @@ pub async fn case(
         "E353_newest" => newest(&rp, page, r, info).await,
         "E353_finished" => finished(stub, &rp, r, info).await,
         "E353_steady" => steady(stub, rig.port, &url, &rp, r, info).await,
+        "E353_goes_on" => goes_on(rig, stub, &rp, r, info).await,
         "E353_icon" => icon(&rp, r, info).await,
         "E353_hidden" => hidden(rig.port, &rp, r, info).await,
         "E353_folders" => folders(rig, &rp, r, info).await,
@@ -447,8 +461,10 @@ async fn steady(
     );
     // the list says done as the reply is drawn: the light starts with the next frame
     let noted = || async { js::answer("the page", pg.js(&js::wrap(files::SWEEPS)).await?) };
-    ui.until(5.0, || async { Ok(noted().await?.as_array().is_some_and(|a| !a.is_empty())) })
-        .await?;
+    ui.until(5.0, || async {
+        Ok(noted().await?.as_array().is_some_and(|a| !a.is_empty()))
+    })
+    .await?;
     let lights = noted().await?;
     info.insert("E353_steady: lights".into(), lights.clone());
     r.set(
@@ -461,6 +477,87 @@ async fn steady(
                     && l["ms"].as_f64() >= Some(1000.0)
             })
         }),
+    );
+    Ok(())
+}
+
+/// A call of [`EXEC`]'s `run` with `line`, as a model writes it.
+fn run_call(line: [&str; 2]) -> String {
+    let [command, arg] = line;
+    format!(
+        r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"type":"run","command":"{command}","args":["{arg}"]}}}}"#
+    )
+}
+
+/// #1519: what the chat has is read while a long call runs. The model's answer follows what its newest message says: the
+/// person's two calls, then the quick one's reply, then the second one's, then the long one's.
+async fn goes_on(
+    rig: &Rig,
+    stub: &Mock,
+    pg: &Page,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    let step = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let at = std::sync::Arc::clone(&step);
+    stub.set_script(move |_| {
+        let said = match at.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            0 => format!("{}\n{}", run_call(["echo", PRINTS]), run_call(SLOW)),
+            1 => format!("{}\n{}", SAID[0], run_call(LASTS)),
+            2 => SAID[1].to_string(),
+            _ => SAID[2].to_string(),
+        };
+        (said, Plan::default())
+    });
+    let ui = Ui::new(pg);
+    let chat = ui.chat_of(GOES_ON);
+    if !chat.wait_drawn(30.0).await? {
+        return Err(format!("the chat view {GOES_ON} never drew").into());
+    }
+    let long = || async {
+        let st = rig.cell_call(EXEC, json!({"type": "status"})).await?;
+        let jobs = st["jobs"].as_array().cloned().unwrap_or_default();
+        Ok::<Option<Value>, fantastic_e2e::Error>(
+            jobs.iter()
+                .find(|j| j["status"] == "running")
+                .map(|j| j["job_id"].clone()),
+        )
+    };
+    let says = |text: &'static str| async move {
+        let rows = chat.rows().await?;
+        Ok(rows["agent"].as_array().is_some_and(|a| {
+            a.iter()
+                .any(|m| m.as_str().is_some_and(|m| m.contains(text)))
+        }))
+    };
+    chat.say(BOTH).await?;
+    let first = ui.until(30.0, || says(SAID[0])).await?;
+    // the second command runs 4 s, the long one 60 s: what is said before the long one ends was not held by it
+    let second = ui.until(20.0, || says(SAID[1])).await?;
+    let runs = long().await?;
+    let state = chat.part("state")?;
+    let waits = ui
+        .until(5.0, || async {
+            Ok(state.text().await?.as_deref() == Some("waiting"))
+        })
+        .await?;
+    info.insert(
+        "E353_goes_on".into(),
+        json!({"first": first, "second": second, "the long one runs": runs, "waits": waits, "requests": step.load(std::sync::atomic::Ordering::SeqCst)}),
+    );
+    r.set(
+        "E353_goes_on: 1 a reply that comes while a newer long command runs is read and answered at once; the chat says it still waits",
+        first && second && runs.is_some() && waits,
+    );
+    if let Some(job) = runs {
+        rig.cell_call(EXEC, json!({"type": "stop", "job_id": job}))
+            .await?;
+    }
+    let end = ui.until(30.0, || says(SAID[2])).await?;
+    let requests = step.load(std::sync::atomic::Ordering::SeqCst);
+    r.set(
+        "E353_goes_on: 2 the long command's end is read too, in four requests all in all",
+        end && requests == 4,
     );
     Ok(())
 }
@@ -529,36 +626,77 @@ async fn opens(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
     let agents: Vec<String> = rig.host_ids();
     let mut refused = Vec::new();
     for id in &agents {
-        let own = rig.page_call(CANVAS, id, json!({"type": "reflect", "tree": "none"})).await?;
-        let view = rig.page_call(CANVAS, "kernel", json!({"type": "renderer", "id": id})).await?;
+        let own = rig
+            .page_call(CANVAS, id, json!({"type": "reflect", "tree": "none"}))
+            .await?;
+        let view = rig
+            .page_call(CANVAS, "kernel", json!({"type": "renderer", "id": id}))
+            .await?;
         if !own["error"].is_null() || !view["error"].is_null() {
             refused.push(json!([id, own["error"], view["error"]]));
         }
     }
     info.insert("E353_opens: agents".into(), json!(agents));
     info.insert("E353_opens: refused".into(), json!(refused));
-    r.set("E353_opens: 1 every agent of the tree tells the page what it is, and its view", agents.len() > 20 && refused.is_empty());
+    r.set(
+        "E353_opens: 1 every agent of the tree tells the page what it is, and its view",
+        agents.len() > 20 && refused.is_empty(),
+    );
     let mut keys = Vec::new();
-    for store in ["page_credentials", "cli_credentials", "keychain_credentials"] {
-        let got = rig.page_call(CANVAS, store, json!({"type": "get", "ref": "x"})).await?;
+    for store in [
+        "page_credentials",
+        "cli_credentials",
+        "keychain_credentials",
+    ] {
+        let got = rig
+            .page_call(CANVAS, store, json!({"type": "get", "ref": "x"}))
+            .await?;
         keys.push(got["error"].clone());
     }
     info.insert("E353_opens: get on a key store".into(), json!(keys));
-    r.set("E353_opens: 2 no key store gives the page a key", keys.iter().all(|e| e.as_str().is_some_and(|e| e.contains("get"))));
+    r.set(
+        "E353_opens: 2 no key store gives the page a key",
+        keys.iter()
+            .all(|e| e.as_str().is_some_and(|e| e.contains("get"))),
+    );
     // the person's clicks, row by row, on the whole tree
     let ask = |body: String| async move { js::answer("the page", pg.js(&js::wrap(&body)).await?) };
     ask(format!("(window.__before = true, localStorage.setItem('fantastic:canvas:{CANVAS}:view', 'fit'), location.reload(), true)")).await?;
-    kernel_fx::until(Duration::from_secs(30), || async { Ok(ask(files::PAGE_AGAIN.into()).await.is_ok_and(|v| v == json!(true))) }).await?;
-    let listed = kernel_fx::until(Duration::from_secs(30), || async { Ok(ask(files::AGENT_ROWS.into()).await?.as_array().is_some_and(|a| a.len() > 5)) }).await?;
+    kernel_fx::until(Duration::from_secs(30), || async {
+        Ok(ask(files::PAGE_AGAIN.into())
+            .await
+            .is_ok_and(|v| v == json!(true)))
+    })
+    .await?;
+    let listed = kernel_fx::until(Duration::from_secs(30), || async {
+        Ok(ask(files::AGENT_ROWS.into())
+            .await?
+            .as_array()
+            .is_some_and(|a| a.len() > 5))
+    })
+    .await?;
     ask(files::click("full-switch", 0)).await?;
-    kernel_fx::until(Duration::from_secs(15), || async { Ok(ask(files::AGENT_ROWS.into()).await?.as_array().is_some_and(|a| a.contains(&json!("exec")))) }).await?;
+    kernel_fx::until(Duration::from_secs(15), || async {
+        Ok(ask(files::AGENT_ROWS.into())
+            .await?
+            .as_array()
+            .is_some_and(|a| a.contains(&json!("exec"))))
+    })
+    .await?;
     // what the page is made of is no cell of it: its canvas, and the sidebar with the list these rows stand in
-    let rows: Vec<String> = serde_json::from_value::<Vec<String>>(ask(files::AGENT_ROWS.into()).await?)?.into_iter().filter(|id| ![CANVAS, SIDEBAR, LIST].contains(&id.as_str())).collect();
+    let rows: Vec<String> =
+        serde_json::from_value::<Vec<String>>(ask(files::AGENT_ROWS.into()).await?)?
+            .into_iter()
+            .filter(|id| ![CANVAS, SIDEBAR, LIST].contains(&id.as_str()))
+            .collect();
     info.insert("E353_opens: rows".into(), json!(rows));
     let mut wrong = Vec::new();
     for id in &rows {
         ask(files::press_agent_row(id)).await?;
-        let drawn = kernel_fx::until(Duration::from_secs(15), || async { Ok(!ask(files::opened(id)).await?.is_null()) }).await?;
+        let drawn = kernel_fx::until(Duration::from_secs(15), || async {
+            Ok(!ask(files::opened(id)).await?.is_null())
+        })
+        .await?;
         // what its view reads is there too, a refusal among it
         pg.settled().await?;
         let shown = ask(files::opened(id)).await?;
@@ -571,17 +709,32 @@ async fn opens(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
     // an exec agent at rest says so, and its terminal starts under that line (#1506)
     ask(files::press_agent_row(EXEC)).await?;
     let says = |words: &'static str| {
-        kernel_fx::until(Duration::from_secs(15), move || async move { Ok(ask(files::exec_strip()).await.is_ok_and(|v| v["text"] == json!(words) && v["over"] == json!(false))) })
+        kernel_fx::until(Duration::from_secs(15), move || async move {
+            Ok(ask(files::exec_strip())
+                .await
+                .is_ok_and(|v| v["text"] == json!(words) && v["over"] == json!(false)))
+        })
     };
     let rest = says("no job running").await?;
     let mut jobs = Vec::new();
     for _ in 0..2 {
-        jobs.push(rig.cell_call(EXEC, json!({"type": "start", "command": LASTS[0], "args": [LASTS[1]]})).await?["job_id"].clone());
+        jobs.push(
+            rig.cell_call(
+                EXEC,
+                json!({"type": "start", "command": LASTS[0], "args": [LASTS[1]]}),
+            )
+            .await?["job_id"]
+                .clone(),
+        );
     }
     let busy = says("2 jobs running").await?;
-    info.insert("E353_opens: strip".into(), json!([jobs, ask(files::exec_strip()).await.unwrap_or_default()]));
+    info.insert(
+        "E353_opens: strip".into(),
+        json!([jobs, ask(files::exec_strip()).await.unwrap_or_default()]),
+    );
     for job in &jobs {
-        rig.cell_call(EXEC, json!({"type": "stop", "job_id": job})).await?;
+        rig.cell_call(EXEC, json!({"type": "stop", "job_id": job}))
+            .await?;
     }
     let over = says("no job running").await?;
     r.set("E353_opens: 4 the terminal agent's view says how many jobs run, none or two, over a terminal that starts under their lines", rest && busy && over);
@@ -589,14 +742,24 @@ async fn opens(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
     let canvas = Ui::new(pg);
     let canvas = canvas.canvas();
     ask(files::press_agent_row(RUNS)).await?;
-    let read = || async { Ok(ask(files::NEWEST_SEEN.into()).await.is_ok_and(|v| v["seen"] == json!(true))) };
+    let read = || async {
+        Ok(ask(files::NEWEST_SEEN.into())
+            .await
+            .is_ok_and(|v| v["seen"] == json!(true)))
+    };
     let first = kernel_fx::until(Duration::from_secs(15), read).await?;
     for mode in ["spatial", "fit"] {
         canvas.set_view_mode(mode).await?;
     }
     let again = kernel_fx::until(Duration::from_secs(15), read).await?;
-    info.insert("E353_opens: after the switch".into(), ask(files::NEWEST_SEEN.into()).await.unwrap_or_default());
-    r.set("E353_opens: 5 a chat shown in One shows its newest message again after Free and One", first && again);
+    info.insert(
+        "E353_opens: after the switch".into(),
+        ask(files::NEWEST_SEEN.into()).await.unwrap_or_default(),
+    );
+    r.set(
+        "E353_opens: 5 a chat shown in One shows its newest message again after Free and One",
+        first && again,
+    );
     Ok(())
 }
 

@@ -425,3 +425,21 @@ test("a message the model reads only inside a fold is no point; the nearest ones
   assert.deepEqual(api.rewindFrom(hist(1, 2), all, 1), { inside: 6, before: null, last: null });
   assert.equal(api.rowSaid({ head: "a\n b " + "x".repeat(80) }).length, 61, "one line, cut");
 });
+
+test("a glide takes a part of the way each frame, whatever the frames' pace, and ends at its place", () => {
+  const one = api.cmGlide(100, 32), two = api.cmGlide(api.cmGlide(100, 16), 16);
+  assert.ok(Math.abs(one - two) < 1e-9 && one > 60 && one < 80, String(one));
+  assert.equal(api.cmGlide(0.5, 16), 0, "the last half pixel at once");
+  assert.ok(api.cmGlide(-100, 16) > -100 && api.cmGlide(-100, 16) < 0);
+  assert.equal(api.cmGlideFrom(900, 1000, 400), 900);
+  assert.equal(api.cmGlideFrom(0, 5000, 400), 4600, "never more than one view");
+});
+
+test("a row that moved is drawn from where it was; not where that would make the chat longer, nor over a whole view", () => {
+  assert.equal(api.cmMoved(0, 100, 130, 0, 400), -30, "pushed down by 30: drawn 30 above its place");
+  assert.equal(api.cmMoved(-10, 100, 130, 0, 400), -40, "on its way still: from where it is drawn");
+  assert.equal(api.cmMoved(0, 130, 100, 50, 400), 30, "moved up, with content enough below it");
+  assert.equal(api.cmMoved(0, 130, 100, 10, 400), 0);
+  assert.equal(api.cmMoved(0, 0, 900, 0, 400), 0);
+  assert.equal(api.cmMoved(0, 100, 100, 0, 400), 0);
+});

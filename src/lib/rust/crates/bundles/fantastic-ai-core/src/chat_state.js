@@ -231,6 +231,24 @@ export function cmStay(m, top, height, client) {
   m.following = height - top - client < END_PX;
 }
 export function cmFollow(m) { m.following = true; }
+
+// THE CHAT GLIDES: what moves goes to its place softly, a part of the way left in each frame, so a
+// place that moves on meanwhile is only a longer way. `ms` is the time since the frame before.
+var GLIDE_MS = 90;
+/** What is left of the way `d` (px) after `ms`; the last half pixel is done at once. */
+export function cmGlide(d, ms) {
+  var left = d * Math.exp(-Math.max(0, ms) / GLIDE_MS);
+  return Math.abs(left) < 0.5 ? 0 : left;
+}
+/** From where the view glides to its end: where it is, but never more than one view away. */
+export function cmGlideFrom(top, end, client) { return Math.max(top, end - client); }
+/** How far a row is drawn from its place after it moved: it was `was` px below the view's top and is `now`, and was
+ *  drawn `off` from there. A row drawn below its place would make the content longer, so it goes at once where its
+ *  foot would pass `room` (px to the content's end); so does a move over a whole view. */
+export function cmMoved(off, was, now, room, client) {
+  var d = off + was - now;
+  return Math.abs(d) < 1 || Math.abs(d) > client || d > room ? 0 : d;
+}
 // the "down" control is offered while the reader is not at the last message
 export function cmDownShown(m) { return !m.following; }
 // the composer: Enter or the button sends the text; with none, the button stops a running call

@@ -2728,3 +2728,83 @@ test("arrivals: what stands under the rows is no end of them; an answered questi
   assert.deepEqual(at([a, open], [a]), [undefined, "m-ask"]);
   assert.deepEqual(at([a, n], [a], [], [], [n]), [undefined, undefined], "a row drawn again");
 });
+
+test("the view glides to its new end frame by frame, counted as following all the way; the reader's wheel takes it there at once; less motion asked for: it jumps", async () => {
+  const frames = [], real = Date.now;
+  let ahead = 0;
+  Date.now = () => real() + ahead;
+  globalThis.requestAnimationFrame = (fn) => frames.push(fn);
+  globalThis.cancelAnimationFrame = () => {};
+  let calm = false;
+  globalThis.matchMedia = () => ({ get matches() { return calm; } });
+  try {
+    const pg = page(), st = store();
+    st.add("user", "hello");
+    const v = pg.mount(st.answer);
+    await drain();
+    const dialog = pg.root.getElementById("dialog"), model = pg.kept.get("lead");
+    const frame = (ms) => frames.shift()?.((now += ms));
+    dialog.clientHeight = 400;
+    dialog.scrollHeight = 2000;
+    pg.mutate();
+    assert.equal(dialog.scrollTop, 2000, "the first fill stands at its end at once (a browser clamps it)");
+    assert.equal(frames.length, 0);
+    ahead += 5000;
+    dialog.scrollTop = 1600;
+    dialog.fire("scroll");
+    // a message of 100 px came
+    dialog.scrollHeight = 2100;
+    pg.mutate();
+    assert.equal(dialog.scrollTop, 1600, "it has not jumped");
+    let now = performance.now();
+    const seen = [];
+    for (let i = 0; i < 200 && frames.length > 0; i++) {
+      frame(16);
+      seen.push(dialog.scrollTop);
+      dialog.fire("scroll");
+      assert.equal(model.following, true);
+    }
+    assert.ok(seen.length > 5 && seen[0] > 1600 && seen[0] < 1700 && seen.every((y, i) => i === 0 || y >= seen[i - 1]), seen.join(" "));
+    assert.equal(seen.at(-1), 1700);
+    assert.equal(frames.length, 0, "at its place nothing runs");
+    // the next one: the reader turns the wheel on the way
+    dialog.scrollHeight = 2300;
+    pg.mutate();
+    now = performance.now();
+    frame(16);
+    dialog.fire("wheel");
+    assert.equal(dialog.scrollTop, 2300);
+    dialog.scrollTop = 1850;
+    dialog.fire("scroll");
+    assert.equal(model.following, false, "scrolled up from the end: the reader's");
+    frame(16);
+    assert.deepEqual([dialog.scrollTop, frames.length], [1850, 0], "and no glide goes on");
+    // a message that comes between the turn of the wheel and the move it makes does not swallow that move
+    ahead += 5000;
+    dialog.scrollTop = 1900;
+    dialog.fire("wheel");
+    dialog.fire("scroll");
+    assert.equal(model.following, true, "back at the end");
+    dialog.fire("wheel");
+    dialog.scrollHeight = 2320;
+    pg.mutate();
+    dialog.scrollTop = 1890;
+    dialog.fire("scroll");
+    assert.deepEqual([model.following, frames.length], [false, 0]);
+    dialog.scrollHeight = 2300;
+    dialog.scrollTop = 1850;
+    ahead += 5000;
+    (pg.root.getElementById("down").onclick)();
+    assert.ok(frames.length === 1 && model.following);
+    for (let i = 0; i < 200 && frames.length > 0; i++) frame(16);
+    assert.equal(dialog.scrollTop, 1900);
+    calm = true;
+    dialog.scrollHeight = 2400;
+    pg.mutate();
+    assert.deepEqual([dialog.scrollTop, frames.length], [2400, 0]);
+    v.unmount();
+  } finally {
+    Date.now = real;
+    for (const k of ["requestAnimationFrame", "cancelAnimationFrame", "matchMedia"]) delete globalThis[k];
+  }
+});
