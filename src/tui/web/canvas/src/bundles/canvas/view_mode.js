@@ -1,7 +1,7 @@
 // THE CANVAS'S VIEW SWITCH: `fit | col | spatial` (#905). Pure: no DOM, no socket.
 //
 //   fit      the selected agent fills the canvas pane (the default)
-//   col      the cells as the columns of one dock (`dock_page.js`)
+//   col      the cells one under another, in one dock (`dock_page.js`)
 //   spatial  the free canvas
 //
 // A canvas whose record names no sidebar is the free canvas alone (#1366): `spatial`, and `col` on a tab

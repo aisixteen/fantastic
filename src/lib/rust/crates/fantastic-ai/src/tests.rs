@@ -1167,8 +1167,22 @@ fn ending(evs: &[Value]) -> &Value {
         .expect("an ending status")
 }
 
-/// An answer spent ENTIRELY reasoning holds no text and no call (#1359): the pass fails at
-/// once and nothing asks again. Durable history holds nothing of it — no empty assistant row
+/// Set a chat's `empty_retries` to 0: an empty answer fails its pass at once.
+pub(crate) async fn never_ask_again(kernel: &Arc<Kernel>, agent: &AgentId) {
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": agent.as_str(), "empty_retries": 0}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(r.get("error").is_none(), "update_agent refused: {r}");
+}
+
+/// An answer spent ENTIRELY reasoning holds no text and no call (#1359): the pass fails. Durable history holds nothing of it — no empty assistant row
 /// a later pass would read as an answer — only the error row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_thinking_only_answer_fails_the_pass_and_stores_no_answer() {
@@ -1176,6 +1190,7 @@ async fn a_thinking_only_answer_fails_the_pass_and_stores_no_answer() {
     let think_close = crate::grammar::Grammar::shipped().think_close();
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "thonly").await;
+    never_ask_again(&kernel, &backend).await;
     let s = script(
         &backend,
         vec![
@@ -3126,11 +3141,12 @@ async fn an_answer_of_text_alone_ends_the_chain() {
 }
 
 /// An answer that is ONLY thinking did not answer (#1359): the pass ends `failed` with the
-/// empty-answer error, once, with no `retrying` and no second request.
+/// empty-answer error, once; a chat with `empty_retries: 0` tells no `retrying` and asks no second time.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_answer_of_thinking_only_ends_failed_and_is_not_asked_again() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "dead_think").await;
+    never_ask_again(&kernel, &backend).await;
     let mut rx = rebind_backend_inbox(&kernel, &backend);
     let s = script(
         &backend,
@@ -8572,6 +8588,7 @@ async fn answer_only(
 ) -> (TempDir, Arc<MockScript>, Vec<Value>) {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, tag).await;
+    never_ask_again(&kernel, &backend).await;
     let reflect = call_envelope(backend.as_str(), json!({"type": "reflect"}), None);
     let status = call_envelope(backend.as_str(), json!({"type": "status"}), None);
     let s = script(
@@ -8641,7 +8658,7 @@ async fn a_draft_only_in_thinking_does_not_run() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn calls_only_in_thinking_fail_the_pass() {
-    // Nothing of it runs, and the answer holds no text: the pass fails at once (#1359).
+    // Nothing of it runs, and the answer holds no text: the pass fails (#1359).
     let (_t, _s, rows) = answer_only("ao3", 1, |r, _| format!("<think>{r}</think>")).await;
     assert!(empty_answer_row(&rows), "{rows:#?}");
     assert!(
@@ -9477,43 +9494,81 @@ async fn a_routing_name_beside_the_routing_is_delivered() {
     );
 }
 
-/// An empty answer is not asked again (#1359): the pass fails at once, and the answers
-/// scripted after it are never requested.
+/// An empty answer is asked again, the same request, up to the record's `empty_retries` (3 when
+/// it says none): an answer that comes meanwhile is the pass's, and nothing of the empty ones is
+/// stored; after the last one the pass fails.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_empty_answer_fails_the_pass_and_the_next_is_never_asked() {
-    let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_kernel(&tmp, "esc_t").await;
-    let dead = "\n\n";
-    let s = script(
-        &backend,
-        vec![pass(dead), pass(dead), pass("finished")],
-        Duration::ZERO,
-    );
-    let mut rx = rebind_backend_inbox(&kernel, &backend);
-    let _ = crate::tests::settled(
-        &kernel,
-        fantastic_kernel::test_support::send_settled(
+async fn an_empty_answer_is_asked_again_up_to_the_records_own_number() {
+    // the record's number, the empty answers before the good one, the requests, whether it fails
+    for (own, empty, asked, fails) in [
+        (None, 3, 4, false),
+        (None, 4, 4, true),
+        (Some(0), 1, 1, true),
+        (Some(5), 5, 6, false),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, backend) = mk_kernel(&tmp, "esc_t").await;
+        if let Some(n) = own {
+            let r = fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(
+                    AgentId::from("kernel_state"),
+                    json!({"type": "update_agent", "id": backend.as_str(), "empty_retries": n}),
+                )],
+            )
+            .await
+            .remove(0)
+            .result;
+            assert!(r.get("error").is_none(), "update_agent refused: {r}");
+        }
+        let mut answers: Vec<_> = (0..empty).map(|_| pass("\n\n")).collect();
+        answers.push(pass("finished"));
+        let s = script(&backend, answers, Duration::ZERO);
+        let mut rx = rebind_backend_inbox(&kernel, &backend);
+        let _ = crate::tests::settled(
             &kernel,
-            vec![Item::new(
-                backend.clone(),
-                json!({"type": "send", "client_id": "tab_esc", "text": "go"}),
-            )],
-        ),
-    )
-    .await;
-    assert!(
-        crate::tests::settle(&kernel).await,
-        "the agents never went quiet"
-    );
-    assert_eq!(s.passes_served(), 1, "the empty answer was asked again");
-    let evs = drain(&mut rx).await;
-    let last = ending(&evs);
-    assert_eq!(last["phase"], json!("failed"), "{evs:#?}");
-    assert_eq!(
-        last["detail"]["error"],
-        json!(crate::model_format::texts::EMPTY_ANSWER),
-        "{evs:#?}"
-    );
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(
+                    backend.clone(),
+                    json!({"type": "send", "client_id": "tab_esc", "text": "go"}),
+                )],
+            ),
+        )
+        .await;
+        assert!(
+            crate::tests::settle(&kernel).await,
+            "the agents never went quiet"
+        );
+        assert_eq!(s.passes_served(), asked, "{own:?}, {empty} empty");
+        let evs = drain(&mut rx).await;
+        let again: Vec<_> = evs
+            .iter()
+            .filter(|e| e["phase"] == json!("retrying"))
+            .map(|e| (e["detail"]["attempt"].clone(), e["detail"]["of"].clone()))
+            .collect();
+        let of = own.unwrap_or(3);
+        let want: Vec<_> = (1..asked).map(|n| (json!(n), json!(of))).collect();
+        assert_eq!(again, want, "{evs:#?}");
+        let last = ending(&evs);
+        if fails {
+            assert_eq!(last["phase"], json!("failed"), "{evs:#?}");
+            assert_eq!(
+                last["detail"]["error"],
+                json!(crate::model_format::texts::EMPTY_ANSWER),
+                "{evs:#?}"
+            );
+        } else {
+            assert_ne!(last["phase"], json!("failed"), "{evs:#?}");
+        }
+        let rows = conversation(&kernel, &backend).await;
+        let stored: Vec<_> = rows
+            .iter()
+            .map(|r| r["content"].as_str().unwrap_or("").to_string())
+            .collect();
+        assert_eq!(stored.len(), 2, "{rows:#?}");
+        assert_eq!(stored[1] == "finished", !fails, "{rows:#?}");
+    }
 }
 
 const DRIVER_TASK: &str =

@@ -50,9 +50,11 @@
 //!
 //! - `{type:"status", source, client_id, ts, phase, detail}` where `phase` ∈
 //!   `thinking|streaming|retrying` while a pass runs; a pass ENDS on
-//!   `done` (reason `ok`, `cancelled`) or `failed` (reason `error`, `timeout`,
+//!   `done` (reason `ok`, `cancelled`; `waits: true` while a reply to one of its calls is
+//!   still to come) or `failed` (reason `error`, `timeout`,
 //!   `gave_up`); outside a call, `paused` (the pause verb, or a boot whose store says paused)
-//!   and `idle` (a resume with nothing held).
+//!   and `idle` (a resume with nothing held; `waits: false`: the last reply
+//!   it waited for came and woke no pass).
 //! - `{type:"token", text, source, client_id}` — one per chunk.
 //! - `{type:"done", source, client_id}` — final event.
 //! - `{type:"context", ...}` — the compaction push half (see [`projection`]).
@@ -142,6 +144,7 @@ mod used;
 pub mod verbs;
 pub mod view;
 
+pub use life::waits;
 pub use agent_loop::BackendConfig;
 pub use constants::{CHAT_CARD_MAX_HEIGHT, USAGE_KEYS};
 pub use provider::{Provider, ProviderEvent, ProviderStream};

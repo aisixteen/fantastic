@@ -319,6 +319,49 @@ async fn an_ack_only_reply_is_stored_and_wakes_nothing() {
     );
 }
 
+/// THE AGENT IS NOT DONE WHILE A REPLY IS OUT: the end of its pass says that it waits, and the
+/// reply that wakes no pass (an ack) is told too. An answer with no call says neither.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_that_ends_with_a_call_out_says_it_waits() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, ids) = peers(&tmp, "waits", 2).await;
+    let (a, b) = (&ids[0], &ids[1]);
+    let _sa = script(
+        a,
+        vec![
+            pass(send_call(b.as_str(), "fyi", None)),
+            pass("nothing to do"),
+        ],
+        Duration::ZERO,
+    );
+    let _sb = script(b, vec![pass(DONE)], Duration::ZERO);
+    let mut rx = kernel.ensure_inbox(a);
+    let mut said = Vec::new();
+    for _ in 0..2 {
+        let go = json!({"type": "send", "client_id": "cli", "text": "go"});
+        let sent = vec![Item::new(a.clone(), go)];
+        let _ = crate::tests::settled(
+            &kernel,
+            fantastic_kernel::test_support::send_settled(&kernel, sent),
+        )
+        .await;
+        // the rest is said by a task of the agent's own
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        while let Some(v) = rx.try_recv() {
+            let p = v.into_payload();
+            if p["type"] == "status" && p["source"] == a.as_str() {
+                let phase = p["phase"].as_str().unwrap_or_default().to_string();
+                if matches!(phase.as_str(), "done" | "idle") {
+                    said.push((phase, p["detail"]["waits"].as_bool()));
+                }
+            }
+        }
+        assert!(!crate::waits(&kernel, a));
+    }
+    let want = [("done", Some(true)), ("idle", Some(false)), ("done", None)];
+    assert_eq!(said, want.map(|(p, w)| (p.to_string(), w)));
+}
+
 /// A REFUSED send wakes the sender (Q2): a refusal is news the model must read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_send_in_a_batch_wakes() {

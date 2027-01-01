@@ -517,8 +517,8 @@ test("a chat's robot has the colour the list's agent names, the plain one withou
   await flush();
   assert.deepEqual(of("lead"), { robot: "guard" });
   vm.dispose();
-  const moods = [null, { kind: "ask" }, { kind: "active", label: "writing" }, { kind: "active", label: "retrying" }, { kind: "active", label: "thinking" }, { kind: "done" }, { kind: "failed" }, { kind: "paused" }].map(api.moodOf);
-  assert.deepEqual(moods, ["idle", "asks", "writing", "retrying", "thinking", "done", "failed", "idle"]);
+  const moods = [null, { kind: "ask" }, { kind: "active", label: "writing" }, { kind: "active", label: "retrying" }, { kind: "active", label: "thinking" }, { kind: "active", label: "waiting" }, { kind: "done" }, { kind: "failed" }, { kind: "paused" }].map(api.moodOf);
+  assert.deepEqual(moods, ["idle", "asks", "writing", "retrying", "thinking", "waiting", "done", "failed", "idle"]);
 });
 
 // #1312: a list whose reflect was refused still answers, with no files agent to pin

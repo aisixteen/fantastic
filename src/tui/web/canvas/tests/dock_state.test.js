@@ -92,17 +92,19 @@ test("dragging a member out onto empty canvas: it leaves its group, then its own
 });
 
 test("the column view: every shown cell a column of one split row; tabs the browser kept stay; gone cells go; new ones join at the end", () => {
-  assert.deepEqual(columnsOf(null, ["a", "b", "c"]), { kind: "split", dir: "row", sizes: [1 / 3, 1 / 3, 1 / 3], items: [leaf("a"), leaf("b"), leaf("c")] });
+  assert.deepEqual(columnsOf(null, ["a", "b", "c"]), { kind: "split", dir: "col", sizes: [1 / 3, 1 / 3, 1 / 3], items: [leaf("a"), leaf("b"), leaf("c")] });
   assert.deepEqual(columnsOf(null, ["a"]), leaf("a"));
   assert.equal(columnsOf(null, []), null);
-  const kept = { kind: "split", dir: "row", sizes: [0.5, 0.5], items: [tabs(["a", "b"], 1), leaf("c")] };
+  const kept = { kind: "split", dir: "col", sizes: [0.5, 0.5], items: [tabs(["a", "b"], 1), leaf("c")] };
   assert.deepEqual(columnsOf(kept, ["a", "b", "c"]), kept);
   const grown = columnsOf(kept, ["a", "b", "c", "d"]);
   assert.deepEqual(members(grown), ["a", "b", "c", "d"]);
   assert.equal(grown.items[0].kind, "tabs", "the column with tabs stays");
   assert.ok(Math.abs(grown.sizes.reduce((x, y) => x + y, 0) - 1) < 1e-9);
   assert.deepEqual(members(columnsOf(kept, ["c"])), ["c"], "the cells it names that are not shown go");
-  assert.deepEqual(columnsOf(tabs(["a", "b"], 1), ["a", "b", "c"]).items.map((n) => n.kind), ["tabs", "leaf"], "a lone tree is the first column");
+  assert.deepEqual(columnsOf(tabs(["a", "b"], 1), ["a", "b", "c"]).items.map((n) => n.kind), ["tabs", "leaf"], "a lone tree is the first of them");
+  const beside = { kind: "split", dir: "row", sizes: [0.5, 0.5], items: [leaf("a"), leaf("b")] }, more = columnsOf(beside, ["a", "b", "c"]);
+  assert.deepEqual([more.dir, more.items[0].dir, more.items[1]], ["col", "row", leaf("c")], "two put side by side stay so, the next comes under them");
 });
 
 test("the browser's column tree is read back or is none", () => {

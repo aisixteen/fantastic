@@ -74,7 +74,7 @@ export function createDocking(o) {
     };
   };
 
-  // ─── THE COLUMN VIEW as a dock: one root `split row` of every shown cell, the browser's own tree ───
+  // ─── THE COLUMN VIEW as a dock: one root `split col` of every shown cell, the browser's own tree ───
   const colHost = document.createElement("div");
   colHost.dataset.part = "col-dock";
   colHost.hidden = true;

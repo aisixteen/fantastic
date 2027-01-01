@@ -220,8 +220,12 @@ test("a backend that does not say what its cache served shows no hit; a fork's c
   assert.deepEqual(line(f), []);
 });
 
-test("counts are read in thousands and millions", () => {
-  assert.deepEqual([0, 999, 1000, 1234, 41233, 999499, 999500, 1250000, 32000000].map(api.countText), ["0", "999", "1k", "1.2k", "41k", "999k", "1M", "1.3M", "32M"]);
+test("counts are read in thousands, millions, billions and trillions, and whole in the title (#1503)", () => {
+  assert.deepEqual([0, 999, 1000, 1234, 41233, 999499, 999500, 1250000, 32000000, 999499999, 999500000, 3998919269, 999500000000, 1234000000000, 2500000000000000].map(api.countText), ["0", "999", "1k", "1.2k", "41k", "999k", "1M", "1.3M", "32M", "999M", "1B", "4B", "1T", "1.2T", "2500T"]);
+  const m = api.cmNew("c");
+  api.cmSeen(m, [counted(5, { prompt: 900 }, { prompt: 3988603472, completion: 10315797 })], () => null);
+  const t = api.aboutParts(m).find((x) => x.part === "tokens");
+  assert.deepEqual([t.text, t.title], ["4B tokens", "tokens used since the chat began: 3\u202f988\u202f603\u202f472 in, 10\u202f315\u202f797 out"]);
 });
 
 test("a fork's head total is its own: the rows it was copied carry its parent's (#1321)", () => {

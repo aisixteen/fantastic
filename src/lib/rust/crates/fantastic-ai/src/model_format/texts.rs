@@ -73,7 +73,8 @@ pub(crate) const REPORT_OTHER_FORM: &str = include_str!("res/texts/report_other_
 /// The reason of the `stop` the harness writes after the last malformed attempt: `{n}`,
 /// the number of attempts (1.8). It holds no text of any attempt.
 pub(crate) const STOP_REASON: &str = include_str!("res/texts/stop_reason.txt");
-/// The error of a pass whose answer held no text and no call (#1359): it fails at once.
+/// The error of a pass whose answer held no text and no call (#1359), asked again
+/// `empty_retries` times.
 pub(crate) const EMPTY_ANSWER: &str = include_str!("res/texts/fault_empty_answer.txt");
 
 // ── the faults of a call that parsed as JSON but is not one of ours ──────────

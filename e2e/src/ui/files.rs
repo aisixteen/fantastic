@@ -47,18 +47,21 @@ pub fn click(part: &str, n: usize) -> String {
     format!("(() => {{ const e = all([{sel}]).filter((x) => seen(x) === '')[{n}]; if (!e) throw new Error('no drawn {part} #{n}'); hit(e); e.click(); return true; }})()")
 }
 
+/// A wheel's turn on `e`: the chat takes a move with no hand in it, right after its rows changed, for the browser's own.
+const HAND: &str = "e.dispatchEvent(new WheelEvent('wheel', {bubbles: true, composed: true})); ";
+
 /// The `n`th drawn element of part `part` scrolled into view, where a [`click`] reaches it.
 #[must_use]
 pub fn into_view(part: &str, n: usize) -> String {
     let sel = lit(&Q::part(part).css());
-    format!("(() => {{ const e = all([{sel}]).filter((x) => seen(x) === '')[{n}]; if (!e) throw new Error('no drawn {part} #{n}'); e.scrollIntoView({{block: 'center'}}); return true; }})()")
+    format!("(() => {{ const e = all([{sel}]).filter((x) => seen(x) === '')[{n}]; if (!e) throw new Error('no drawn {part} #{n}'); {HAND}e.scrollIntoView({{block: 'center'}}); return true; }})()")
 }
 
 /// The chat scrolled to `top`.
 #[must_use]
 pub fn place(top: i64) -> String {
     let dialog = lit(&Q::part("dialog").css());
-    format!("(() => {{ one([{dialog}]).scrollTop = {top}; return true; }})()")
+    format!("(() => {{ const e = one([{dialog}]); {HAND}e.scrollTop = {top}; return true; }})()")
 }
 
 /// Whether agent `id` has its column in the page's columns view.
@@ -107,5 +110,5 @@ pub fn place_and_draft(top: i64, draft: &str) -> String {
         lit(&Q::part("text").css()),
         lit(draft),
     );
-    format!("(() => {{ one([{dialog}]).scrollTop = {top}; const t = one([{text}]); t.value = {draft}; t.dispatchEvent(new Event('input', {{bubbles: true}})); return true; }})()")
+    format!("(() => {{ const e = one([{dialog}]); {HAND}e.scrollTop = {top}; const t = one([{text}]); t.value = {draft}; t.dispatchEvent(new Event('input', {{bubbles: true}})); return true; }})()")
 }

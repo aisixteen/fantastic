@@ -229,6 +229,11 @@ pub(crate) struct Life {
     /// The row of the newest answer while replies to its calls are still to come and no pass
     /// has begun since ([`crate::life::Asked`]).
     pub(crate) asked: Option<i64>,
+    /// The answers a reply to a call of which is still to come back to the agent, older ones
+    /// included ([`crate::life::Asked`]): while there is one, the agent is not done.
+    pub(crate) waits: usize,
+    /// The last pass's end said that the agent waits, and nothing has said since that it rests.
+    pub(crate) told_waits: bool,
     /// Paused (#219): arrivals are stored and unread, and no pass starts.
     pub(crate) paused: bool,
     /// The boot's store reads have not all run yet (#795): arrivals are stored, and

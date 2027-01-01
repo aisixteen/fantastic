@@ -757,6 +757,7 @@ test("the live status row: thinking, calling a target's verb while its reply is 
   await fire();
   assert.deepEqual([row().text, row().hidden, row().last], ["calling files read… (+2)", false, true]);
   assert.equal(state(), "working", "not done while its calls run");
+  assert.equal(pg.root.getElementById("state").textContent, "waiting");
   // the first reply wakes the next pass
   st.add("user", "[reply to 5 · files read · ↑2 · 1 of 3 in batch 2 · 2 still running]\nok", "lead");
   ev({ type: "status", phase: "thinking", detail: { send_id: "b" } });
@@ -941,6 +942,7 @@ test("a small scroll up during a pass holds: head changes move nothing, the view
   assert.equal(model.following, true);
   assert.equal(dialog.style.overflowAnchor, "none", "rows that leave the top do not move the view off its end");
   // the reader scrolls up 10 px, inside the old 48 px zone
+  dialog.fire("wheel");
   dialog.scrollTop = 1590;
   dialog.fire("scroll");
   assert.equal(model.following, false, "any scroll up stops following");
@@ -1026,6 +1028,42 @@ test("an answered question's card goes once its answer is drawn as a message: it
   while (pg.t.fire() > 0) await drain();
   await drain();
   assert.equal(cards(), 1);
+  v.unmount();
+});
+
+test("the browser takes the view up while a bubble is put in again: the chat still follows; a reader's own move stops it (#1497)", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  const v = pg.mount(st.answer);
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  const model = pg.kept.get("lead");
+  dialog.scrollHeight = 2000;
+  dialog.clientHeight = 400;
+  dialog.scrollTop = 1600;
+  dialog.fire("scroll");
+  // the sent message's bubble leaves and its stored row comes: shorter for a moment, the view is moved up by the
+  // browser (Safari), then longer than before, and no scroll is told
+  dialog.scrollTop = 1490;
+  dialog.scrollHeight = 2120;
+  pg.mutate();
+  assert.deepEqual([dialog.scrollTop, model.following], [2120, true], "at the new end");
+  dialog.scrollTop = 1720;
+  dialog.fire("scroll");
+  assert.equal(model.following, true);
+  // the same move told as a scroll, the rows as high as before
+  dialog.scrollTop = 1665;
+  dialog.fire("scroll");
+  assert.deepEqual([dialog.scrollTop, model.following], [2120, true], "back at the end");
+  dialog.scrollTop = 1720;
+  dialog.fire("scroll");
+  // the reader's wheel, not told as a scroll yet when the next words come
+  dialog.fire("wheel");
+  dialog.scrollTop = 1600;
+  dialog.scrollHeight = 2200;
+  pg.mutate();
+  assert.deepEqual([dialog.scrollTop, model.following], [1600, false], "where the reader put it");
   v.unmount();
 });
 
