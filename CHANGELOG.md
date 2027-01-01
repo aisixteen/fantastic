@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Canvas page (#1521): a picture, a PDF or a long text that loads leaves room for everything else on the page's connection. All file reads share one queue of small pieces, and how many are on their way follows the line: over 2 MB/s another answer waited up to 2 s behind a large PDF (6 s with a card of eight pictures beside it), now a quarter of a second, and the file takes as long as before. A file that changes while its preview reads it is read once more after that, not once for every change; a read no longer wanted stops. A short file written all the time is shown as it grows; it was shown only when the writing paused.
 - Chat (#1501): an answer with no text and no call is asked again, the same request with nothing added to the conversation. The record says how often: `empty_retries`, default 3, 0 = never. The chat shows the attempt; when every one is empty the pass fails, as it did at once before.
 - Canvas page (#1505): the person opens every agent of the tree, one made after the start too. The page's connection holds the reads the views ask (`list`, `status`, `history` and the like) on the root, where it held them agent by agent, for the shipped ones only; an agent made later said `holds no call 'list'`. No key's value comes to the page.
 - Fixed, the view of one file (#1508): `prompt.md`, or a file opened as an agent, is shown. The view said that it holds no `list`, because the page waited for another reason before it read the file itself.

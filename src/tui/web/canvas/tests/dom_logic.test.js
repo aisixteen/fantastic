@@ -75,6 +75,7 @@ const STATE = [
   "bundles/files/files_vm.js",
   "bundles/preview/preview_vm.js",
   "bundles/files/watch_ledger.js",
+  "bundles/files/transfers.js",
   "bundles/files/paths.js",
   "bundles/files/drag.js",
   "bundles/files/tree_marks.js",

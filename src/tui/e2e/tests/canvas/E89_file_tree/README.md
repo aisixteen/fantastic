@@ -44,7 +44,7 @@ select is the AI's `update_agent {id: prev_follow, path}`.
     (`preview_vm.test.js`): a file view cannot list its folder, so the page never learns a
     file's size and never reaches the pager.
     p1-p3: two more file views kept hidden until now, `brief.pdf` (`prev_pdf`) and `dot.svg`
-    (`prev_pic`): the first frames a PDF object holding the file's own bytes, the second paints the
+    (`prev_pic`): the first frames a PDF object holding the file's own bytes (about 300 KB, read in several pieces, #1521), the second paints the
     picture; both files rewritten on disk, each view draws the new one with no reload.
     p4-p7: a touchpad's pinch zooms what the view shows and leaves the page as it is. The picture by
     Chrome's own pinch: closed to half the size it opens at it stays in the middle of its pane, and opened
