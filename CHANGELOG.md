@@ -857,8 +857,7 @@ First release under AGPL-3.0-or-later.
 ### Changed — License
 
 - **Relicensed from Apache-2.0 → AGPL-3.0-or-later.** Both this repo and the
-  Apple client ([`fantastic_app`](https://github.com/Alexadar/fantastic_app))
-  are now AGPL-3.0-or-later — one product family, same author. The trademark
+  Apple client are now AGPL-3.0-or-later — one product family, same author. The trademark
   carve-out is retained (now framed under AGPL §7): the "Aisixteen Fantastic" /
   **AISIXTEEN** marks are not licensed, so a fork must rename.
 - **This binds future versions only.** Releases already published under
