@@ -977,7 +977,7 @@ async fn status_without_a_job_id_lists_a_pty_job_short() {
 /// A terminal whose output no viewer takes never freezes its program: past HIGH the
 /// reader reads on, so the job reaches its end — with nothing watching the agent, after
 /// a viewer replayed or acked and left, and with a watcher that never took this job's
-/// output (a list of agents watches every one).
+/// output (an agent that follows its jobs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn with_no_viewer_a_flood_does_not_pause_the_reader() {
     let Some(py) = python() else { return };
@@ -1066,7 +1066,7 @@ async fn a_viewer_that_leaves_frees_the_reader_it_paused() {
 }
 
 /// The same while another watcher of the agent stays, one that never took the job's
-/// output (a list of agents watches every one).
+/// output (an agent that follows its jobs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_viewer_that_leaves_frees_the_reader_while_another_watches() {
     leaves_a_paused_reader("term_v2", true).await;

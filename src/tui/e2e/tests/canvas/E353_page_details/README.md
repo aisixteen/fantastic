@@ -13,6 +13,7 @@ Scripted (a stub vLLM model, no key), with a browser (`costs: free`).
 | `E353_steady` (#989) | 1 | a chat is held in the middle of its answer and the agent list says its phase once more; after the page received that, the row and its spinning badge in the agent list are the elements they were |
 | | 2 | the phase that comes next is drawn: the row says done |
 | | 3 | the model stops while a command it ran has not replied: the row and the chat's head say waiting, and the row says done only after the reply |
+| (#1522) | 5 | the row of another chat in the agent list is the same element through all of it |
 | (#1507) | 4 | as that reply lands a light runs over the call: seen from its start, moving, a second long |
 | `E353_goes_on` (#1519) | 1 | a chat makes two calls and goes on from the first reply with a command of a minute; the second reply is read and answered while that command runs, and the chat's head says waiting |
 | | 2 | the long command's end is read too: four requests all in all |
@@ -26,5 +27,6 @@ Scripted (a stub vLLM model, no key), with a browser (`costs: free`).
 | `E353_opens` (#1469) | 3 | every agent of the shipped tree answers the page's `reflect` and gives it its view; no key store gives it a key; a click on each row of the agents list opens that agent, none shows a refusal, in what its view reads and in the views inside it too (#1505, #1508) |
 | (#1506) | 4 | the terminal agent's view says `no job running`, `2 jobs running` while two run, and `no job running` again; the terminal starts under their lines each time |
 | (#1500) | 5 | a chat shown in One shows its newest message again after Free and One |
+| (#1522) | 6 | a terminal is opened from the agents list and left for a chat; its program then prints 400,000 characters and ends, and none of them comes to the page |
 
 The old rows are messages sent to the chat before any page is open, until the history the view reads comes in three pages. What new rows do to a view that is open is E157's (`12c` and the scroll checks after it). The order in which the pages are put together is a JS unit too (`src/tui/web/canvas/tests/`), as is how an end message that holds no JSON is shown. In `E353_steady` the element is marked, not pictured: a row drawn anew is another element, and its animation starts again. That a row redrawn for another reason takes its animation up where it was is a JS unit. What the tree's view-model restores and saves is a JS unit too; `E353_folders` reads whether the page gives it a place to save to.

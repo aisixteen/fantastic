@@ -24,7 +24,8 @@
 //!
 //! E353_opens (#1469): the person opens any agent. Every agent of the shipped tree answers the page's `reflect`, and its
 //! view, when its bundle ships one, comes to the page; then each row of the agents list is clicked, and what opens is the
-//! agent, never a refusal. No key comes to the page: `get` on a key store is refused.
+//! agent, never a refusal. No key comes to the page: `get` on a key store is refused. A terminal it opened and left runs
+//! on to its end (#1522).
 
 use fantastic_e2e::browser::canvas::{emit_on, CANVAS};
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
@@ -66,6 +67,8 @@ const SAID: [&str; 3] = [
 ];
 /// What runs in [`EXEC`] until the test stops it.
 const LASTS: [&str; 2] = ["sleep", "60"];
+/// A terminal's program in [`EXEC`]: it waits for a line, then prints four times what a viewer may leave unread.
+const FLOODS: &str = "read go; head -c 400000 /dev/zero | tr '\\0' x";
 /// The sidebar, whose lists [`hidden`] hides, and the agents list in it.
 const SIDEBAR: &str = "sidebar";
 const LIST: &str = "agents";
@@ -118,7 +121,7 @@ pub fn seeds(url: &str) -> (Vec<Value>, Vec<(String, Value)>) {
         chat(url, GOES_ON, json!({EXEC: {"call": ["run"]}}), json!({})),
     ];
     let (mut cells, agents): (Vec<_>, Vec<_>) = chats.into_iter().unzip();
-    cells.push(json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^echo {PRINTS}$"), format!("^{}$", SLOW.join(" ")), format!("^{}$", LASTS.join(" "))]}));
+    cells.push(json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^echo {PRINTS}$"), format!("^{}$", SLOW.join(" ")), format!("^{}$", LASTS.join(" ")), "^sh -c .*$"]}));
     (cells, agents)
 }
 
@@ -438,6 +441,9 @@ async fn steady(
         };
         (said, Plan::default())
     });
+    // another chat's row, which none of this is about (#1522)
+    let other = list.row(RUNS);
+    let other_marked = other.mark().await?;
     let dones = told(pg, HELD, "done");
     pg.js(&js::wrap(files::NOTE_SWEEPS)).await?;
     chat.say(WAIT_FOR_IT).await?;
@@ -458,6 +464,10 @@ async fn steady(
     r.set(
         "E353_steady: 3 the model stopped and its call is still out: the row and the chat say waiting, and done only after the reply",
         waits && early == 0 && head && over,
+    );
+    r.set(
+        "E353_steady: 5 the row of another chat is the same element through all of it",
+        other_marked && other.marked().await?,
     );
     // the list says done as the reply is drawn: the light starts with the next frame
     let noted = || async { js::answer("the page", pg.js(&js::wrap(files::SWEEPS)).await?) };
@@ -523,8 +533,9 @@ async fn goes_on(
                 .map(|j| j["job_id"].clone()),
         )
     };
-    let says = |text: &'static str| async move {
-        let rows = chat.rows().await?;
+    let drawn = &chat;
+    let says = move |text: &'static str| async move {
+        let rows = drawn.rows().await?;
         Ok(rows["agent"].as_array().is_some_and(|a| {
             a.iter()
                 .any(|m| m.as_str().is_some_and(|m| m.contains(text)))
@@ -622,6 +633,8 @@ async fn hidden(port: u16, pg: &Page, r: &mut Checks, info: &mut Map<String, Val
 }
 
 async fn opens(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    // for the last check, which reads what comes over the page's socket
+    pg.cdp("Network.enable", json!({})).await?;
     // every agent on the disk, the root's own folder aside
     let agents: Vec<String> = rig.host_ids();
     let mut refused = Vec::new();
@@ -759,6 +772,57 @@ async fn opens(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
     r.set(
         "E353_opens: 5 a chat shown in One shows its newest message again after Free and One",
         first && again,
+    );
+    // a terminal is opened and left for a chat: its program goes on to its end, and its output is not sent to the page
+    let argv = ["sh", "-c", FLOODS].map(str::to_string);
+    let job = rig.start_term(EXEC, &argv).await?["job_id"].clone();
+    let open = |id: &'static str| {
+        kernel_fx::until(Duration::from_secs(15), move || async move {
+            Ok(!ask(files::opened(id)).await?.is_null())
+        })
+    };
+    ask(files::press_agent_row(EXEC)).await?;
+    let seen = open(EXEC).await?;
+    pg.settled().await?;
+    // a viewer that reads it: from its first ack on, what is unread counts
+    rig.cell_call(EXEC, json!({"type": "ack", "job_id": job, "chars": 0}))
+        .await?;
+    ask(files::press_agent_row(RUNS)).await?;
+    let left = open(RUNS).await?;
+    pg.settled().await?;
+    pg.keep_ws_received();
+    rig.cell_call(
+        EXEC,
+        json!({"type": "write", "job_id": job, "data": "go\n"}),
+    )
+    .await?;
+    let state = || async {
+        let st = rig
+            .cell_call(EXEC, json!({"type": "status", "job_id": job}))
+            .await?;
+        Ok::<_, fantastic_e2e::Error>(st["jobs"][0]["status"].clone())
+    };
+    let ended = kernel_fx::until(Duration::from_secs(20), || async {
+        Ok(state().await? == json!("done"))
+    })
+    .await?;
+    let sent = pg
+        .ws_received()
+        .iter()
+        .filter_map(|f| serde_json::from_str::<Value>(f).ok())
+        .filter(|f| f["src"] == EXEC && f["payload"]["type"] == "output")
+        .count();
+    info.insert(
+        "E353_opens: a terminal left".into(),
+        json!({"seen": seen, "left": left, "status": state().await?, "output events": sent}),
+    );
+    if !ended {
+        rig.cell_call(EXEC, json!({"type": "stop", "job_id": job}))
+            .await?;
+    }
+    r.set(
+        "E353_opens: 6 a terminal opened and left runs its program to its end, and none of its output comes to the page (#1522)",
+        seen && left && ended && sent == 0,
     );
     Ok(())
 }

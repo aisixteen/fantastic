@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed, terminals and the agents list (#1522): a program in a terminal goes on when its view is closed. It stopped after 100,000 characters that nobody read, because the agents list watched every exec agent for its count of jobs, and that counted as a viewer. The list is told when a job starts or ends (`status_changed` names the exec agent, `running` or `done`), so the output of terminals that are not open no longer comes to the page. A change in the list draws the rows it changed and no other: with many files shown, each status of a chat drew all of them again.
 - Chat (#1501): an answer with no text and no call is asked again, the same request with nothing added to the conversation. The record says how often: `empty_retries`, default 3, 0 = never. The chat shows the attempt; when every one is empty the pass fails, as it did at once before.
 - Canvas page (#1505): the person opens every agent of the tree, one made after the start too. The page's connection holds the reads the views ask (`list`, `status`, `history` and the like) on the root, where it held them agent by agent, for the shipped ones only; an agent made later said `holds no call 'list'`. No key's value comes to the page.
 - Fixed, the view of one file (#1508): `prompt.md`, or a file opened as an agent, is shown. The view said that it holds no `list`, because the page waited for another reason before it read the file itself.
