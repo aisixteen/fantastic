@@ -219,8 +219,8 @@ fn the_how_to_says_that_an_answer_with_no_call_ends_the_work() {
         "Until the task is completed, every answer carries a call.",
         "make that call in the same answer: saying it does not do it.",
         "An answer with no call ends your work.",
-        "Write one only when the task is finished and checked, or when a reply you wait for is still on its way: it wakes you.",
-        "With no reply still in flight, nothing wakes you.",
+        "Write one only when the task is finished and checked, or when a reply or the end of a job you started is still to come: it wakes you.",
+        "With no reply and no job of yours still out, nothing wakes you.",
         "The text of an answer stays in this chat: what has to reach another agent goes in a call.",
     ] {
         let at = text[from..].find(part);
@@ -273,7 +273,7 @@ fn a_wait_ends_the_answer_with_no_call_as_every_end_does() {
     }
     assert!(words(HOWTO_SEND).contains("An answer with no call ends your work."));
     assert!(words(texts::HOWTO_WORKING).contains(
-        "is not the result: end your answer with no call, and the job's end message wakes you with it."
+        "is not the result: go on with what does not need it; with nothing else to do, end your answer with no call, and the job's end message wakes you with it."
     ));
 }
 

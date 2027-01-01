@@ -590,6 +590,26 @@ async fn a_monitor_is_refused_once_its_jobs_end_went_out() {
     stop_all(&k, &rn).await;
 }
 
+/// A monitor whose messages this agent may not send is refused when it is set (#1519): its caller
+/// would wait for output that never comes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_monitor_that_could_tell_nobody_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let (k, ear) = setup(&tmp).await;
+    let (rn, en) = ids(&tmp);
+    let none = json!({"type": "update_agent", "id": rn, "can": {}});
+    assert_eq!(call(&k, "kernel_state", none).await["updated"], json!(true));
+    let jid = printer(&k, &tmp, 3, 0.05, "", 5.0).await;
+    let set = json!({"type": "monitor", "job_id": jid, "notify": en, "every": 1});
+    let r = call(&k, &rn, set).await;
+    assert_eq!(r["reason"], json!("not_found"), "{r}");
+    assert_eq!(r["arg"], json!("notify"), "{r}");
+    let listed = call(&k, &rn, json!({"type": "monitors"})).await;
+    assert_eq!(listed["monitors"], json!([]), "{listed}");
+    assert!(ear.texts().is_empty());
+    stop_all(&k, &rn).await;
+}
+
 /// A refused delivery ends the monitor and `monitors` says why.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_delivery_ends_the_monitor_and_monitors_says_why() {
@@ -599,14 +619,6 @@ async fn a_refused_delivery_ends_the_monitor_and_monitors_says_why() {
     let mut inbox = k.ensure_inbox(&AgentId::from(rn.as_str()));
     // Parallel tests may write into the sink too: every read is scoped to THIS runner.
     *fantastic_exec::monitor::LOG_SINK.lock().unwrap() = Some(Vec::new());
-    let r = call(
-        &k,
-        "kernel_state",
-        // the runner's line on the ear goes: its next delivery is refused
-        json!({"type": "update_agent", "id": rn, "can": {}}),
-    )
-    .await;
-    assert_eq!(r["updated"], json!(true), "{r}");
     let jid = printer(&k, &tmp, 30, 0.05, "", 5.0).await;
     let r = call(
         &k,
@@ -615,6 +627,14 @@ async fn a_refused_delivery_ends_the_monitor_and_monitors_says_why() {
     )
     .await;
     let mid = r["monitor_id"].as_i64().unwrap_or_else(|| panic!("{r}"));
+    let r = call(
+        &k,
+        "kernel_state",
+        // the runner's line on the ear goes: its next delivery is refused
+        json!({"type": "update_agent", "id": rn, "can": {}}),
+    )
+    .await;
+    assert_eq!(r["updated"], json!(true), "{r}");
     go(&tmp);
     // a second delivery may have been out when the first was refused: its refusal comes too
     let refused = |m: &Value| m["status"] == json!("dead") && m["delivered"] == json!(0);

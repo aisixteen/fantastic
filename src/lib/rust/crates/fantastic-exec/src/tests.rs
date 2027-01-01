@@ -255,6 +255,7 @@ fn a_line_longer_than_the_ring_stays_as_its_end() {
 #[tokio::test]
 async fn another_agents_job_is_not_found_on_any_read() {
     let kernel = kernel_with(&["runner", "other", "boss"]);
+    may_tell_boss(&kernel);
     let mut j = job("runner");
     print(&mut j, "stdout", "secret output");
     file(&kernel, 7, j);
@@ -712,12 +713,19 @@ fn watch(job_id: i64, notify: &str, pattern: Option<&str>) -> monitor::MonitorAr
     }
 }
 
+/// The runner may send to `boss`: whom a monitor tells, its agent must reach.
+fn may_tell_boss(kernel: &Arc<Kernel>) {
+    let send = json!({"call": ["send"]});
+    fantastic_kernel::test_support::grant(kernel, "runner", "boss", send);
+}
+
 /// A monitor is filed only on a job that still runs and whose end has not gone out, for
 /// a target that exists, with a `match` that is a regex; each refusal names its
 /// argument and files nothing.
 #[tokio::test]
 async fn a_monitor_is_refused_by_the_argument_that_is_wrong() {
     let kernel = kernel_with(&["runner", "boss"]);
+    may_tell_boss(&kernel);
     let a = runner();
     let mut ended = job("runner");
     ended.status = "done".to_string();
@@ -765,6 +773,7 @@ async fn a_monitor_is_refused_by_the_argument_that_is_wrong() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_monitor_is_its_owners_until_unmonitored() {
     let kernel = kernel_with(&["runner", "other", "boss"]);
+    may_tell_boss(&kernel);
     let (a, other) = (runner(), AgentId::from("other"));
     file(&kernel, 9, job("runner"));
     let filed = fantastic_kernel::send::as_operator(monitor::monitor_reply(
@@ -992,6 +1001,7 @@ fn a_random_name_is_eight_hex_characters() {
 #[tokio::test]
 async fn a_monitor_ended_before_its_task_first_ran_is_not_left_listed() {
     let kernel = kernel_with(&["runner", "boss"]);
+    may_tell_boss(&kernel);
     let a = runner();
     file(&kernel, 9, job("runner"));
     // one thread, and nothing yields between the filing and the cancel: the monitor's

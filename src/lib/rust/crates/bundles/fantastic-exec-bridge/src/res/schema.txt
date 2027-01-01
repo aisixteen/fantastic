@@ -206,7 +206,7 @@ Watch a running job's output AS IT ARRIVES and SEND what matches to `notify` as 
 A RUNNING job of this agent.
 
 @@ verb.monitor.notify
-The agent told.
+The agent told; this agent sends it, so its own `can` must let it.
 
 @@ verb.monitor.match
 A regex; absent = every line.

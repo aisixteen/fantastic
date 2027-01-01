@@ -11,7 +11,7 @@ fantastic_kernel::stand_in_verbs!(held_verbs {
 
 /// What a test lets go of, by the text of the call that waits for it.
 #[derive(Clone, Default)]
-struct Gates(Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Notify>>>>);
+pub(super) struct Gates(Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Notify>>>>);
 
 impl Gates {
     fn of(&self, text: &str) -> Arc<tokio::sync::Notify> {
@@ -19,7 +19,7 @@ impl Gates {
         Arc::clone(all.entry(text.to_string()).or_default())
     }
 
-    fn open(&self, text: &str) {
+    pub(super) fn open(&self, text: &str) {
         self.of(text).notify_one();
     }
 }
@@ -63,45 +63,58 @@ impl fantastic_kernel::bundle::Handler for Held {
     }
 }
 
-/// A chat and the agent its calls go to. Each answer of the model is the next of `passes`.
-struct Rig {
+/// A chat and the agents its calls go to: `held`, and `box`, which runs commands. Each answer of
+/// the model is the next of `passes`.
+pub(super) struct Rig {
     _tmp: TempDir,
-    kernel: Arc<Kernel>,
-    chat: AgentId,
-    gates: Gates,
-    script: Arc<MockScript>,
+    pub(super) kernel: Arc<Kernel>,
+    pub(super) chat: AgentId,
+    pub(super) gates: Gates,
+    pub(super) script: Arc<MockScript>,
 }
 
-fn ask(text: &str) -> String {
+pub(super) fn ask(text: &str) -> String {
     call_envelope("held", json!({"type": "send", "text": text}), None)
 }
 
 impl Rig {
     /// The chat was told `go`, and its first answer is out.
-    async fn new(tag: &str, passes: Vec<String>) -> Self {
+    pub(super) async fn new(tag: &str, passes: Vec<String>) -> Self {
+        Self::of(tag, passes.into_iter().map(pass).collect()).await
+    }
+
+    /// [`Self::new`], each answer given as its events.
+    pub(super) async fn of(tag: &str, passes: Vec<Vec<ScriptEvent>>) -> Self {
         let tmp = TempDir::new().unwrap();
         let gates = Gates::default();
         let theirs = Held(gates.clone());
-        let kernel = base_kernel(&tmp, |k| k.bundles.register("held.tools", theirs)).await;
+        let kernel = base_kernel(&tmp, |k| {
+            k.bundles.register("held.tools", theirs);
+            k.bundles.register(
+                fantastic_exec_bridge::HANDLER_MODULE,
+                fantastic_exec_bridge::ExecBridgeBundle,
+            );
+        })
+        .await;
         let id = id_for(&tmp, tag);
         let file_id = format!("ff_{id}");
         add_file_bridge(&kernel, &file_id, &tmp.path().join(".fantastic")).await;
         let chat = add_backend(&kernel, &id, &file_id).await;
         let lines = json!({"$parent": {"call": ["*"]}, file_id: {"call": ["*"]},
-            "cli": {"call": ["*"]}, MEMORY: {"call": ["*"]}, "held": {"call": ["*"]}});
+            "cli": {"call": ["*"]}, MEMORY: {"call": ["*"]}, "held": {"call": ["*"]},
+            "box": {"call": ["*"]}});
         for change in [
             json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "held.tools", "id": "held"}),
+            json!({"type": "create_agent", "parent_id": "kernel", "id": "box",
+                "handler_module": fantastic_exec_bridge::HANDLER_MODULE,
+                "cwd": tmp.path().to_string_lossy(), "allowed": [".*"], "inherit_env": ["PATH"]}),
             json!({"type": "update_agent", "id": chat.as_str(), "can": lines}),
         ] {
             let item = Item::new(AgentId::from("kernel_state"), change);
             let r = fantastic_kernel::test_support::send_settled(&kernel, vec![item]).await;
             assert!(r[0].result.get("error").is_none(), "{:?}", r[0].result);
         }
-        let script = script(
-            &chat,
-            passes.into_iter().map(pass).collect(),
-            Duration::ZERO,
-        );
+        let script = script(&chat, passes, Duration::ZERO);
         let rig = Self {
             _tmp: tmp,
             kernel,
@@ -114,7 +127,7 @@ impl Rig {
         rig
     }
 
-    async fn call(&self, payload: Value) -> Value {
+    pub(super) async fn call(&self, payload: Value) -> Value {
         let item = Item::new(self.chat.clone(), payload);
         fantastic_kernel::test_support::send_settled(&self.kernel, vec![item])
             .await
@@ -122,7 +135,7 @@ impl Rig {
             .result
     }
 
-    async fn say(&self, text: &str) {
+    pub(super) async fn say(&self, text: &str) {
         let r = self
             .call(json!({"type": "send", "client_id": "cli", "text": text}))
             .await;
@@ -130,7 +143,7 @@ impl Rig {
     }
 
     /// The `n`-th request (from 1) went out and holds each of `texts`, and its answer is stored.
-    async fn request(&self, n: usize, texts: &[&str]) {
+    pub(super) async fn request(&self, n: usize, texts: &[&str]) {
         assert!(until_passes(&self.script, n).await, "no request {n}");
         let request = self.script.request(n - 1);
         for t in texts {
@@ -144,7 +157,7 @@ impl Rig {
     }
 
     /// Nothing is left: every call is answered, every reply read, in `n` requests.
-    async fn ends_after(&self, n: usize) {
+    pub(super) async fn ends_after(&self, n: usize) {
         assert!(settle(&self.kernel).await);
         let state = crate::state::state_for(&self.kernel, &self.chat);
         let life = state.life.lock().unwrap();
@@ -153,12 +166,12 @@ impl Rig {
         assert_eq!(self.script.passes_served(), n);
     }
 
-    fn waits(&self) -> bool {
+    pub(super) fn waits(&self) -> bool {
         crate::life::waits(&self.kernel, &self.chat)
     }
 }
 
-fn words(n: usize) -> Vec<String> {
+pub(super) fn words(n: usize) -> Vec<String> {
     vec!["noted".to_string(); n]
 }
 

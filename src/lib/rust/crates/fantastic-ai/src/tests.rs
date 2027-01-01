@@ -10704,6 +10704,8 @@ async fn a_provider_completes_on_its_default_model_field_and_lists_and_sets_it()
 
 #[path = "tests_late_replies.rs"]
 mod tests_late_replies;
+#[path = "tests_standstill.rs"]
+mod tests_standstill;
 #[path = "tests_life.rs"]
 mod life_machine;
 

@@ -488,6 +488,86 @@ async fn an_answer_and_a_reply_the_store_refused_are_stored_once_it_takes_rows()
     assert_eq!(answers.len(), 2, "{answers:?}");
 }
 
+/// The store is slow with the first of three replies (#1519): the other two wait behind it, and
+/// all three are read once it is written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replies_behind_a_slow_write_are_all_read() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_slow").await;
+    let three: String = (0..3)
+        .map(|i| call_envelope(&format!("nobody_{i}"), json!({"type": "read"}), None))
+        .collect();
+    let passes = vec![pass(three), pass(DONE), pass(DONE), pass(DONE)];
+    let s = script(&a, passes, Duration::ZERO);
+    let slow = holds.next(a_reply);
+    say(&kernel, &a, "go").await;
+    slow.reached().await;
+    assert_eq!(s.passes_served(), 1, "nothing is stored yet");
+    slow.open.notify_one();
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    let last = s.request(s.passes_served() - 1);
+    for i in 0..3 {
+        let reply = format!("nobody_{i} read");
+        assert_eq!(last.matches(&reply).count(), 1, "{reply}: {last}");
+    }
+}
+
+/// The store refuses the end of a job of the chat once (#1519): the end is written when the store
+/// takes rows again, and wakes the chat, which waits for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_jobs_end_the_store_refused_is_stored_once_it_takes_rows() {
+    fn an_end(call: &StoreCall) -> bool {
+        matches!(call, StoreCall::Append(a) if a.rows.iter().any(|r| {
+            let text = r.rest.get("content").and_then(Value::as_str);
+            text.is_some_and(|c| c.starts_with("[exec job 7 ended]"))
+        }))
+    }
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_job_end").await;
+    let mut patch = Map::new();
+    patch.insert("memory_store_id".to_string(), json!(MEMORY));
+    fantastic_kernel::test_support::update(&kernel, &kernel.root().unwrap().id, patch);
+    assert_eq!(kernel.start(false).await["started"], json!(true));
+    let s = script(&a, vec![pass(DONE)], Duration::ZERO);
+    holds.refuse(an_end);
+    let end = json!({"type": "send", "text": "[exec job 7 ended] {}", "client_id": "box"});
+    // as the exec agent sends it: the chat's own call
+    let r = fantastic_kernel::test_support::as_agent(
+        a.clone(),
+        fantastic_kernel::test_support::settled(&kernel, vec![Item::new(a.clone(), end)]),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert!(holds.0.lock().unwrap().is_empty(), "it was refused once");
+    assert_eq!(s.passes_served(), 1, "the chat waits for ever: {r}");
+    assert!(s.request(0).contains("[exec job 7 ended]"));
+    assert_eq!(r["accepted"], json!(true), "{r}");
+}
+
+/// A message comes while a boot reads the store, and the store refuses that read (#1519): the boot
+/// is refused, the message is read all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_came_during_a_refused_boot_is_read() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_boot_no").await;
+    let s = script(&a, vec![pass(DONE)], Duration::ZERO);
+    let read = holds.add(a_read, true, false);
+    let boot = tokio::spawn({
+        let (k, a) = (Arc::clone(&kernel), a.clone());
+        async move { op(&k, &a, json!({"type": "boot"})).await }
+    });
+    read.reached().await;
+    say(&kernel, &a, "are you there").await;
+    read.open.notify_one();
+    let r = boot.await.unwrap();
+    assert!(r.get("error").is_some(), "{r}");
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 1, "the message waits for ever");
+    assert!(s.request(0).contains("are you there"));
+}
+
 /// What `restore_unread` puts back over `rows`, as places in `rows`.
 async fn unread_after(tag: &str, rows: &[(Value, Option<usize>)]) -> Vec<usize> {
     let tmp = TempDir::new().unwrap();
