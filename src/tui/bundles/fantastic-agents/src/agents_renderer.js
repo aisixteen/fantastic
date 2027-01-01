@@ -15,8 +15,10 @@ import { faceBox } from "@fantastic/client/face_view.js";
 // `groups {marks}` and `show_dir {path, to?}` (a folder shown among the files, #1374) in. `render` draws it; its handlers call the view-model's commands.
 // THE HOLDERS' COUNTS (#1002): each exec agent in the tree shows its live jobs on its row ("2 jobs"),
 // each scheduler its schedules and the next one's time; the page's leg reads them from the holder
-// itself (`ctx.page.jobs` = the exec agent's `status`, `ctx.page.schedules` = the scheduler's `list`)
-// and reads again on the holder's own events (`ctx.page.watch`), never on a timer.
+// itself (`ctx.page.jobs` = the exec agent's `status`, `ctx.page.schedules` = the scheduler's `list`),
+// never on a timer: a scheduler's again on its own events (`ctx.page.watch`), an exec agent's when this
+// agent says that a job started or ended (`status_changed`). An exec agent is not watched (#1522): that
+// would bring all its jobs print, and a terminal counts a watcher as a viewer that reads it.
 
 var CHEV = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5"/></svg>';
 
@@ -48,6 +50,8 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .w i{flex:none;width:17px;height:17px;border-radius:50%;font:750 12px/17px var(--fc-font-family-sans);text-align:center;background:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on)}
 .w b{flex:0 1 auto;font-weight:650;color:var(--fc-color-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .w span{flex:1 0 auto}
+/* the list keeps the scroll place itself (rebuilt) */
+.scroll,.pins{overflow-anchor:none}
 .scroll{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;margin:-8px 0;padding:18px 0}
 .tree{display:flex;flex-direction:column}
 .r{position:relative;display:flex;align-items:stretch}
@@ -224,6 +228,14 @@ export function fileRows(lists, open, path, depth) {
   });
   return out;
 }
+// the files' rows of `files` ({on, lists, open}) from `depth` on, made once for each such object: a listing is not
+// sorted again because a chat changed
+var laid = new WeakMap();
+function shownFiles(files, depth) {
+  var at = laid.get(files);
+  if (!at) laid.set(files, at = {});
+  return at[depth] || (at[depth] = fileRows(files.lists || {}, files.open || {}, ROOT, depth));
+}
 // the agent tree as rows: parent order, root first, children nested in the order reflect gives them.
 // `folded` = {id: true}; a folded branch shows its child count and hides what is below it.
 // `files` = {on, lists, open}: with `on`, the project's files are rows INSIDE the tree, under the `files` agent.
@@ -256,7 +268,7 @@ export function treeRows(root, chats, folded, status, asks, files, opts) {
       }
     }
     var kids = countKids(n);
-    var fileKids = fl && filesId !== "" && n.id === filesId ? fileRows(fl.lists, fl.open, ROOT, depth + 1) : [];
+    var fileKids = fl && filesId !== "" && n.id === filesId ? shownFiles(fl, depth + 1) : [];
     var foldable = kids > 0 || fileKids.length > 0;
     var isChat = !!chats[n.id];
     var isFolded = foldable && !!folded[n.id];
@@ -302,7 +314,7 @@ export function pinRows(root, chats, folded, status, asks, files, project, opts)
   var on = !!(files && files.on);
   var under = [];
   if (project !== "") under.push({ kind: "project", name: project, open: on, depth: 1 });
-  if (on) under = under.concat(fileRows(files.lists || {}, files.open || {}, ROOT, project !== "" ? 2 : 1));
+  if (on) under = under.concat(shownFiles(files, project !== "" ? 2 : 1));
   var at = rows.length > 0 ? 1 : 0;
   return rows.slice(0, at).concat(under, rows.slice(at));
 }
@@ -554,13 +566,12 @@ export function countText(kind, sum, now) {
   if (kind !== "schedules" || !sum || !sum.n) return "";
   return sum.n + (sum.n === 1 ? " schedule" : " schedules") + (sum.next === null ? "" : " \u00b7 next " + untilText(sum.next, now));
 }
-// an event of a holder that changes its count: an exec job started or ended; a schedule came, went,
-// paused, resumed or fired. A job's output line (`progress`) and a COPY of a call made to the holder
-// (this page's own `status` / `list` among them) change nothing.
-var HOLDER_EVENTS = { jobs: ["job_started", "job_done"], schedules: ["scheduled", "unscheduled", "paused", "resumed", "schedule_fired"] };
-export function holderHeard(kind, ev) {
+// an event of a scheduler that changes its count: a schedule came, went, paused, resumed or fired. A COPY
+// of a call made to it (this page's own `list` among them) changes nothing.
+var SCHEDULER_EVENTS = ["scheduled", "unscheduled", "paused", "resumed", "schedule_fired"];
+export function schedulesHeard(ev) {
   if (!ev || typeof ev !== "object" || typeof ev.type !== "string" || typeof ev.error === "string") return false;
-  return (HOLDER_EVENTS[kind] || []).indexOf(ev.type) >= 0;
+  return SCHEDULER_EVENTS.indexOf(ev.type) >= 0;
 }
 
 // the names of the tree's agents: {id: display name}
@@ -651,23 +662,23 @@ export class AgentsVM extends ViewModel {
     return all[id] === undefined ? null : all[id];
   }
 
+  // what is shown of the project's files: one object until that changes (`shownFiles`)
+  files = computed(() => ({ on: this.filesOn.value, lists: this.lists.value, open: this.open.value }));
   rows = computed(() => {
     this.tick.value;
     var tree = this.tree.value;
     if (!tree) return [];
     var now = this.#secs(), inq = this.inq.value, compact = !this.searching.value && !this.full.value;
-    var files = { on: this.filesOn.value, lists: this.lists.value, open: this.open.value };
     var opts = { tools: compact, pinned: compact, lines: this.lines.value, counts: this.counts.value, now: now, filesId: this.filesId.value };
-    return filterRows(treeRows(tree, this.chats.value, this.folded.value, this.status.value, askers(inq), files, opts), this.filter.value);
+    return filterRows(treeRows(tree, this.chats.value, this.folded.value, this.status.value, askers(inq), this.files.value, opts), this.filter.value);
   });
   pins = computed(() => {
     this.tick.value;
     var tree = this.tree.value;
     if (this.searching.value || this.full.value || !tree) return [];
     var now = this.#secs(), inq = this.inq.value;
-    var files = { on: this.filesOn.value, lists: this.lists.value, open: this.open.value };
     var opts = { lines: this.lines.value, counts: this.counts.value, now: now, filesId: this.filesId.value };
-    return pinRows(tree, this.chats.value, this.folded.value, this.status.value, askers(inq), files, projectName(this.filesRoot.value), opts);
+    return pinRows(tree, this.chats.value, this.folded.value, this.status.value, askers(inq), this.files.value, projectName(this.filesRoot.value), opts);
   });
   // "reading the files…" under the tree (a search over files not read yet) and under the pins
   treeNote = computed(() => this.searching.value && this.filesOn.value && this.lists.value[ROOT] === undefined);
@@ -794,6 +805,8 @@ export class AgentsVM extends ViewModel {
 
   /** An event of its agent: a phase or a line now, or what is due to be read. */
   heard(ev) {
+    // an exec agent's job started or ended: its count is read, it has no state of its own here
+    if (heardOf(ev) === "status" && this.#holders[ev.agent]) return this.#readHolder(ev.agent);
     // a folder followed whose first listing is still out counts as listed: what came is in none it asked for before
     var lists = Object.assign({}, this.#watching, this.lists.peek());
     var st = { status: this.status.peek(), lines: this.lines.peek(), lists: lists, open: this.open.peek() };
@@ -966,7 +979,7 @@ export class AgentsVM extends ViewModel {
     Promise.all(reads.concat(Object.keys(d.dirs).map((p) => this.#readDir(p)))).then(after, after);
   }
 
-  // the holders follow the tree: one that came is read and heard, one that left (or changed bundle)
+  // the holders follow the tree: one that came is read (and a scheduler heard), one that left (or changed bundle)
   // is dropped
   #syncHolders() {
     if (!this.#reads || this.disposed) return;
@@ -985,8 +998,10 @@ export class AgentsVM extends ViewModel {
       if (hs[id]) return;
       var h = { kind: want[id], seq: 0, off: function () {} };
       hs[id] = h;
-      var off = this.page.watch(id, (ev) => { if (this.#holders[id] === h && holderHeard(h.kind, ev)) this.#readHolder(id); });
-      if (typeof off === "function") h.off = off;
+      if (h.kind === "schedules") {
+        var off = this.page.watch(id, (ev) => { if (this.#holders[id] === h && schedulesHeard(ev)) this.#readHolder(id); });
+        if (typeof off === "function") h.off = off;
+      }
       this.#readHolder(id);
     });
   }
@@ -1006,8 +1021,7 @@ export class AgentsVM extends ViewModel {
   }
 }
 
-// The list is rebuilt whole (an empty host shrinks the box's content and the browser clamps scrollTop
-// to 0). A box at the top stays at the top. Otherwise the first agent row at or below the box's top
+// `build` changes the rows in `box`. A box at the top stays at the top. Otherwise the first agent row at or below the box's top
 // is the anchor: after the rebuild it is scrolled back to the same offset; if it is gone, the nearest
 // row above it that is still there takes its place.
 export function rebuilt(box, build) {
@@ -1039,11 +1053,11 @@ export function rebuilt(box, build) {
   }
 }
 
-// WHAT MOVES IN A REBUILT LIST: every row is made anew at each change, so each list (`host`) remembers its last
+// WHAT MOVES IN A REDRAWN LIST: a row that changed is made anew, so each list (`host`) remembers its last
 // drawing, and only what differs from it moves: a row that was not there comes in, a badge whose state changed
 // pops, a twisty that was turned turns. Nothing moves in a list's first drawing, in what a filter leaves, or while
-// the view reads what was there before it (`vm.still`). A motion under way when the list is rebuilt goes on from
-// where it was, as the borders do.
+// the view reads what was there before it (`vm.still`). A motion under way when its row is made anew goes on from
+// where it was, as the borders do; a row that stays keeps its own.
 var drawings = new WeakMap();
 export function motions(host, vm) {
   var last = drawings.get(host), now = vm.clock.now(), filter = vm.filter.value, still = !last || vm.still;
@@ -1054,9 +1068,22 @@ export function motions(host, vm) {
     w.className += " " + cls;
     w.style.setProperty("--" + cls, "-" + (now - since) + "ms");
   }
-  // row `w` of `key`; `m`: the state its badge shows, whether its twisty is open (undefined: it has none)
-  return function (key, w, m) {
-    var was = last && last.rows.get(key), r = { came: -Infinity, turned: -Infinity, popped: -Infinity, state: m.state, open: m.open };
+  // a motion that has played is taken off: a list hidden and shown again would play it again
+  function rest(w, r) {
+    [["m-in", r.came], ["m-pop", r.popped], ["m-turn", r.turned], ["m-shut", r.turned]].forEach(function (p) {
+      if (!(now - p[1] < MOVES[p[0]])) w.className = w.className.replace(" " + p[0], "");
+    });
+  }
+  // row `w` of `key`; `m`: the state its badge shows, whether its twisty is open (undefined: it has none);
+  // `stays`: it is the row of the last drawing
+  return function (key, w, m, stays) {
+    var was = last && last.rows.get(key);
+    if (stays) {
+      if (was) rows.set(key, was);
+      if (was && w.className.indexOf(" m-") >= 0) rest(w, was);
+      return;
+    }
+    var r = { came: -Infinity, turned: -Infinity, popped: -Infinity, state: m.state, open: m.open };
     if (was) {
       r.came = was.came;
       r.popped = was.state === m.state ? was.popped : still ? -Infinity : now;
@@ -1078,7 +1105,7 @@ function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.cl
 // any other agent's kind; and the same in the list's own row
 var handlerOf = function (row) { return row.tag + ".tools"; };
 export function pictureOf(row, files, robot) { return files && !row.chat ? iconSvg("tree") : faceOf(handlerOf(row), row.chat, robot); }
-// A CHAT'S ROBOT IS KEPT OVER THE REBUILDS: each list (`host`) has the box of every chat it drew, and puts it into the new row
+// A CHAT'S ROBOT IS KEPT OVER THE DRAWINGS: each list (`host`) has the box of every chat it drew, and puts it into the new row
 var boxes = new WeakMap();
 var MOOD = { thinking: "thinking", writing: "writing", retrying: "retrying", waiting: "waiting" };
 export function moodOf(state) {
@@ -1209,28 +1236,77 @@ function projectRow(vm, row, moves) {
   w.appendChild(b);
   return w;
 }
-function treeRowsInto(host, vm, body) {
-  host.textContent = "";
-  if (!vm.tree.value) return;
-  var filesId = vm.filesId.value, base = 0, moves = motions(host, vm);
-  vm.rows.value.forEach(function (row) {
-    if (row.kind === "file") host.appendChild(fileRow(vm, row, base, body, moves));
-    else { if (filesId !== "" && row.id === filesId) base = row.depth; host.appendChild(agentRow(host, vm, row, moves)); }
-  });
-  if (vm.treeNote.value) host.appendChild(el("div", "note", "reading the files…"));
+// A CHANGE DRAWS THE ROWS IT CHANGED, and no other (#1522): a row that shows what it showed stays the element it is, with
+// its place, its motion, the focus and a drag on it. `rows`: the list's rows in their order, null for no list, each
+// {key, of, make, stays}: `of` is ALL that its drawing reads (what is left out there is drawn late), `make(moves)` its new
+// element, `stays()` what a row that stays is told.
+var drawn = new WeakMap();
+function same(a, b) { return a.length === b.length && a.every(function (x, i) { return x === b[i]; }); }
+function drawRows(box, host, vm, rows) {
+  var last = drawn.get(host) || [], had = new Map(), now = [];
+  last.forEach(function (d) { had.set(d.key, d); });
+  function kept(r) { var d = had.get(r.key); return d && same(d.of, r.of) ? d : null; }
+  function build() {
+    var moves = rows && motions(host, vm);
+    now = (rows || []).map(function (r) {
+      var d = kept(r);
+      if (!d) return { key: r.key, of: r.of, w: r.make(moves) };
+      moves(r.key, d.w, null, true);
+      if (r.stays) r.stays();
+      return d;
+    });
+    var here = new Set(now), moved = new Set(), i = 0;
+    last.forEach(function (d) { if (!here.has(d)) d.w.remove(); });
+    var stay = last.filter(function (d) { return here.has(d); }), old = new Set(stay);
+    now.forEach(function (d) {
+      while (i < stay.length && moved.has(stay[i])) i++;
+      if (stay[i] === d) { i++; return; }
+      if (old.has(d)) moved.add(d);
+      host.insertBefore(d.w, i < stay.length ? stay[i].w : null);
+    });
+  }
+  var as = (rows || []).length === last.length && (rows || []).every(function (r, i) { return last[i].key === r.key && kept(r) !== null; });
+  if (as) build(); else rebuilt(box, build);
+  drawn.set(host, now);
 }
-function pinRowsInto(host, vm, body) {
-  host.textContent = "";
-  var rows = vm.pins.value;
-  host.hidden = rows.length === 0;
-  if (host.hidden) return;
-  var moves = motions(host, vm);
-  rows.forEach(function (row) {
-    if (row.kind === "file") host.appendChild(fileRow(vm, row, 1, body, moves));
-    else if (row.kind === "project") host.appendChild(projectRow(vm, row, moves));
-    else host.appendChild(agentRow(host, vm, row, moves));
+function agentDraw(host, vm, row) {
+  var files = vm.filesId.value !== "" && row.id === vm.filesId.value;
+  var asks = row.state && row.state.kind === "ask" ? askedBy(vm.waiting.value, row.id) : "";
+  return {
+    key: "agent " + row.id,
+    of: [JSON.stringify(row), vm.selected.value === row.id, files, vm.inGroup.value[row.id], asks],
+    make: function (moves) { return agentRow(host, vm, row, moves); },
+    // its robot is told how the chat does at every drawing: one that was out of the page comes again
+    stays: row.chat ? function () { rowFace(host, vm, row, files); } : null
+  };
+}
+function fileDraw(vm, row, base, body) {
+  return {
+    key: "file " + row.path,
+    of: [row.name, row.dir, row.open, row.depth, base, vm.selPath.value === row.path],
+    make: function (moves) { return fileRow(vm, row, base, body, moves); }
+  };
+}
+function projectDraw(vm, row) {
+  return { key: "project", of: [row.name, row.open, row.depth, vm.filesRoot.value], make: function (moves) { return projectRow(vm, row, moves); } };
+}
+function noteDraw() { return { key: "note", of: [], make: function () { return el("div", "note", "reading the files…"); } }; }
+function treeDraws(host, vm, body) {
+  if (!vm.tree.value) return null;
+  var filesId = vm.filesId.value, base = 0;
+  var rows = vm.rows.value.map(function (row) {
+    if (row.kind === "file") return fileDraw(vm, row, base, body);
+    if (filesId !== "" && row.id === filesId) base = row.depth;
+    return agentDraw(host, vm, row);
   });
-  if (vm.pinsNote.value) host.appendChild(el("div", "note", "reading the files…"));
+  return vm.treeNote.value ? rows.concat(noteDraw()) : rows;
+}
+function pinDraws(host, vm, body) {
+  if (vm.pins.value.length === 0) return null;
+  var rows = vm.pins.value.map(function (row) {
+    return row.kind === "file" ? fileDraw(vm, row, 1, body) : row.kind === "project" ? projectDraw(vm, row) : agentDraw(host, vm, row);
+  });
+  return vm.pinsNote.value ? rows.concat(noteDraw()) : rows;
 }
 
 /** The view: the shadow root `root` (its MARKUP in place) drawn from `vm`; `body` is the panel a drag
@@ -1242,14 +1318,15 @@ export function render(root, vm, body) {
   err.hidden = !msg; err.textContent = msg;
   waitRows($("wait"), vm);
   var tree = $("tree");
-  rebuilt(tree.parentNode, function () { treeRowsInto(tree, vm, body); });
-  var pins = $("pins");
-  rebuilt(pins, function () { pinRowsInto(pins, vm, body); });
+  drawRows(tree.parentNode, tree, vm, treeDraws(tree, vm, body));
+  var pins = $("pins"), pinned = pinDraws(pins, vm, body);
+  pins.hidden = pinned === null;
+  drawRows(pins, pins, vm, pinned);
   $("sw").setAttribute("aria-checked", String(vm.filesOn.value));
   $("full").setAttribute("aria-checked", String(vm.full.value));
 }
 
-// A PRESS KEEPS ITS ROW: a drawing makes every row anew, and a click is given to none when the row it went down on is
+// A PRESS KEEPS ITS ROW: a drawing makes a row that changed anew, and a click is given to none when the row it went down on is
 // gone by the time it comes up. From the press on `body` to its release anywhere in `win` the list stays as it is; what
 // changed meanwhile is drawn right after the click. Returns what takes the listeners off.
 export function holdPressed(body, vm, win) {
