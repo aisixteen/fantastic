@@ -94,7 +94,7 @@ and nothing is written.
 | `fantastic --headless [--port N] [--host ADDR]` | no screen: the kernel's messages on stdout |
 | `fantastic [canvas] run CMD [ARGS]` | a program of yours in a terminal |
 | `fantastic mcp` | the MCP server for a coding agent |
-| `fantastic send '<item json>'` | one call into the running kernel |
+| `fantastic send '<item json>'` | one call into the running kernel; prints that it was accepted, not the reply |
 
 One kernel runs per folder; a second `fantastic` started there joins it. `--statedir DIR`
 and `--workdir DIR` name other folders.
@@ -131,11 +131,11 @@ privately: [`SECURITY.md`](SECURITY.md).
 
 Everything goes through one call: a list of items, each with a target and a payload.
 
-```sh
-fantastic send '{"target": "kernel", "payload": {"type": "reflect", "bundles": "all"}}'
+```json
+{"target": "kernel", "payload": {"type": "reflect", "bundles": "all"}}
 ```
 
-The answer is the live tree, what the kernel can do and every kind of agent you can make.
+The reply is the live tree, what the kernel can do and every kind of agent you can make.
 `reflect` works on each agent, and with `tier: "detailed"` it says how to call it. That is
 all an AI is given, too: there is no client library, the protocol is the API.
 
