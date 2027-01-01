@@ -48,6 +48,27 @@ test("readBytes joins the chunks; a file over the cap is refused with its size a
   assert.ok(r.ok);
   assert.equal(new TextDecoder().decode(r.bytes), "%PDF-1.1 0123456789");
   assert.deepEqual(b.calls.map((c) => [c["type"], c["path"], c["offset"]]), [["read_stream", "doc.pdf", 0], ["read_stream", "doc.pdf", 7], ["read_stream", "doc.pdf", 14]]);
+  // the rest is asked for together, four at a time: nothing waits for the chunk before it (#1509)
+  const held = { ...b, call: null };
+  let out = 0, most = 0;
+  held.call = async (p) => {
+    most = Math.max(most, ++out);
+    await settle();
+    out--;
+    return b.call(p);
+  };
+  b.chunk = 2;
+  const long = await readBytes(held, "doc.pdf", 1024);
+  assert.deepEqual([new TextDecoder().decode(long.bytes), most], ["%PDF-1.1 0123456789", 4]);
+  // written while it is read: read again, whole
+  let n = 0;
+  held.call = async (p) => {
+    if (++n === 2) b.put("doc.pdf", "%PDF-1.1 01");
+    return b.call(p);
+  };
+  const again = await readBytes(held, "doc.pdf", 1024);
+  assert.equal(new TextDecoder().decode(again.bytes), "%PDF-1.1 01");
+  b.put("doc.pdf", "%PDF-1.1 0123456789");
   b.calls.length = 0;
   const big = await readBytes(b, "doc.pdf", 10);
   assert.deepEqual([big.ok, big.refusal.reason, big.refusal.size, b.calls.length], [false, "too_large", 19, 1]);
@@ -188,14 +209,15 @@ test("the hub: a watch sent again that finds the agent gone, or its path let go,
   const said = console.error;
   console.error = (...a) => errors.push(a.join(" "));
   try {
-    for (const meanwhile of ["gone", "let go", "held"]) {
+    for (const meanwhile of ["gone", "gone by the answer", "let go", "held"]) {
       const b = new FakeBridge();
       const page = fakePage();
       let gone = false;
       const bridge = { call: (p) => b.call(p), gone: () => gone };
       const hub = new WatchHub(bridge, b.subscribe, page.onReconnect);
       await hub.hold("src", "tree", () => {});
-      b.call = async () => ({ error: "no agent 'v'" });
+      // the answer may come before the page is told that the agent was deleted
+      b.call = async () => (meanwhile === "held" ? { error: "no watch", reason: "transport_error" } : { error: "no agent 'v'", reason: "unknown_agent" });
       page.reconnect();
       if (meanwhile === "gone") gone = true;
       if (meanwhile === "let go") hub.drop("src", "tree");

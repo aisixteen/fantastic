@@ -862,8 +862,12 @@ async fn a_stop_during_the_summary_keeps_nothing_and_the_next_pass_asks_once() {
     widen(&kernel, &agent).await;
     let s = script(
         &agent,
-        // the stop ends the first summary's request, so that one takes no answer
-        vec![pass("SECOND-SUMMARY"), pass(DONE), pass(DONE)],
+        vec![
+            pass("STOPPED-SUMMARY"),
+            pass("SECOND-SUMMARY"),
+            pass(DONE),
+            pass(DONE),
+        ],
         Duration::ZERO,
     );
     let gate = s.hold_next();

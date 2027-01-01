@@ -53,6 +53,8 @@ const WORD: &str = "writing";
 /// The person's message that has [`HELD`] run [`SLOW`], so its reply is out for a while.
 const WAIT_FOR_IT: &str = "e353 run the slow one";
 const SLOW: [&str; 2] = ["sleep", "4"];
+/// What runs in [`EXEC`] until the test stops it.
+const LASTS: [&str; 2] = ["sleep", "60"];
 /// The sidebar, whose lists [`hidden`] hides, and the agents list in it.
 const SIDEBAR: &str = "sidebar";
 const LIST: &str = "agents";
@@ -103,7 +105,7 @@ pub fn seeds(url: &str) -> (Vec<Value>, Vec<(String, Value)>) {
         chat(url, HELD, json!({EXEC: {"call": ["run"]}}), json!({})),
     ];
     let (mut cells, agents): (Vec<_>, Vec<_>) = chats.into_iter().unzip();
-    cells.push(json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^echo {PRINTS}$"), format!("^{}$", SLOW.join(" "))]}));
+    cells.push(json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^echo {PRINTS}$"), format!("^{}$", SLOW.join(" ")), format!("^{}$", LASTS.join(" "))]}));
     (cells, agents)
 }
 
@@ -423,6 +425,7 @@ async fn steady(
         (said, Plan::default())
     });
     let dones = told(pg, HELD, "done");
+    pg.js(&js::wrap(files::NOTE_SWEEPS)).await?;
     chat.say(WAIT_FOR_IT).await?;
     let waits = ui.until(30.0, || says("waiting", "active")).await?;
     let early = told(pg, HELD, "done") - dones;
@@ -441,6 +444,23 @@ async fn steady(
     r.set(
         "E353_steady: 3 the model stopped and its call is still out: the row and the chat say waiting, and done only after the reply",
         waits && early == 0 && head && over,
+    );
+    // the list says done as the reply is drawn: the light starts with the next frame
+    let noted = || async { js::answer("the page", pg.js(&js::wrap(files::SWEEPS)).await?) };
+    ui.until(5.0, || async { Ok(noted().await?.as_array().is_some_and(|a| !a.is_empty())) })
+        .await?;
+    let lights = noted().await?;
+    info.insert("E353_steady: lights".into(), lights.clone());
+    r.set(
+        "E353_steady: 4 a light runs over the call when its late reply lands: seen from its start, moving, a second long (#1507)",
+        lights.as_array().is_some_and(|a| {
+            a.iter().any(|l| {
+                l["name"] == "m-done"
+                    && l["moves"] == json!(true)
+                    && l["shown"] == json!(true)
+                    && l["ms"].as_f64() >= Some(1000.0)
+            })
+        }),
     );
     Ok(())
 }
@@ -525,18 +545,22 @@ async fn opens(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
     }
     info.insert("E353_opens: get on a key store".into(), json!(keys));
     r.set("E353_opens: 2 no key store gives the page a key", keys.iter().all(|e| e.as_str().is_some_and(|e| e.contains("get"))));
-    // the person's clicks, row by row
+    // the person's clicks, row by row, on the whole tree
     let ask = |body: String| async move { js::answer("the page", pg.js(&js::wrap(&body)).await?) };
     ask(format!("(window.__before = true, localStorage.setItem('fantastic:canvas:{CANVAS}:view', 'fit'), location.reload(), true)")).await?;
     kernel_fx::until(Duration::from_secs(30), || async { Ok(ask(files::PAGE_AGAIN.into()).await.is_ok_and(|v| v == json!(true))) }).await?;
     let listed = kernel_fx::until(Duration::from_secs(30), || async { Ok(ask(files::AGENT_ROWS.into()).await?.as_array().is_some_and(|a| a.len() > 5)) }).await?;
-    // the page's own canvas is no cell of itself
-    let rows: Vec<String> = serde_json::from_value::<Vec<String>>(ask(files::AGENT_ROWS.into()).await?)?.into_iter().filter(|id| id != CANVAS).collect();
+    ask(files::click("full-switch", 0)).await?;
+    kernel_fx::until(Duration::from_secs(15), || async { Ok(ask(files::AGENT_ROWS.into()).await?.as_array().is_some_and(|a| a.contains(&json!("exec")))) }).await?;
+    // what the page is made of is no cell of it: its canvas, and the sidebar with the list these rows stand in
+    let rows: Vec<String> = serde_json::from_value::<Vec<String>>(ask(files::AGENT_ROWS.into()).await?)?.into_iter().filter(|id| ![CANVAS, SIDEBAR, LIST].contains(&id.as_str())).collect();
     info.insert("E353_opens: rows".into(), json!(rows));
     let mut wrong = Vec::new();
     for id in &rows {
         ask(files::press_agent_row(id)).await?;
         let drawn = kernel_fx::until(Duration::from_secs(15), || async { Ok(!ask(files::opened(id)).await?.is_null()) }).await?;
+        // what its view reads is there too, a refusal among it
+        pg.settled().await?;
         let shown = ask(files::opened(id)).await?;
         if !drawn || shown["refused"] != json!("") {
             wrong.push(json!([id, shown]));
@@ -544,6 +568,35 @@ async fn opens(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
     }
     info.insert("E353_opens: not opened".into(), json!(wrong));
     r.set("E353_opens: 3 a click on each row of the agents list opens that agent, none shows a refusal", listed && wrong.is_empty());
+    // an exec agent at rest says so, and its terminal starts under that line (#1506)
+    ask(files::press_agent_row(EXEC)).await?;
+    let says = |words: &'static str| {
+        kernel_fx::until(Duration::from_secs(15), move || async move { Ok(ask(files::exec_strip()).await.is_ok_and(|v| v["text"] == json!(words) && v["over"] == json!(false))) })
+    };
+    let rest = says("no job running").await?;
+    let mut jobs = Vec::new();
+    for _ in 0..2 {
+        jobs.push(rig.cell_call(EXEC, json!({"type": "start", "command": LASTS[0], "args": [LASTS[1]]})).await?["job_id"].clone());
+    }
+    let busy = says("2 jobs running").await?;
+    info.insert("E353_opens: strip".into(), json!([jobs, ask(files::exec_strip()).await.unwrap_or_default()]));
+    for job in &jobs {
+        rig.cell_call(EXEC, json!({"type": "stop", "job_id": job})).await?;
+    }
+    let over = says("no job running").await?;
+    r.set("E353_opens: 4 the terminal agent's view says how many jobs run, none or two, over a terminal that starts under their lines", rest && busy && over);
+    // a chat shows its newest message again after One, Free and One (#1500)
+    let canvas = Ui::new(pg);
+    let canvas = canvas.canvas();
+    ask(files::press_agent_row(RUNS)).await?;
+    let read = || async { Ok(ask(files::NEWEST_SEEN.into()).await.is_ok_and(|v| v["seen"] == json!(true))) };
+    let first = kernel_fx::until(Duration::from_secs(15), read).await?;
+    for mode in ["spatial", "fit"] {
+        canvas.set_view_mode(mode).await?;
+    }
+    let again = kernel_fx::until(Duration::from_secs(15), read).await?;
+    info.insert("E353_opens: after the switch".into(), ask(files::NEWEST_SEEN.into()).await.unwrap_or_default());
+    r.set("E353_opens: 5 a chat shown in One shows its newest message again after Free and One", first && again);
     Ok(())
 }
 

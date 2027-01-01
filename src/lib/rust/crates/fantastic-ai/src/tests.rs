@@ -156,12 +156,7 @@ impl Provider for MockProvider {
         self.script.caps.lock().unwrap().push(max_tokens);
         self.script.requests.lock().unwrap().push(messages.to_vec());
         self.script.served.notify_one();
-        if let Some(gate) = gate {
-            gate.notified().await;
-        }
-        if !self.script.delay.is_zero() {
-            tokio::time::sleep(self.script.delay).await;
-        }
+        // its answer is its own from here on: one asked while this one is held gets the next
         let answered = self
             .script
             .responder
@@ -179,6 +174,12 @@ impl Provider for MockProvider {
                 .pop_front()
                 .unwrap_or_default(),
         };
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        if !self.script.delay.is_zero() {
+            tokio::time::sleep(self.script.delay).await;
+        }
         let stall = pass.iter().find_map(|e| match e {
             ScriptEvent::Stall { idle, endpoint } => Some((*idle, endpoint.clone())),
             _ => None,

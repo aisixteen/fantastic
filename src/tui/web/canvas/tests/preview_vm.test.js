@@ -120,15 +120,20 @@ test("a pinch zooms the picture shown; changed on disk it keeps the zoom, anothe
 });
 
 test("a file view that reaches only its own path draws its PDF: `read` refuses it as not text, its bytes come from `read_stream`", async () => {
-  const b = disk();
-  b.binary.add("docs/prd.pdf");
-  const was = b.call.bind(b);
-  b.call = async (p) => (p["type"] === "list" ? { error: "list: outside this view", reason: "unauthorized" } : was(p));
-  const { vm } = preview(b, { pinned: "docs/prd.pdf" });
-  await settle();
-  assert.deepEqual(said(vm.body.value), { k: "pdf", name: "prd.pdf", bytes: "%PDF-1.1", mime: "application/pdf" });
-  assert.equal(vm.header.value.meta, "8 bytes · pdf");
-  vm.dispose();
+  for (const no of [
+    { error: "list: outside this view", reason: "unauthorized" },
+    { error: "'v' holds no call 'list' on 'files'", reason: "not_allowed" },
+  ]) {
+    const b = disk();
+    b.binary.add("docs/prd.pdf");
+    const was = b.call.bind(b);
+    b.call = async (p) => (p["type"] === "list" ? no : was(p));
+    const { vm } = preview(b, { pinned: "docs/prd.pdf" });
+    await settle();
+    assert.deepEqual(said(vm.body.value), { k: "pdf", name: "prd.pdf", bytes: "%PDF-1.1", mime: "application/pdf" });
+    assert.equal(vm.header.value.meta, "8 bytes · pdf");
+    vm.dispose();
+  }
 });
 
 test("a view with no `read_stream` line says the refusal", async () => {

@@ -552,6 +552,10 @@ async fn cut_names(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String,
     deep.hover().await?;
     let path = pg.until_fn(10.0, || async { Ok(whole.shown().await? && whole.text().await?.as_deref() == Some("docs/a.md")) }).await?;
     r.set(&format!("{tag}: 11c resting on a file in a folder shows its path"), path);
+    // what is under the box does not shine through (#1510)
+    let ground = whole.eval("(e) => getComputedStyle(e).backgroundColor").await?;
+    info.insert("cut_name ground".into(), ground.clone());
+    r.set(&format!("{tag}: 11d the box covers what is under it"), ground.as_str().is_some_and(|c| c.starts_with("rgb(")));
     std::fs::remove_file(rig.proj.join(LONG_NAME))?;
     Ok(())
 }

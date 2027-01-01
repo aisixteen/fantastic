@@ -295,6 +295,33 @@ async fn a_watch_that_cannot_arm_is_refused() {
     assert_eq!(r, json!({"watching": false, "paths": []}), "no hold left");
 }
 
+/// LETTING GO OF ONE PATH KEEPS THE OTHERS WATCHED when the watch cannot be armed anew: a held
+/// folder the system gives no watch on any more stands for every such failure. The watch that
+/// stands goes on; it ended, with no word to whoever held the rest.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_path_let_go_leaves_the_others_watched_when_no_new_watch_is_given() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp, json!(["."])).await;
+    let locked = served(&tmp).join("locked");
+    for d in ["locked", "src"] {
+        std::fs::create_dir_all(served(&tmp).join(d)).unwrap();
+    }
+    let mut rx = inbox(&k).await;
+    for p in [".", "locked", "src"] {
+        call(&k, json!({"type": "watch_path", "path": p})).await;
+    }
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let r = call(&k, json!({"type": "unwatch_path", "path": "src"})).await;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(r["paths"], json!([".", "locked"]), "{r}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    std::fs::write(served(&tmp).join("late.md"), "x").unwrap();
+    let seen = told(&mut rx, &["late.md"], 5).await;
+    assert_eq!(seen.get("late.md").map(String::as_str), Some("added"));
+}
+
 /// Moved from the e2e probe `file_clamp` (#930): `allow` is read live by `watch_path`. Two watched
 /// dirs; one is dropped from `allow`: it reports nothing more while the still-exposed one keeps
 /// reporting, and a watched exposed dir reports an `added`/`modified` change.

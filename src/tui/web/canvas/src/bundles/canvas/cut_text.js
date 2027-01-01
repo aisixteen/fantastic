@@ -22,7 +22,7 @@ export const WHOLE_MS = 900;
 
 export const CUT_TEXT_CSS = `
   .cut-text { position: fixed; z-index: 1200; box-sizing: border-box; max-width: min(560px, calc(100vw - 16px)); max-height: 50vh; overflow: hidden;
-    padding: 4px 8px; border-radius: ${tok("radius.control")}; border: 1px solid ${tint("color.ink", 10)}; background: ${tok("color.surface.raised")};
+    padding: 4px 8px; border-radius: ${tok("radius.control")}; border: 1px solid ${tint("color.ink", 10)}; background: ${tok("color.surface.popup")};
     color: ${tok("color.text.primary")}; font: 12px/1.45 ${tok("font.family.sans")}; box-shadow: ${tok("shadow.toast")}; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; }
   .cut-text[hidden] { display: none; }
 `;

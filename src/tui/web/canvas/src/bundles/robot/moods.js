@@ -131,6 +131,8 @@ export function moodOf({ state, phase, calls = [], jobs = 0, part = "", queued =
   if (queued > 0) return "reading";
   // only messages to other agents are out: it waits for them
   if (calls.length > 0) return calls.every((c) => c.verb === "send") ? "waiting" : "tools";
+  // replies are out, and the calls they answer are not read yet
+  if (state === "working") return "waiting";
   if (state === "failed") return "failed";
   if (draft.trim() !== "") return "listening";
   if (jobs > 0) return "waiting";

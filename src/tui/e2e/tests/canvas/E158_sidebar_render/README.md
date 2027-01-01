@@ -96,7 +96,8 @@ do not depend on the page's width.
    shown and the files agent's own listing as it ended, and the agent's `changed` events for the file.
 11. a cut name (#1364): the pointer on a file whose name the list cuts shows it whole, inside the
    page (11a); on a name that fits it shows nothing (11b); resting on a
-   file in a folder shows its path (11c).
+   file in a folder shows its path (11c). The box covers what is under it
+    (#1510).
 12. the width (#1364): the sidebar's edge dragged right makes the list wider by as much and the
    canvas takes the rest (12a); a reload keeps it, from the browser's `localStorage` (12b); dragged
    left it is narrower (12c).

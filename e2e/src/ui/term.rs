@@ -202,6 +202,15 @@ pub fn lat_expr(mk: &str) -> String {
     format!("(window.__lat && window.__lat[{}]) ?? null", js::lit(mk))
 }
 
+/// What terminal `cid` shows, and whether the keys go to it: `{text, typed_into}`.
+#[must_use]
+pub fn screen_expr(cid: &str) -> String {
+    x(&format!(
+        "(() => {{ const f = T().find((x) => x.id === {}); const t = f && f.b.xterm; if (!t) return null; let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return {{text: scr(t), typed_into: a === t.textarea}}; }})()",
+        js::lit(cid)
+    ))
+}
+
 /// Add a style sheet to the page.
 #[must_use]
 pub fn css_expr(css: &str) -> String {

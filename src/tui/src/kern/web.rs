@@ -869,30 +869,33 @@ mod blueprint_grant_tests {
         assert_eq!(who("list", chain), ["canvas_ws", ROOT, "setup", "web"]);
     }
 
-    /// #1469: the person opens any agent on the page: the page's leg reads (`reflect`) and follows
-    /// (`watch`) every agent of the seeded tree, and holds the reads the stock views ask beside
-    /// them. Outside the canvases, the sidebar and its own tree it holds no verb that changes one.
+    /// #1469, #1505: the person opens any agent on the page: the page's leg reads (`reflect`) and
+    /// follows (`watch`) every agent of the tree, one made later too, and holds the reads the stock
+    /// views ask beside them, on the root and so on each. Outside the canvases, the sidebar and its own tree it holds no verb that changes one.
     #[test]
     fn the_page_opens_every_agent_and_changes_none_by_it() {
         let k = blueprint_kernel();
         let ids = k.agent_ids();
         assert!(ids.len() > 20, "the walk saw the tree: {}", ids.len());
         for id in &ids {
-            for verb in ["reflect", "watch"] {
+            for verb in [
+                "reflect",
+                "watch",
+                "status",
+                "monitors",
+                "list",
+                "read",
+                "history",
+                "rows",
+                "inquiries",
+                "search",
+                "dump",
+                "watch_path",
+                "unwatch_path",
+                "get_routes",
+            ] {
                 assert!(may(&k, "canvas_ws", verb, id.as_str()), "{verb} on {id:?}");
             }
-        }
-        for (verb, target) in [
-            ("list", "home"),
-            ("list", "files"),
-            ("list", "store"),
-            ("list", "mcp_config"),
-            ("watch_path", "files"),
-            ("watch_path", "store"),
-            ("watch_path", "mcp_config"),
-            ("read", "prompt_file"),
-        ] {
-            assert!(may(&k, "canvas_ws", verb, target), "{verb} on {target}");
         }
         for target in [
             "store",
