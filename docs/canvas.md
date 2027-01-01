@@ -69,8 +69,8 @@ content (`html`, `gl`).
   `<provider>/<host>` that is bound to that host. Where it keeps them is the
   store's own record (`backend`): a 0600 file, the keychain, or the
   environment. Your home is `FANTASTIC_HOME`, or
-  `~/.fantastic`, and holds the list of your
-  fantastics (see [Files and keys](../README.md#files-and-keys)).
+  `~/.fantastic`, and holds the list of the
+  fantastics you registered there (see [Files and keys](../README.md#files-and-keys)).
 - **Coding CLIs** connect through `<state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`, which every start
   writes (`claude --mcp-config <state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`). The client is the `mcp`
   agent, and each tool call is a kernel task that `ps` lists and MCP

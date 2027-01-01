@@ -57,7 +57,7 @@ There is also a desktop app: [`docs/desktop-app.md`](docs/desktop-app.md).
 ```sh
 cd my-project
 fantastic            # in the terminal
-fantastic canvas     # or in the browser: it prints the address to open
+fantastic canvas     # or in the browser: open the address in the line `the canvas: http://…`
 ```
 
 The first start makes a folder `.fantastic/` in `my-project`, with a canvas and one chat,
@@ -81,8 +81,11 @@ Claude Code, for example:
 claude mcp add fantastic -- fantastic mcp
 ```
 
-It joins the kernel that runs in the folder, or starts one. An agent that runs `fantastic`
-without a terminal gets a text that says what it is and how to call it; nothing is started
+It joins the kernel that runs in the folder, or starts one. The client begins with `reflect` on
+the target `canvas_root`, which shows the canvas and what is on it. In a new installation it may
+look, put file agents and MCP connections on the canvas, and store a key. It cannot write to a
+chat or run a command until you give it a line for that. An agent that runs `fantastic` without
+a terminal gets a text that says what it is and how to call it; nothing is started
 and nothing is written.
 
 ## Commands
@@ -96,8 +99,8 @@ and nothing is written.
 | `fantastic mcp` | the MCP server for a coding agent |
 | `fantastic send '<item json>'` | one call into the running kernel; prints that it was accepted, not the reply |
 
-One kernel runs per folder; a second `fantastic` started there joins it. `--statedir DIR`
-and `--workdir DIR` name other folders.
+One kernel runs per folder. While it runs, `fantastic` and `fantastic mcp` started there join
+it; `fantastic canvas` is refused. `--statedir DIR` and `--workdir DIR` name other folders.
 
 ## Files and keys
 
@@ -106,7 +109,7 @@ and `--workdir DIR` name other folders.
 | `<project>/.fantastic/` | this project's agents, chats and settings; its `readme.md` names each file |
 | `~/.fantastic/user/credentials/` | keys kept in a file (readable by you only) |
 | the system's keychain | keys, if you choose it in the setup |
-| `~/.fantastic/fantastics/` | the list of your projects |
+| `~/.fantastic/fantastics/` | the projects you chose to list there; none by default |
 
 `FANTASTIC_HOME` names another place for `~/.fantastic`. A key is bound to one host: it is
 sent there and nowhere else. Fantastic sends no telemetry.
@@ -132,12 +135,12 @@ privately: [`SECURITY.md`](SECURITY.md).
 Everything goes through one call: a list of items, each with a target and a payload.
 
 ```json
-{"target": "kernel", "payload": {"type": "reflect", "bundles": "all"}}
+{"target": "canvas_root", "payload": {"type": "reflect", "tier": "detailed"}}
 ```
 
-The reply is the live tree, what the kernel can do and every kind of agent you can make.
-`reflect` works on each agent, and with `tier: "detailed"` it says how to call it. That is
-all an AI is given, too: there is no client library, the protocol is the API.
+The reply says what the agent is, which agents are under it, and which calls you may make on it
+and how. `reflect` works on every agent you may reach. That is all an AI is given, too: there is
+no client library, the protocol is the API.
 
 - **Calls never block.** A call is accepted at once and its reply arrives later as a message.
   `ps` lists what runs, `cancel` ends it.
