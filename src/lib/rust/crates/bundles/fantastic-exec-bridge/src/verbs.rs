@@ -289,7 +289,7 @@ pub struct Connector {}
 pub struct Monitor {
     /// A RUNNING job of this agent.
     pub job_id: i64,
-    /// The agent told.
+    /// The agent told; this agent sends it, so its own `can` must let it.
     pub notify: String,
     /// A regex; absent = every line.
     #[serde(rename = "match")]

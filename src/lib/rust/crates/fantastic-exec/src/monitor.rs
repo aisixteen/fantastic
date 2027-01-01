@@ -519,7 +519,10 @@ pub async fn monitor_reply(owner: &AgentId, a: &MonitorArgs, kernel: &Arc<Kernel
     }
     let job_id = jid.id;
     let notify = a.notify.clone();
-    if kernel.resolve_target(notify.as_str()).is_none() {
+    // WHAT CAN NEVER ARRIVE IS REFUSED NOW (#1519): this agent sends each message itself, so one
+    // it may not send to is no agent to notify, as a missing one is
+    let told = kernel.resolve_target(notify.as_str());
+    if !told.is_some_and(|t| kernel.may_call(owner, "send", &t.id)) {
         let mut r = refusal(
             NOT_FOUND,
             crate::REFUSALS.render(

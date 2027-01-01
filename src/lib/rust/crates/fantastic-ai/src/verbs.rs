@@ -162,7 +162,7 @@ pub async fn on_delete(agent_id: &AgentId, kernel: &Arc<Kernel>) {
     // Its persisted rows go with it (unless `delete_agent keep_memory:true`).
     crate::memory::purge(agent_id, kernel).await;
     crate::state::drop_state(kernel, agent_id);
-    crate::route::forget(kernel, agent_id.as_str());
+    crate::route::forget(kernel, agent_id).await;
     crate::strategies::strip::forget(kernel, agent_id.as_str());
     crate::memory::forget(agent_id, kernel);
     crate::prompt_file::drop_file(agent_id, kernel).await;
@@ -1079,13 +1079,26 @@ pub async fn send(
     // message; the steps between are calls of their own, and nothing here waits. A
     // kernel's own hand-over (bookkeeping) answers no call: its steps run, nothing settles
     let d = kernel.defer().ok();
-    // THE END OF A JOB a call of an ended chain started (#961): the message the job's
-    // exec agent sends as this agent's own call is kept as a late reply is.
-    let job_late =
-        asked_by_itself(agent_id) && crate::route::job_ended(kernel, agent_id, &args.text);
-    if args.late == Some(true) || job_late {
-        // A reply to a call a PREVIOUS incarnation made (see `route::deliver`), or a job
-        // end of an ended chain: recorded in this agent's own store, never a pass.
+    // THE END OF A JOB of this agent, which the job's exec agent sends as this agent's own call
+    // (#961): kept as a reply to a call is, `late` once the chain that started it has ended
+    let job = asked_by_itself(agent_id)
+        .then(|| crate::route::job_ended(kernel, agent_id, &args.text))
+        .flatten();
+    if let Some(born) = job {
+        let (k, me, cid) = (Arc::clone(kernel), agent_id.clone(), client_id.clone());
+        let taken = move |r: MemResult<Option<i64>>| async move {
+            let reply = r.map(|row| match row {
+                None => json!({"late": true, "client_id": cid}),
+                Some(row) => accepted(&k, &me, row, &cid),
+            });
+            settle_with(&k, d, reply);
+        };
+        crate::route::take_job_end(kernel, agent_id, &text, &client_id, born, taken).await;
+        return Ok(Value::Null);
+    }
+    if args.late == Some(true) {
+        // A reply to a call a PREVIOUS incarnation made (see `route::deliver`): recorded in
+        // this agent's own store, never a pass.
         let k = Arc::clone(kernel);
         save_late(
             agent_id,
@@ -1133,6 +1146,20 @@ pub async fn send(
         crate::setup::before_message(agent_id, kernel, re.is_some(), a, take).await;
     }
     Ok(Value::Null)
+}
+
+/// The ack of a message stored as `row`. PAUSED (#219): it is read by the pass the resume starts.
+fn accepted(kernel: &Kernel, me: &AgentId, row: i64, client_id: &str) -> Value {
+    let paused = state_for(kernel, me)
+        .life
+        .lock()
+        .expect("life poisoned")
+        .paused;
+    if paused {
+        json!({"held": crate::life::unread_count(kernel, me), "paused": true})
+    } else {
+        json!({"accepted": true, "re": row, "client_id": client_id})
+    }
 }
 
 /// A `send` being accepted: the steps from its images to its stored row, and the
@@ -1226,19 +1253,7 @@ impl Accepting {
                 if let (Ok(_), Some(a)) = (&r, answers) {
                     a.stored(&me, &k).await;
                 }
-                let reply = r.map(|row| {
-                    // PAUSED (#219): stored, read by the pass the resume starts
-                    if state_for(&k, &me)
-                        .life
-                        .lock()
-                        .expect("life poisoned")
-                        .paused
-                    {
-                        json!({"held": crate::life::unread_count(&k, &me), "paused": true})
-                    } else {
-                        json!({"accepted": true, "re": row, "client_id": cid})
-                    }
-                });
+                let reply = r.map(|row| accepted(&k, &me, row, &cid));
                 settle_with(&k, d, reply);
             },
         )
@@ -1295,7 +1310,7 @@ pub fn inquiry_text(args: &Inquiry) -> String {
 /// Accept an `inquiry` (FULLY ASYNC): register it as open under its own client id,
 /// store it as a message and wake on it, and answer at once `{accepted, re,
 /// request_id}`. The answer the model gives with `inquiry_answer` in any later pass —
-/// or the news that a pass failed or stopped without one — reaches the asker later as
+/// or the news that a pass failed without one or the agent was deleted — reaches the asker later as
 /// a message under this call's pid (`crate::route`).
 ///
 /// # Errors
@@ -1474,6 +1489,8 @@ async fn boot_refused(
     e: crate::memory::MemoryStoreError,
 ) {
     crate::life::set_booting(kernel, agent_id, false);
+    // what came during the boot started no pass then (#1519)
+    crate::life::wake(kernel, agent_id);
     crate::asked::now_known(agent_id, kernel).await;
     if settle.pid().is_none() {
         fantastic_kernel::elog!("  [ai] {agent_id}: boot: {}", e.0);
