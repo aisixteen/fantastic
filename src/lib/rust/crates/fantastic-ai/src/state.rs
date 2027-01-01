@@ -499,10 +499,13 @@ pub fn status_snapshot(kernel: &Kernel, agent_id: &AgentId, client_id: Option<&s
         "current": current,
         "inquiry_from": crate::route::inquiry_askers(kernel, agent_id.as_str()),
     });
-    // NO MODEL FOR A PASS: said only when the chat's last pass ended for want of one and
-    // nothing has named one since; absent, a pass has a model or nothing is known yet
+    // NO MODEL FOR A PASS: said while the chat's setup answers in a model's place, and when its
+    // last pass ended for want of one and nothing has named one since; absent, a pass has a
+    // model or nothing is known yet
     let meta = crate::helpers::agent_meta(agent_id, kernel);
-    if crate::model_format::model_id::lacks_model(&meta, &state) {
+    if crate::setup::runs(kernel, agent_id)
+        || crate::model_format::model_id::lacks_model(&meta, &state)
+    {
         out["no_model"] = json!(true);
     }
     out

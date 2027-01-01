@@ -122,6 +122,17 @@ async fn answer(mut sock: tokio::net::TcpStream, state: Server) {
     let _ = sock.write_all(out.as_bytes()).await;
 }
 
+/// A product's provider with no address yet, which the chat and the setup backend may call: no
+/// choice of the setup before somebody fills it in.
+const BY_HAND: &str = "agents:
+  - id: '@root'
+    agents:
+      - {id: by_hand, handler_module: anthropic_backend.tools, memory_store_id: memory, can: {memory: {call: [append, read, search]}}}
+  - {bundle: canvas.tools, can: {by_hand: {call: [complete]}}}
+  - {bundle: ai_chat.tools, can: {by_hand: {call: [complete]}}}
+  - {bundle: setup_backend.tools, can: {by_hand: {call: [complete]}}}
+";
+
 fn folder(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("fc-setup-chat-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -331,6 +342,11 @@ impl Person {
     }
 
     /// The ids of the whole tree.
+    /// What the chat's `status` says of a model for its next pass.
+    async fn no_model(&self) -> Value {
+        self.call(self.chat, json!({"type": "status"})).await["no_model"].clone()
+    }
+
     async fn ids(&self) -> Vec<String> {
         let r = self
             .call("kernel", json!({"type": "reflect", "tree": "ids"}))
@@ -364,6 +380,8 @@ impl Person {
 
 /// FIRST TIME, nothing there: each stage, then one `Apply` that makes and tests it.
 async fn first_time(me: &mut Person, server: &Server, url: &str) {
+    me.question().await;
+    assert_eq!(me.no_model().await, json!(true), "no model reads here yet");
     let q = me.answers("This chat has no AI yet", "3").await;
     assert_eq!(
         q.options,
@@ -967,7 +985,7 @@ async fn a_chat_is_set_up_and_changed_in_its_own_conversation() {
     let home = folder("home");
     std::env::set_var("FANTASTIC_HOME", &home);
     let dir = folder("dir");
-    assert_eq!(seed_dir_with(&dir.join(".fantastic"), &[]), Ok(true));
+    assert_eq!(seed_dir_with(&dir.join(".fantastic"), &[BY_HAND]), Ok(true));
     std::env::set_current_dir(&dir).unwrap();
     let k = booted(&dir).await;
     let (served, url) = server(None, &["small", "big"]).await;
@@ -977,6 +995,13 @@ async fn a_chat_is_set_up_and_changed_in_its_own_conversation() {
         last: 0,
     };
     first_time(&mut me, &served, &url).await;
+    for _ in 0..200 {
+        if me.no_model().await.is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(me.no_model().await, Value::Null, "its own model reads now");
     another_model(&mut me).await;
     a_key(&mut me, &served).await;
     another_store(&mut me, &served).await;

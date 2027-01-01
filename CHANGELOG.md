@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed, products (#1492): a product whose blueprint brings an agent `lead` starts again. The stock AI chat `lead` is left out then; every other clash of ids stays refused. A chat's setup offers a provider that is there only when its record has what its bundle requires (its address): one shipped empty was offered, and could not work. A chat's `status` says `no_model` while its setup answers.
 - A link to another kernel may use TLS: `wss://` in a `relay_connector`'s `relay_url` and in a `ws_bridge`'s address (#1490). It was refused, "TLS support not compiled in", so a relay behind a tunnel or a TLS server could not be reached. The certificate is checked against the public roots and the host's name before anything is sent.
 - Fixed, relay links (#1490): a call to a kernel that is not connected to the relay, or leaves it, ends at once and says so. It waited until its deadline.
 - A chat's setup asks where a new key is to be kept (#1485): in a file, or in the keychain of the computer where the system has one (macOS, Windows). The blueprint has a second key store for it, `keychain_credentials`. The setup offers every key store its own `can` lines let it declare an entry in (`update: [refs]`); with one, it asks nothing. A person who picks another place leaves no key in the first. The entry of a key carries the start of the project's own id: the key stores are the person's, and two projects with a chat of the same name took each other's key.

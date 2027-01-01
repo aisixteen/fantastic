@@ -35,6 +35,26 @@ pub const BLUEPRINT: &str = include_str!("../../blueprint.yaml");
 /// never spells it: the writer puts the kernel's own id in its place.
 pub const ROOT_PLACEHOLDER: &str = "@root";
 
+/// The stock AI chat, the one stock agent a product may bring itself: a blueprint with an agent
+/// of this id is written without the stock one.
+const STOCK_CHAT: &str = "lead";
+
+/// Whether an entry of `list`, or one beneath it, writes the agent `id`.
+fn writes(list: &[Value], id: &str) -> bool {
+    list.iter()
+        .any(|e| e["id"] == id || e["agents"].as_array().is_some_and(|kids| writes(kids, id)))
+}
+
+/// `list` without the agent `id`, wherever it stands.
+fn without(list: &mut Vec<Value>, id: &str) {
+    list.retain(|e| e["id"] != id);
+    for e in list {
+        if let Some(Value::Array(kids)) = e.get_mut("agents") {
+            without(kids, id);
+        }
+    }
+}
+
 /// Rewrite a `@root` target in the record's `can` to the kernel's root id, and in the lines its
 /// `create` lines force on what it makes.
 fn resolve_root(record: &mut Map<String, Value>) {
@@ -611,6 +631,9 @@ pub fn seed_dir(state: &std::path::Path) -> Result<bool, String> {
 /// and any other reuse of an id, naming both writers ([`write_blueprint`]). On a refusal
 /// nothing is left on disk.
 ///
+/// The one stock agent an embedder may bring itself is the AI chat `lead`: with an agent of that
+/// id in a blueprint, the stock one is not written.
+///
 /// An embedder's blueprint may carry `root:`, fields of the kernel's root (never one the
 /// stock blueprint sets): they are kept in [`PRODUCT_ROOT_FIELDS`] and the first boot sets
 /// them, each while the root lacks it, as the stock ones.
@@ -656,10 +679,15 @@ pub fn seed_dir_with(state: &std::path::Path, blueprints: &[&str]) -> Result<boo
 fn write_from(state: &std::path::Path, texts: &[&str]) -> Result<(), String> {
     // Parse every blueprint before the first write: a text that does not parse
     // must not leave a half-seeded store behind.
-    let lists = texts
+    let mut lists = texts
         .iter()
         .map(|t| entries(t))
         .collect::<Result<Vec<_>, _>>()?;
+    if let Some((stock, more)) = lists.split_first_mut() {
+        if more.iter().any(|l| writes(l, STOCK_CHAT)) {
+            without(stock, STOCK_CHAT);
+        }
+    }
     let mut root = Map::new();
     for (i, t) in texts.iter().enumerate().skip(1) {
         root.extend(product_root(t, &format!("blueprint {i}"))?);
@@ -1501,6 +1529,39 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&p.work);
         let _ = std::fs::remove_dir_all(&p2.work);
+    }
+
+    /// A product with a `lead` of its own (#1492): it is the only one, wherever the product puts
+    /// it; the rest of the stock tree stands. A product with none keeps the stock chat.
+    #[test]
+    fn a_products_own_lead_takes_the_place_of_the_stock_chat() {
+        let stock = "canvas_root/agents/lead/agent.yaml";
+        let at = |p: &Paths, file: &str| p.store.join("agents").join(file).is_file();
+        let (plain, r) = seed_with("emb_no_lead", "agents:\n  - id: probe\n");
+        assert_eq!(r, Ok(true));
+        assert!(at(&plain, stock));
+        for (tag, bp, its) in [
+            (
+                "emb_lead",
+                "agents:\n  - id: '@root'\n    agents:\n      - id: lead\n        handler_module: x\n",
+                "lead/agent.yaml",
+            ),
+            (
+                "emb_lead_below",
+                "agents:\n  - bundle: sidebar.tools\n    agents:\n      - id: lead\n        handler_module: x\n",
+                "sidebar/agents/lead/agent.yaml",
+            ),
+        ] {
+            let (p, r) = seed_with(tag, bp);
+            assert_eq!(r, Ok(true), "{tag}");
+            assert_eq!(rec(&p, its)["handler_module"], "x");
+            assert!(!at(&p, stock), "{tag}");
+            assert!(at(&p, "canvas_root/agents/canvas_garage/agent.yaml"));
+            let order = std::fs::read_to_string(p.store.join("agents/canvas_root/children.yaml"));
+            assert!(!order.unwrap().contains("lead"), "{tag}");
+            let _ = std::fs::remove_dir_all(&p.work);
+        }
+        let _ = std::fs::remove_dir_all(&plain.work);
     }
 
     #[test]

@@ -276,6 +276,18 @@ fn providers(me: &AgentId, chat: &AgentId, makes: &[String], kernel: &Kernel) ->
         let chats = all.iter().filter(runs);
         chats.map(|(c, _)| c.as_str().to_string()).collect()
     };
+    // one that lacks a field its bundle requires (its address) answers nobody yet
+    let whole = |id: &AgentId, meta: &Map<String, Value>| {
+        let agent = kernel.resolve_target(id.as_str());
+        let bundle = agent.and_then(|a| kernel.bundles.get(a.handler_module.as_deref()?));
+        let schema = bundle.map(|b| b.record().schema().clone());
+        let wants = schema.as_ref().and_then(|s| s.get("required")?.as_array());
+        wants
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .all(|k| meta.get(k).is_some_and(|v| !v.is_null() && v != ""))
+    };
     all.iter()
         .filter_map(|(id, meta)| Some((id, meta, named(id)?)))
         .filter(|(_, _, name)| makes.contains(name) || script::listed(name))
@@ -284,9 +296,10 @@ fn providers(me: &AgentId, chat: &AgentId, makes: &[String], kernel: &Kernel) ->
             model: text(meta.get("model")),
             credentials: meta.get("credentials").cloned().unwrap_or(Value::Null),
             serves: on(id),
-            open: [chat, me]
-                .iter()
-                .all(|who| kernel.may_call(who, "complete", id)),
+            open: whole(id, meta)
+                && [chat, me]
+                    .iter()
+                    .all(|who| kernel.may_call(who, "complete", id)),
             name,
         })
         .collect()
