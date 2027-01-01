@@ -67,7 +67,13 @@ const MD_PATH: &str = "notes.md";
 /// File views of a PDF and of a picture, hidden until the Markdown one is (check p).
 const PDF: &str = "prev_pdf";
 const PDF_PATH: &str = "brief.pdf";
-const PDF_BYTES: &str = "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 144]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+const PDF_BODY: &str = "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 144]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+/// The PDF, about 300 KB: the page reads it in several pieces (#1521), and each line of its filling has its own number, so a
+/// piece lost or out of its place is seen.
+fn pdf_bytes() -> String {
+    let filling: String = (0..30_000).map(|i| format!("%{i:08}\n")).collect();
+    format!("%PDF-1.1\n{filling}{PDF_BODY}")
+}
 const PIC: &str = "prev_pic";
 const PIC_PATH: &str = "dot.svg";
 const PIC_BYTES: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="teal"/></svg>"#;
@@ -242,16 +248,17 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
         for id in [PDF, PIC] {
             rig.page_call(CANVAS, CANVAS, json!({"type": "show", "id": id})).await?;
         }
+        let pdf = pdf_bytes();
         let framed = || async {
             Ok(ui.framed_pdfs().await?.iter().any(|f| {
-                f["cell"] == PDF && f["b64"].as_str().and_then(fantastic_e2e::value::b64_decode).is_some_and(|b| b == PDF_BYTES.as_bytes())
+                f["cell"] == PDF && f["b64"].as_str().and_then(fantastic_e2e::value::b64_decode).is_some_and(|b| b == pdf.as_bytes())
             }))
         };
         r.set("p1 a PDF's file view frames the file's own bytes", pg.until_fn(20.0, framed).await?);
         let painted = || async { Ok(ui.painted_pictures(PIC).await? == [PIC_PATH]) };
         r.set("p2 a picture's file view paints it", pg.until_fn(20.0, painted).await?);
         // both rewritten on disk: drawn again from the new bytes, with no reload
-        let (pdf, pic) = (PDF_BYTES.replace("300 144", "200 100"), PIC_BYTES.replace(r#"width="40""#, r#"width="70""#));
+        let (pdf, pic) = (pdf.replace("300 144", "200 100"), PIC_BYTES.replace(r#"width="40""#, r#"width="70""#));
         std::fs::write(rig.proj.join(PDF_PATH), &pdf)?;
         std::fs::write(rig.proj.join(PIC_PATH), pic)?;
         let again = || async {
@@ -378,7 +385,7 @@ pub async fn case(on: On<'_>) -> Result<()> {
     std::fs::write(src.join("one.txt"), "one")?;
     std::fs::write(docs.join("a.md"), "# Title\n\nsome *text*\n")?;
     std::fs::write(rig.proj.join(MD_PATH), "# Notes\n\nsome *text*\n")?;
-    std::fs::write(rig.proj.join(PDF_PATH), PDF_BYTES)?;
+    std::fs::write(rig.proj.join(PDF_PATH), pdf_bytes())?;
     std::fs::write(rig.proj.join(PIC_PATH), PIC_BYTES)?;
     // the cells as the page makes them (its `create`): their line on `files` is the one that create gives a file view
     let at = |rec: Value, x: i64, y: i64, w: i64, h: i64| with(rec, json!({"x": x, "y": y, "w": w, "h": h}));

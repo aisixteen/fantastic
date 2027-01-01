@@ -4,6 +4,7 @@ import { PreviewVM } from "../src/bundles/preview/preview_vm.js";
 import { FilesVM } from "../src/bundles/files/files_vm.js";
 import { WatchHub } from "../src/bundles/files/file_bridge.js";
 import { FakeBridge, settle } from "./fake_bridge.js";
+import { SlowLine } from "./slow_line.js";
 
 // THE PREVIEWER'S VIEW-MODEL (#1100): what it is bound to (the tree's selection, or a pinned path),
 // the file it loads and holds live, and the header, note and body models the view draws. No DOM.
@@ -359,4 +360,109 @@ test("a picture, a PDF, a binary and a folder ignore the line; so does a preview
   await settle();
   assert.equal(vm.at.value, null, "it follows the tree");
   vm.dispose();
+});
+
+// ─── a file that changes again and again (#1521) ────────────────────
+
+/** A preview pinned to `path` of `b`, over a line of 100 ms and `speed` MB/s. */
+function overLine(t, b, path, speed = 2) {
+  const line = new SlowLine(t, { rtt: 100, speed });
+  const calls = [];
+  const bytes = (r) => 200 + (r["bytes"]?.length ?? JSON.stringify(r["lines"] ?? "").length);
+  const bridge = { call: (p) => (calls.push(p), line.call(() => b.call(p), bytes)) };
+  const files = new FilesVM({});
+  const vm = new PreviewVM({ bridge, hub: new WatchHub(bridge, b.subscribe), selfId: "pv1", persist: () => {}, files, state: { pinned: path } });
+  return { line, calls, vm };
+}
+
+test("a picture that changes ten times while it is read is not sent ten times: the read overtaken stops, one more follows, and the newest is shown", async (t) => {
+  const b = disk();
+  const body = (i) => String(i % 10).repeat(3_000_000);
+  b.put("plot.png", body(0));
+  const { line, vm } = overLine(t, b, "plot.png", 10);
+  await line.drain();
+  assert.equal(said(vm.body.value).bytes, body(0));
+  const sent = line.sent;
+  for (let i = 1; i <= 10; i++) line.at(line.now + 300 * i, () => b.put("plot.png", body(i)));
+  await line.drain();
+  assert.equal(said(vm.body.value).bytes, body(10), "the newest is shown");
+  const times = (line.sent - sent) / 3_000_000;
+  t.diagnostic(`sent ${times.toFixed(1)} times over`);
+  assert.ok(times <= 4, `the picture was sent ${times.toFixed(1)} times over`);
+  vm.dispose();
+});
+
+test("a long text that changes ten times is read one read at a time", async (t) => {
+  const b = disk();
+  const body = (i) => `${i} `.padEnd(39, "x").concat("\n").repeat(20_000);
+  b.put("long.txt", body(0));
+  const { line, calls, vm } = overLine(t, b, "long.txt");
+  await line.drain();
+  const from = calls.length;
+  for (let i = 1; i <= 10; i++) line.at(line.now + 250 * i, () => b.put("long.txt", body(i)));
+  await line.drain();
+  assert.equal(vm.body.value.text, body(10), "the newest is shown");
+  const pages = calls.slice(from).filter((c) => c["type"] === "read");
+  // a page of a read that is not its first, asked for after a newer read began
+  const older = pages.filter((c, i) => c["offset"] !== 0 && c["offset"] < pages[i - 1]?.["offset"]).length;
+  t.diagnostic(`${pages.length} pages, ${older} of a read beside a newer one`);
+  assert.ok(older === 0, `${pages.length} pages were asked for, ${older} of them for a read beside a newer one`);
+  vm.dispose();
+});
+
+test("a short text written every 30 ms is shown as it grows, one read at a time, and its last state at the end", async (t) => {
+  const b = disk();
+  b.put("log.txt", "0\n");
+  const { line, calls, vm } = overLine(t, b, "log.txt");
+  await line.drain();
+  const from = calls.length;
+  let shown = 0, last = vm.body.value.text;
+  for (let i = 1; i <= 40; i++) {
+    line.at(line.now + 30 * i, () => {
+      b.put("log.txt", `${b.files.get("log.txt")}${i}\n`);
+      if (vm.body.value.text !== last) [shown, last] = [shown + 1, vm.body.value.text];
+    });
+  }
+  await line.drain();
+  assert.equal(vm.body.value.text, Array.from({ length: 41 }, (_, i) => `${i}\n`).join(""));
+  const reads = calls.slice(from).filter((c) => c["type"] === "read").length;
+  t.diagnostic(`${shown} states shown, ${reads} reads`);
+  assert.ok(shown >= 4 && reads <= 8, `${shown} states were shown while it was written, with ${reads} reads and ${calls.length - from - reads} looks at its folder`);
+  vm.dispose();
+});
+
+test("a file deleted while it is read anew is shown as deleted, and read again when it is back", async (t) => {
+  const b = disk();
+  b.chunk = 32 * 1024;
+  b.put("plot.png", "1".repeat(1_000_000));
+  const { line, calls, vm } = overLine(t, b, "plot.png");
+  await line.drain();
+  b.put("plot.png", "2".repeat(1_000_000));
+  const from = calls.length;
+  await line.drain(() => calls.length >= from + 4);
+  b.remove("plot.png");
+  const then = calls.length;
+  await line.drain();
+  assert.deepEqual(vm.body.value, { k: "card", lines: ["plot.png was deleted on disk", "it shows again if it comes back"] });
+  assert.equal(calls.length, then, "nothing more was asked for");
+  b.put("plot.png", "3".repeat(1_000_000));
+  await line.drain();
+  assert.equal(said(vm.body.value).bytes, "3".repeat(1_000_000));
+  vm.dispose();
+});
+
+test("another file picked, or the preview closed, while a file is read: its read stops", async (t) => {
+  const b = disk();
+  b.chunk = 32 * 1024;
+  b.put("plot.png", "1".repeat(1_000_000));
+  for (const leave of [(vm) => void vm.pin("a.txt"), (vm) => vm.dispose()]) {
+    const { line, calls, vm } = overLine(t, b, "plot.png");
+    const pieces = () => calls.filter((c) => c["type"] === "read_stream").length;
+    await line.drain(() => pieces() >= 10);
+    const was = pieces();
+    leave(vm);
+    await line.drain();
+    assert.equal(pieces(), was, "no further piece");
+    vm.dispose();
+  }
 });

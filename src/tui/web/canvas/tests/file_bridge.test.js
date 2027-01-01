@@ -27,11 +27,10 @@ test("readAll: a refusal is returned as it is; a file that changes under the rea
   assert.ok(!nf.ok && nf.refusal["reason"] === "not_found");
 
   b.put("f.txt", Array.from({ length: 4001 }, (_, i) => `l${i}`).join("\n"));
-  let reads = 0;
   const was = b.call.bind(b);
   b.call = async (p) => {
     const r = await was(p);
-    if (p["type"] === "read" && ++reads % 2 === 1) b.files.set("f.txt", `${b.files.get("f.txt")}\nmore`); // changes after every first page
+    if (p["type"] === "read" && p["offset"] === 0) b.files.set("f.txt", `${b.files.get("f.txt")}\nmore`); // changes after every first page
     return r;
   };
   const x = await readAll(b, "f.txt");

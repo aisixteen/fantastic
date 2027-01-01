@@ -55,6 +55,9 @@ export class PreviewVM extends ViewModel {
   isAgent = false;
   held = null;
   seq = 0;
+  /** the changes of the shown path heard so far, and the `seq` of the look that is running (0: none) */
+  heard = 0;
+  looking = 0;
   /** counts the pictures and PDFs read: each read is drawn */
   bytesRead = 0;
   /** counts the pages asked for: only the latest one's reply is applied */
@@ -229,7 +232,22 @@ export class PreviewVM extends ViewModel {
     }
     this.path = t.path;
     this.persist();
-    await this.load(my);
+    // ONE LOOK AT A TIME (#1521): what changed while it ran is looked at once more after it
+    this.looking = my;
+    try {
+      for (let heard = -1; heard !== this.heard && my === this.seq && !this.disposed; ) {
+        heard = this.heard;
+        await this.load(my);
+      }
+    } finally {
+      if (this.looking === my) this.looking = 0;
+    }
+  }
+
+  /** The shown path changed on disk: it is looked at again, after the look that is running when there is one. */
+  again() {
+    this.heard++;
+    if (this.looking !== this.seq) void this.refresh();
   }
 
   /** The entry for `path` from its folder's listing. */
@@ -273,8 +291,11 @@ export class PreviewVM extends ViewModel {
     this.gone = false;
     await this.holdOn(path, my);
     if (my !== this.seq) return;
-    await this.content_(path, my);
-    if (my !== this.seq) return;
+    // a read in several pieces stops between them once the file changed: a look follows, and it stays as it was shown
+    const heard = this.heard;
+    const still = () => my === this.seq && heard === this.heard && !this.disposed;
+    const overtaken = (await this.content_(path, my, still)) === false;
+    if (my !== this.seq || overtaken) return;
     this.changed();
   }
 
@@ -299,7 +320,8 @@ export class PreviewVM extends ViewModel {
     this.held = null;
   }
 
-  async content_(path, my) {
+  /** Reads what `path` shows; false: the read was given up (`still`), and nothing of it is taken. */
+  async content_(path, my, still) {
     const mode = this.mode;
     switch (mode) {
       case "dir": {
@@ -319,8 +341,9 @@ export class PreviewVM extends ViewModel {
       }
       case "text":
       case "markdown": {
-        const r = await readAll(this.o.bridge, path);
+        const r = await readAll(this.o.bridge, path, { still, ...(this.size > 0 ? { size: this.size } : {}) });
         if (my !== this.seq) return;
+        if (!r.ok && r.refusal["reason"] === "overtaken") return false;
         if (!r.ok) {
           const refined = refine(mode, r.refusal);
           this.mode = refined.mode;
@@ -334,8 +357,9 @@ export class PreviewVM extends ViewModel {
       }
       case "image":
       case "pdf": {
-        const r = await readBytes(this.o.bridge, path, mode === "pdf" ? PDF_MAX : IMAGE_MAX);
+        const r = await readBytes(this.o.bridge, path, mode === "pdf" ? PDF_MAX : IMAGE_MAX, { still });
         if (my !== this.seq) return;
+        if (!r.ok && r.refusal["reason"] === "overtaken") return false;
         if (r.ok) {
           this.size = r.bytes.length;
           this.content = { k: mode, bytes: r.bytes, n: ++this.bytesRead };
@@ -410,18 +434,19 @@ export class PreviewVM extends ViewModel {
   onEvent(c) {
     if (this.disposed || this.path === null) return;
     if (this.mode === "dir" && (c.path === this.path || parentOf(c.path) === this.path)) {
-      void this.refresh();
+      this.again();
       return;
     }
     if (c.path !== this.path) return;
     if (c.kind === "deleted") {
+      this.seq++; // a read still running is not what is shown any more: it stops
       this.gone = true;
       this.content = { k: "deleted" };
       this.changed();
       return;
     }
     this.gone = false;
-    void this.refresh();
+    this.again();
   }
 
   // ─── what the cell does ───────────────────────────────────────────────
