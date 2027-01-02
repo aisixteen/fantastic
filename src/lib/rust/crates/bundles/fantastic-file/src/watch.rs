@@ -82,9 +82,8 @@ impl Drop for Tap {
     }
 }
 
-/// What bridge `me` shows now, by its record: its folder (`None` when it names none it may
-/// serve) and its `allow`.
-fn shows(kernel: &Kernel, me: &AgentId) -> (Option<PathBuf>, Vec<String>) {
+/// What bridge `me` shows now, by its record.
+fn shows(kernel: &Kernel, me: &AgentId) -> Shown {
     let Some(a) = kernel.resolve_target(me.as_str()) else {
         return (None, Vec::new());
     };
@@ -162,6 +161,21 @@ fn judge(last: Option<&Stamp>, now: Option<&Stamp>) -> Option<&'static str> {
 /// Each watched path and who holds it.
 type Paths = BTreeMap<String, BTreeSet<String>>;
 
+/// What a bridge shows: its folder (`None` when it names none it may serve) and its `allow`.
+type Shown = (Option<PathBuf>, Vec<String>);
+
+/// What the followers of one bridge were told last. Each change of the holds arms a new disk
+/// watch beside the old one, which still tells what it heard: both judge against this one, so a
+/// change is told once and none is lost between them (#1424).
+#[derive(Default)]
+struct Told {
+    shown: Option<Shown>,
+    /// The held paths `stamps` is kept for.
+    norms: BTreeSet<String>,
+    /// What each path looked like when it was last judged.
+    stamps: HashMap<String, Stamp>,
+}
+
 /// What one bridge holds: its watched paths, the live
 /// watcher (dropping it ends its task: the task keeps only a `Weak` to it), and the
 /// holders let go of as they were deleted.
@@ -171,6 +185,7 @@ struct Held {
     /// The same, for the tasks that tell the changes: one may still judge what it heard, or its
     /// first look, when a path is let go.
     now: Arc<Mutex<Paths>>,
+    told: Arc<Mutex<Told>>,
     watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
     gone: Gone,
 }
@@ -260,7 +275,7 @@ struct Layout {
     watch: BTreeSet<PathBuf>,
 }
 
-fn layout(root: &Path, norms: &[String]) -> Layout {
+fn layout(root: &Path, norms: &BTreeSet<String>) -> Layout {
     let mut l = Layout::default();
     for norm in norms {
         l.place(&under(root, norm), norm);
@@ -339,7 +354,7 @@ fn disarm(
 /// directory that vanished meanwhile is not.
 fn settle(
     root: &Path,
-    norms: &[String],
+    norms: &BTreeSet<String>,
     watcher: &Weak<Mutex<RecommendedWatcher>>,
     armed: &mut BTreeSet<PathBuf>,
 ) -> Result<Layout, String> {
@@ -382,30 +397,33 @@ fn settle(
 /// against what the disk held when the watch went live. A path that was missing
 /// in the layout the arm was computed from is left out even if it exists by now:
 /// it appeared after the arm, and the first judgement reports it as `added`.
-fn seed(root: &Path, norms: &[String], missing: &BTreeSet<String>) -> HashMap<String, Stamp> {
-    let mut stamps = HashMap::new();
-    for norm in norms.iter().filter(|n| !missing.contains(*n)) {
-        let target = under(root, norm);
-        if let Some(s) = stamp_of(&target) {
-            stamps.insert(norm.clone(), s);
-        }
-        if target.is_dir() {
-            if let Ok(entries) = std::fs::read_dir(&target) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    let rel = if norm == "." {
-                        name
-                    } else {
-                        format!("{norm}/{name}")
-                    };
-                    if let Some(s) = stamp_of(&under(root, &rel)) {
-                        stamps.insert(rel, s);
-                    }
-                }
+fn seed(
+    root: &Path,
+    norms: &BTreeSet<String>,
+    missing: &BTreeSet<String>,
+) -> HashMap<String, Stamp> {
+    entries(root, norms.difference(missing))
+        .filter_map(|rel| stamp_of(&under(root, &rel)).map(|s| (rel, s)))
+        .collect()
+}
+
+/// The held paths `norms`, and every entry there is now of those that are folders.
+fn entries<'a>(
+    root: &'a Path,
+    norms: impl Iterator<Item = &'a String> + 'a,
+) -> impl Iterator<Item = String> + 'a {
+    norms.flat_map(|norm| {
+        let inside = std::fs::read_dir(under(root, norm)).into_iter().flatten();
+        let inside = inside.flatten().map(move |e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            if norm == "." {
+                name
+            } else {
+                format!("{norm}/{name}")
             }
-        }
-    }
-    stamps
+        });
+        std::iter::once(norm.clone()).chain(inside)
+    })
 }
 
 impl Watches {
@@ -537,9 +555,11 @@ impl Held {
         let old = std::mem::replace(&mut self.watcher, armed.as_ref().map(Armed::watcher));
         // closing a disk watch may keep its thread
         drop(tokio::task::spawn_blocking(move || drop(old)));
-        self.hold(paths.clone());
-        if let Some(armed) = armed {
-            armed.follow(at, paths, Arc::clone(&self.now));
+        self.hold(paths);
+        match armed {
+            Some(armed) => armed.follow(at, Arc::clone(&self.now), Arc::clone(&self.told)),
+            // nobody follows the bridge any more: who comes next is told from then on
+            None => self.told = Arc::default(),
         }
     }
 
@@ -585,7 +605,7 @@ async fn arm(at: &At, root: PathBuf, paths: &Paths) -> Result<Option<Armed>, Str
     if paths.is_empty() {
         return Ok(None);
     }
-    let norms: Vec<String> = paths.keys().cloned().collect();
+    let norms: BTreeSet<String> = paths.keys().cloned().collect();
     let (kernel, me) = (Arc::clone(&at.kernel), at.id.clone());
     let armed = fantastic_fs::off(move || Armed::at(kernel, me, root, norms)).await?;
     Ok(Some(armed))
@@ -596,7 +616,7 @@ impl Armed {
         kernel: Arc<Kernel>,
         me: AgentId,
         root: PathBuf,
-        norms: Vec<String>,
+        norms: BTreeSet<String>,
     ) -> Result<Self, String> {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Heard>();
         let record = tx.downgrade();
@@ -615,7 +635,7 @@ impl Armed {
         // the stamps the judgement starts from: what the disk holds at the arm
         let stamps = seed(&root, &norms, &lay.missing);
         // what this watch shows: the folder it was armed in, and the bridge's `allow`
-        let shown = (Some(root), shows(&kernel, &me).1);
+        let shown = (Some(root.clone()), shows(&kernel, &me).1);
         Ok(Self {
             watcher,
             watching: Watching {
@@ -625,8 +645,9 @@ impl Armed {
                 weak,
                 armed,
                 lay,
-                stamps,
-                shown,
+                root: Some(root),
+                fresh: Some((shown, stamps)),
+                again: false,
             },
             record,
             rx,
@@ -643,9 +664,9 @@ impl Armed {
         self.watching.lay.missing.contains(norm)
     }
 
-    /// The task that hears this watch, for `holders`: as they stand now, for every watch
-    /// change arms a new one. A hold that is let go meanwhile (not in `now`) is told nothing more.
-    fn follow(self, at: &At, holders: Paths, now: Arc<Mutex<Paths>>) {
+    /// The task that hears this watch, for who holds its paths `now`: a hold that is let go
+    /// meanwhile is told nothing more. What changed is judged against `told`.
+    fn follow(self, at: &At, now: Arc<Mutex<Paths>>, told: Arc<Mutex<Told>>) {
         let Self {
             mut watching,
             record,
@@ -680,19 +701,25 @@ impl Armed {
                     }
                 }
                 first_pass = false;
+                let (now_, told_) = (Arc::clone(&now), Arc::clone(&told));
                 let (back, moved, changes) = fantastic_fs::off(move || {
-                    let moved = if written {
-                        watching.moved(&mut batch)
+                    let mut told = told_.lock().expect("told paths");
+                    watching.join(&mut told, &now_.lock().expect("held paths").clone());
+                    // another watch of this bridge may have gone to the new folder already
+                    let left = told.shown.as_ref().is_none_or(|s| s.0 != watching.root);
+                    let moved = if written || left {
+                        watching.moved(&mut told, &mut batch)
                     } else {
                         Vec::new()
                     };
-                    let changes = watching.judged(&batch);
+                    let changes = watching.judged(&mut told.stamps, &batch);
+                    drop(told);
                     (watching, moved, changes)
                 })
                 .await;
                 watching = back;
                 for (rel, kind) in moved {
-                    tell(&k, &me, &still(&holders, &now), &rel, kind).await;
+                    tell(&k, &me, &held_now(&now), &rel, kind).await;
                 }
                 // `allow` is read LIVE: a path the bridge stopped showing after the
                 // watch was armed reports nothing more.
@@ -702,7 +729,7 @@ impl Armed {
                     .unwrap_or_default();
                 for (rel, kind) in changes {
                     if crate::listed(&allow, &rel) {
-                        tell(&k, &me, &still(&holders, &now), &rel, kind).await;
+                        tell(&k, &me, &held_now(&now), &rel, kind).await;
                     }
                 }
                 if closed {
@@ -721,36 +748,75 @@ struct Watching {
     kernel: Arc<Kernel>,
     me: AgentId,
     /// The held paths.
-    norms: Vec<String>,
+    norms: BTreeSet<String>,
     weak: Weak<Mutex<RecommendedWatcher>>,
     /// The folders watched.
     armed: BTreeSet<PathBuf>,
     lay: Layout,
-    /// What each path looked like when it was last judged.
-    stamps: HashMap<String, Stamp>,
-    /// What the bridge shows: its folder and its `allow`.
-    shown: (Option<PathBuf>, Vec<String>),
+    /// The folder it is armed in.
+    root: Option<PathBuf>,
+    /// What the bridge showed and what was there at the arm, until it is joined to what was told.
+    fresh: Option<(Shown, HashMap<String, Stamp>)>,
+    /// The next judgement looks at everything there is, not at what the events name alone.
+    again: bool,
 }
 
 impl Watching {
+    /// THE FIRST LOOK OF A NEW WATCH: a path nobody held before is told from the arm on, one
+    /// that was held goes on from what was told of it last. What is held no more is forgotten.
+    fn join(&mut self, told: &mut Told, now: &Paths) {
+        let Some((shown, fresh)) = self.fresh.take() else {
+            return;
+        };
+        told.norms.retain(|n| now.contains_key(n));
+        let known = |norms: &BTreeSet<String>, rel: &str| norms.iter().any(|n| covers(n, rel));
+        told.stamps.retain(|rel, _| known(&told.norms, rel));
+        self.again = !told.norms.is_empty();
+        for (rel, stamp) in fresh {
+            if !known(&told.norms, &rel) {
+                told.stamps.insert(rel, stamp);
+            }
+        }
+        let held = self.norms.iter().filter(|n| now.contains_key(*n));
+        told.norms.extend(held.cloned());
+        if !self.again {
+            told.shown = None;
+        }
+        told.shown.get_or_insert(shown);
+    }
+
     /// The bridge's record was written. When it names another folder, or shows other
     /// paths, every path is judged again there, what was shown against what is; the events
     /// of `batch` are of the old one.
-    fn moved(&mut self, batch: &mut HashSet<notify::Event>) -> Vec<Change> {
+    fn moved(&mut self, told: &mut Told, batch: &mut HashSet<notify::Event>) -> Vec<Change> {
         let now = shows(&self.kernel, &self.me);
-        if now == self.shown {
+        let same = told.shown.as_ref() == Some(&now);
+        if same && self.root == now.0 {
             return Vec::new();
         }
-        let was = visible(&self.stamps, &self.shown.1);
-        self.shown = now;
         batch.clear();
         leave(&self.weak, &mut self.armed);
-        (self.lay, self.stamps) = (Layout::default(), HashMap::new());
-        if let Some(root) = self.shown.0.clone() {
+        self.lay = Layout::default();
+        self.root.clone_from(&now.0);
+        if let Some(root) = now.0.clone() {
             self.settle(&root);
-            self.stamps = seed(&root, &self.norms, &BTreeSet::new());
         }
-        let is = visible(&self.stamps, &self.shown.1);
+        self.again = same;
+        if same {
+            return Vec::new();
+        }
+        let shown = |told: &Told| {
+            let allow = told.shown.as_ref().map(|s| s.1.as_slice());
+            visible(&told.stamps, allow.unwrap_or_default())
+        };
+        let was = shown(told);
+        told.stamps = now
+            .0
+            .as_deref()
+            .map(|root| seed(root, &told.norms, &BTreeSet::new()))
+            .unwrap_or_default();
+        told.shown = Some(now);
+        let is = shown(told);
         let paths: BTreeSet<&String> = was.keys().chain(is.keys()).collect();
         paths
             .into_iter()
@@ -767,9 +833,13 @@ impl Watching {
     }
 
     /// What changed, by the events of `batch` and the paths still pending.
-    fn judged(&mut self, batch: &HashSet<notify::Event>) -> Vec<Change> {
+    fn judged(
+        &mut self,
+        stamps: &mut HashMap<String, Stamp>,
+        batch: &HashSet<notify::Event>,
+    ) -> Vec<Change> {
         // no folder it may serve: nothing to judge until its record names one
-        let Some(root) = self.shown.0.clone() else {
+        let Some(root) = self.root.clone() else {
             return Vec::new();
         };
         // a held folder replaced within the batch is judged itself, and so is a held
@@ -798,27 +868,32 @@ impl Watching {
                     }
                 }
             }
-            let pending = self.norms.iter().filter(|n| !self.stamps.contains_key(*n));
+            let pending = self.norms.iter().filter(|n| !stamps.contains_key(*n));
             touched.extend(pending.cloned());
+            if self.again {
+                touched.extend(entries(&root, self.norms.iter()));
+                touched.extend(stamps.keys().cloned());
+            }
             // each is judged against its LAST stamp, never the arm stamp, and the
             // stamp is kept current even when the path is not exposed
             for rel in touched {
                 let now = stamp_of(&under(&root, &rel));
-                if let Some(kind) = judge(self.stamps.get(&rel), now.as_ref()) {
+                if let Some(kind) = judge(stamps.get(&rel), now.as_ref()) {
                     changes.push((rel.clone(), kind));
                 }
                 match now {
                     Some(s) => {
-                        self.stamps.insert(rel, s);
+                        stamps.insert(rel, s);
                     }
                     None => {
-                        self.stamps.remove(&rel);
+                        stamps.remove(&rel);
                     }
                 }
             }
             let armed_before = self.armed.len();
             self.settle(&root);
             if self.armed.len() == armed_before {
+                self.again = false;
                 return changes;
             }
         }
@@ -895,16 +970,9 @@ fn leave(watcher: &Weak<Mutex<RecommendedWatcher>>, armed: &mut BTreeSet<PathBuf
     }
 }
 
-/// What of `holders` is held `now` too.
-fn still(holders: &Paths, now: &Mutex<Paths>) -> Paths {
-    let now = now.lock().expect("held paths");
-    holders
-        .iter()
-        .filter_map(|(path, who)| {
-            let left: BTreeSet<String> = who.intersection(now.get(path)?).cloned().collect();
-            Some((path.clone(), left))
-        })
-        .collect()
+/// Who holds which path now.
+fn held_now(now: &Mutex<Paths>) -> Paths {
+    now.lock().expect("held paths").clone()
 }
 
 /// Is `rel` the held path `norm`, or an entry of that folder?
@@ -1015,7 +1083,7 @@ mod tests {
                     std::fs::rename(&gone, &next).unwrap();
                 }
             });
-            let held = ["e/x".to_string()];
+            let held = BTreeSet::from(["e/x".to_string()]);
             let left_out = (0..20_000)
                 .filter(|_| {
                     let l = layout(&root, &held);

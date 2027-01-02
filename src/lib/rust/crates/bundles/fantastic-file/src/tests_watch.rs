@@ -468,3 +468,37 @@ async fn a_changed_allow_reports_what_it_shows_and_hides() {
     assert_eq!(seen.get("b/new.md").map(String::as_str), Some("added"));
     assert!(!seen.contains_key("hidden.md"), "{seen:?}");
 }
+
+/// Each change of the holds arms a new disk watch beside the old one. A file told as `added` by
+/// the old one and removed before the new one looked is told as `deleted` too (#1424).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_removed_while_the_holds_change_is_told_gone() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp, json!(["."])).await;
+    std::fs::create_dir_all(served(&tmp).join("docs")).unwrap();
+    let mut rx = inbox(&k).await;
+    call(&k, json!({"type": "watch_path", "path": "."})).await;
+    let mut lost = Vec::new();
+    for i in 0..60_u64 {
+        let verb = ["watch_path", "unwatch_path"][usize::from(i % 2 == 1)];
+        let k2 = Arc::clone(&k);
+        let change = tokio::spawn(async move {
+            call(&k2, json!({"type": verb, "path": "docs"})).await;
+        });
+        tokio::time::sleep(Duration::from_micros(i % 20 * 150)).await;
+        let name = format!("late{i}.md");
+        std::fs::write(served(&tmp).join(&name), "x").unwrap();
+        let came = told(&mut rx, &[name.as_str()], 3).await;
+        std::fs::remove_file(served(&tmp).join(&name)).unwrap();
+        // its write may be told as well, between the two
+        let mut went = told(&mut rx, &[name.as_str()], 3).await;
+        if went.get(&name).is_some_and(|kind| kind == "modified") {
+            went = told(&mut rx, &[name.as_str()], 3).await;
+        }
+        if went.get(&name).map(String::as_str) != Some("deleted") {
+            lost.push(format!("{i}: came {came:?} went {went:?}"));
+        }
+        change.await.unwrap();
+    }
+    assert!(lost.is_empty(), "{}: {lost:#?}", lost.len());
+}
