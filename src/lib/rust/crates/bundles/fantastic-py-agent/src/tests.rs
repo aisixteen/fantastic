@@ -2016,6 +2016,51 @@ async fn a_running_program_answers_after_the_record_names_another_exec_agent() {
     delete(&kernel, "rs_mv").await;
 }
 
+/// DELETED WHILE ITS START IS ON THE WAY, and a refused start before it is tried again at that
+/// moment: the delete waits for the job of the first all the same, and stops it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_tried_again_during_a_delete_does_not_hide_the_one_on_its_way() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    beside(&kernel, &tmp, "rs_dt", all_lines("rs_dt")).await;
+    let id = AgentId::from("rs_dt");
+    let meta = kernel.resolve_target("rs_dt").unwrap().record().meta;
+    for n in 0..12 {
+        // the line below starts it after its update was answered: until then a call is refused
+        let mut said = Value::Null;
+        for _ in 0..200 {
+            said = call(&kernel, "rs_dt", json!({"type": "echo", "text": "x"})).await;
+            if said["pid"].is_i64() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(said["pid"].is_i64(), "{n}: {said}");
+        let run = run_of(&kernel, &id).unwrap();
+        // as if the exec agent had not answered the start yet
+        let job = run.job.send_replace(Job::Asked);
+        // the start tried again: at once when the delete has stopped the run
+        let (k, me) = (Arc::clone(&kernel), id.clone());
+        let again = tokio::task::spawn_blocking(move || while claim(&k, &me).is_none() {});
+        let k = Arc::clone(&kernel);
+        let gone = tokio::spawn(async move { delete(&k, "rs_dt").await });
+        again.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let early = gone.is_finished();
+        run.job.send_replace(job);
+        gone.await.unwrap();
+        assert!(
+            !early,
+            "{n}: the delete did not wait for the start on its way"
+        );
+        assert!(run_of(&kernel, &id).is_none(), "{n}");
+        let r = create_raw(&kernel, "rs_dt", Value::Object(meta.clone())).await;
+        assert_eq!(r["id"], "rs_dt", "{r}");
+        let line = json!({"type": "update_agent", "id": "rs_dt_x", "can": {"rs_dt": {"call": ["result"]}}});
+        call(&kernel, "kernel_state", line).await;
+    }
+}
+
 /// DELETED WHILE ITS START IS ON THE WAY to an exec agent that stays: no program is left
 /// running there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

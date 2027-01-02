@@ -358,6 +358,14 @@ fn start_errors(kernel: &Kernel) -> Arc<Mutex<HashMap<String, Value>>> {
     kernel.extension::<Mutex<HashMap<String, Value>>>("py_agent.start_errors")
 }
 
+/// The refusal of `id`'s last start is no more.
+fn forget_refusal(kernel: &Kernel, id: &AgentId) {
+    start_errors(kernel)
+        .lock()
+        .expect("start errors")
+        .remove(id.as_str());
+}
+
 fn run_of(kernel: &Kernel, id: &AgentId) -> Option<Arc<Run>> {
     runs(kernel)
         .lock()
@@ -485,10 +493,7 @@ async fn go(
     redraw::follow(id, kernel, cache);
     match launch(id, kernel, run, cache).await {
         Ok(()) => {
-            start_errors(kernel)
-                .lock()
-                .expect("start errors")
-                .remove(id.as_str());
+            forget_refusal(kernel, id);
             Value::Null
         }
         Err(refused) => {
@@ -1265,10 +1270,12 @@ impl Handler for PyAgentBundle {
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
-        halt_by_id(kernel, agent_id, format!("{}: deleted", agent_id.as_str())).await;
-        // a job whose `start` is still on the way is stopped before this agent is gone:
-        // nobody would stop it after that
-        if let Some(run) = run_of(kernel, agent_id) {
+        while let Some(run) = run_of(kernel, agent_id) {
+            // a refused start is tried again once the one under way ends ([`try_again`]): not now
+            forget_refusal(kernel, agent_id);
+            halt(kernel, &run, format!("{}: deleted", agent_id.as_str())).await;
+            // a job whose `start` is still on the way is stopped before this agent is gone:
+            // nobody would stop it after that
             let mut job = run.job.subscribe();
             if *job.borrow() == Job::Asked {
                 let job = job.wait_for(|j| *j != Job::Asked).await.map(|j| *j);
@@ -1276,21 +1283,23 @@ impl Handler for PyAgentBundle {
                     tell(kernel, &run.exec(), json!({"type": "stop", "job_id": job})).await;
                 }
             }
+            // an agent created again under this id starts with no run and no backoff; a start
+            // tried again all the same took this run's place, and is stopped as this one was
+            let map = runs(kernel);
+            let mut map = map.lock().expect("py_agent runs");
+            if map
+                .get(agent_id.as_str())
+                .is_some_and(|r| Arc::ptr_eq(r, &run))
+            {
+                map.remove(agent_id.as_str());
+            }
         }
         redraw::forget(agent_id, kernel);
-        // an agent created again under this id starts with no run and no backoff
-        runs(kernel)
-            .lock()
-            .expect("py_agent runs")
-            .remove(agent_id.as_str());
         quick_exits(kernel)
             .lock()
             .expect("quick exits")
             .remove(agent_id.as_str());
-        start_errors(kernel)
-            .lock()
-            .expect("start errors")
-            .remove(agent_id.as_str());
+        forget_refusal(kernel, agent_id);
         Ok(())
     }
 
