@@ -13,7 +13,7 @@ PLAIN TAB (backdrop web):
 2. dark's computed styles are the dark tokens': the body `rgb(18, 7, 38)`, a cell's
    plate (`::before`) from `rgb(61, 36, 112)` to `rgb(42, 21, 78)`, `--fc-color-accent-base` is
    `rgb(180 140 255)`, `#bg[data-background]` is `drawn`, the terminal's fg `#f0e9ff`;
-3. the skin agent's reflect lists its stock skins (`day`, `dark`, `glass`, `ember`); `skin`,
+3. the skin agent's reflect lists its stock skins (`day`, `night`, `dark`, `glass`, `ember`); `skin`,
    `list`, `use`, `add` and `delete` are no verbs of the canvas (refused); the page
    still shows dark;
 4. the skin agent's record picks no skin (`skin: null`);

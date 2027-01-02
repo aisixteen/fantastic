@@ -307,11 +307,17 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: R
         offered && guest,
     );
     // 7d (#1366): no view switch is drawn here, so the head keeps no room for one: a name has the width
+    // up to the day and night switch (#1526), the one button over its end
     let end = end.and_then(|p| p.trim_end_matches("px").parse::<f64>().ok());
     info.insert(format!("{tag} the head's end, px"), json!(end));
+    let over = ui.canvas().theme_switch().rect().await?;
+    info.insert(format!("{tag} the day and night switch"), json!(rounded(over)));
     r.set(
-        &format!("{tag}: 7d its head reaches the tab's edge: no room is kept for the view switch, which is not drawn"),
-        end.is_some_and(|px| px < 40.0) && !ui.at(&[Q::part("view-switch")]).shown().await?,
+        &format!("{tag}: 7d its head ends where the day and night switch begins: no room is kept for the view switch, which is not drawn"),
+        over.is_some_and(|b| end.is_some_and(|px| {
+            let free = vp.width - px;
+            free <= b.x && b.x - free < 20.0
+        })) && !ui.at(&[Q::part("view-switch")]).shown().await?,
     );
     info.insert(
         format!("{tag} not here"),

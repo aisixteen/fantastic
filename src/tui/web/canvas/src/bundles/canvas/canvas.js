@@ -21,6 +21,7 @@ import { fileOpened, filesShown, renderFileTrees, setFilesDeps } from "../files/
 import { pageStat } from "../files/page_stat.js";
 import { pagePicture } from "../files/page_picture.js";
 import { mountFiles } from "../files/files_view.js";
+import { themeButton } from "../skin/theme_button.js";
 import { mountPreview } from "../preview/preview_view.js";
 import { mountBackground } from "../backgrounds/background_view.js";
 import { KERNEL, Renderers } from "../../client/renderers.js";
@@ -47,6 +48,7 @@ export const PARTS = [
   "canvas",
   "world",
   "view-switch",
+  "theme",
   "view:",
   "side-open",
   "side-scrim",
@@ -122,6 +124,9 @@ export async function mountCanvas(o) {
     switchEl.hidden = sw.hidden;
     canvas.dataset["view"] = sw.view;
   });
+  const theme = themeButton(skin, toast);
+  theme.dataset["part"] = "theme";
+  canvas.appendChild(theme);
   // THE PAGE: the sidebar (kernels | agents) beside the canvas, which takes what is left
   const page = document.createElement("div");
   page.id = "page";

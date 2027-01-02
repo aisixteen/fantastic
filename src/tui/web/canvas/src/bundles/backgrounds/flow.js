@@ -1,7 +1,7 @@
 import { theme } from "../robot/robot.js";
-import { FRAGMENT, VERTEX } from "./flow_shader.js";
+import { VERTEX, fragmentOf } from "./flow_shader.js";
 
-// THE MOVING LIGHT: the skin's own colours travel slowly over the page (`flow_shader.js`), on a canvas of its own behind
+// THE MOVING LIGHT: the skin's own colours travel slowly over the page (`flow_shader.js`, by night a drawing of its own), on a canvas of its own behind
 // the page's background canvas. Cheap on purpose: a small drawing the browser makes as large as the page, FPS times a
 // second. Nothing is drawn while the page is not seen; a person who asked for less motion gets one still picture; a
 // browser that would draw it without a graphics chip gets none, and the css light stays.
@@ -18,9 +18,9 @@ export function sizeOf(w, h) {
   return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
 }
 
-function programOf(gl) {
+function programOf(gl, fragment) {
   const program = gl.createProgram();
-  [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]].forEach(([kind, text]) => {
+  [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragment]].forEach(([kind, text]) => {
     const s = gl.createShader(kind);
     gl.shaderSource(s, text);
     gl.compileShader(s);
@@ -37,13 +37,18 @@ function programOf(gl) {
 export function mountFlow(el, gone) {
   const canvas = document.createElement("canvas");
   const gl = canvas.getContext?.("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "low-power", failIfMajorPerformanceCaveat: true }) ?? null;
-  const program = gl && programOf(gl);
+  const nowOf = () => fragmentOf(document.documentElement.dataset["skin"]);
+  let drawn = nowOf(), program = gl && programOf(gl, drawn);
   if (!program) return null;
   canvas.className = "bg-flow";
   canvas.setAttribute("aria-hidden", "true");
   el.before(canvas);
-  gl.useProgram(program);
-  const [size, clock, colours] = ["size", "t", "C"].map((n) => gl.getUniformLocation(program, n));
+  let size, clock, colours;
+  const use = () => {
+    gl.useProgram(program);
+    [size, clock, colours] = ["size", "t", "C"].map((n) => gl.getUniformLocation(program, n));
+  };
+  use();
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   // each opening of the page finds the light somewhere else on its way
   const since = (Date.now() / 1000) % 5000;
@@ -69,6 +74,12 @@ export function mountFlow(el, gone) {
     if (!document.hidden) frame = requestAnimationFrame(step);
   };
   const dress = () => {
+    const wanted = nowOf(), next = wanted === drawn ? null : programOf(gl, wanted);
+    if (next !== null) {
+      gl.deleteProgram(program);
+      [drawn, program] = [wanted, next];
+      use();
+    }
     const of = theme();
     gl.uniform3fv(colours, COLOURS.flatMap(of));
     run();

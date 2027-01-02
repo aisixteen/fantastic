@@ -243,7 +243,7 @@ test("mergeTokens: a partial skin over a base compiles; an over-token replaces t
 });
 
 test("the stock skins compile: day, dark and ember are web, glass is native; a cell's plate hides what is behind it", () => {
-  assert.deepEqual(STOCK_SKINS.map((s) => s.name), ["day", "dark", "glass", "ember"]);
+  assert.deepEqual(STOCK_SKINS.map((s) => s.name), ["day", "night", "dark", "glass", "ember"]);
   const ember = compileSkin(stockSkin("ember").tokens);
   assert.ok(ember.ok, JSON.stringify(ember));
   if (ember.ok) {
@@ -252,6 +252,9 @@ test("the stock skins compile: day, dark and ember are web, glass is native; a c
     assert.equal(ember.skin.css.get("color.page.bg"), "rgb(6 4 7)");
     assert.equal(ember.skin.css.get("color.accent.base"), "rgb(255 106 31)");
   }
+  const night = compileSkin(stockSkin("night").tokens);
+  assert.ok(night.ok, JSON.stringify(night));
+  assert.deepEqual([night.skin.backdrop, night.skin.css.size], ["web", SKIN_SCHEMA.length]);
   const dark = compileSkin(stockSkin("dark").tokens);
   const glass = compileSkin(stockSkin("glass").tokens);
   const day = compileSkin(stockSkin("day").tokens);

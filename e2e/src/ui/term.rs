@@ -431,6 +431,16 @@ impl<'p> Ui<'p> {
         Ok(v.as_bool() == Some(true))
     }
 
+    /// The colour the page itself is painted with.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn ground(&self) -> crate::Result<Value> {
+        self.pg
+            .js("getComputedStyle(document.body).backgroundColor")
+            .await
+    }
+
     /// The colours the plate of agent `id`'s frame is painted with (its `::before`'s gradient); null when it is absent.
     ///
     /// # Errors

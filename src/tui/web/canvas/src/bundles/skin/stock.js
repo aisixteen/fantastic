@@ -1,4 +1,5 @@
 import day from "./stock/day.js";
+import night from "./stock/night.js";
 import dark from "./stock/dark.js";
 import glass from "./stock/glass.js";
 import ember from "./stock/ember.js";
@@ -12,6 +13,7 @@ import ember from "./stock/ember.js";
 /** The stock skins, in the agent's order: {name, tokens}. */
 export const STOCK_SKINS = [
   { name: "day", tokens: day },
+  { name: "night", tokens: night },
   { name: "dark", tokens: dark },
   { name: "glass", tokens: glass },
   { name: "ember", tokens: ember },

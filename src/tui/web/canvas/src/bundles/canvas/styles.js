@@ -12,8 +12,8 @@ export const OVER_IN = "160ms";
 const GLOW_WAY = "900ms cubic-bezier(0.2, 0.8, 0.2, 1)";
 const GLOW_IN = "700ms ease";
 
-/** What the view switch takes of the pane's upper right corner. */
-const SWITCH = "278px";
+/** What the view switch and the day and night switch take of the pane's upper right corner. */
+const SWITCH = "322px";
 
 /** A text's end fades out where the head's controls lie over it. */
 const UNDER_CONTROLS = `-webkit-mask-image: linear-gradient(90deg, ${tok("color.ink")} calc(100% - 184px), transparent calc(100% - 156px)); mask-image: linear-gradient(90deg, ${tok("color.ink")} calc(100% - 184px), transparent calc(100% - 156px));`;
@@ -193,7 +193,7 @@ export const CANVAS_CSS = `
   #canvas.fit .agent-frame > .frame-head .who b { font-size: 18px; }
   #canvas.fit .agent-frame.chat > .frame-head { padding-left: max(24px, calc((100% - 780px) / 2)); }
   @media (min-width: 768px) { .lists #canvas.fit .agent-frame:last-child > .frame-head { padding-right: ${SWITCH}; } }
-  @media (max-width: 767px) { .lists #canvas.fit .agent-frame > .frame-head { height: 58px; padding: 6px 14px 0 66px; --fs: 34px; } #canvas.fit .agent-frame > .frame-head .who b { font-size: 16px; } }
+  @media (max-width: 767px) { .lists #canvas.fit .agent-frame > .frame-head { height: 58px; padding: 6px 60px 0 66px; --fs: 34px; } #canvas.fit .agent-frame > .frame-head .who b { font-size: 16px; } }
   /* a file opened from a chat stands beside it (#1374): a line between the two */
   #canvas.fit .agent-frame.beside > .frame-body { box-shadow: inset 1px 0 0 ${tok("color.line.button")}; }
   /* a file opened in the chat's place is drawn over it: what is under it stays mounted, unseen (its place and draft keep) */
@@ -210,7 +210,13 @@ export const CANVAS_CSS = `
     font: 14px ${tok("font.family.sans")}; text-align: center; cursor: pointer; }
   .view-switch button:hover, .view-switch button[aria-pressed="true"] { color: ${tok("color.text.primary")}; }
   .view-switch button[aria-pressed="true"] { font-weight: 600; }
-  .view-switch button:focus-visible, .side-open:focus-visible { outline: 2px solid ${tok("color.accent.base")}; outline-offset: -2px; }
+  .view-switch button:focus-visible, .side-open:focus-visible, .theme-switch:focus-visible { outline: 2px solid ${tok("color.accent.base")}; outline-offset: -2px; }
+  /* DAY AND NIGHT: a button beside the view switch; where there is no view switch, in its corner */
+  .theme-switch { position: absolute; right: 274px; top: 12px; z-index: 70; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0;
+    border-radius: ${tok("radius.card")}; background: ${tok("color.surface.cell")}; box-shadow: inset 0 0 0 1px ${tint("color.ink", 10)}, ${tok("shadow.bezel")}; color: ${tok("color.text.muted")}; cursor: pointer; }
+  .view-switch[hidden] + .theme-switch { right: 14px; }
+  .theme-switch:hover { color: ${tok("color.text.primary")}; }
+  .theme-switch > .ic { width: 19px; height: 19px; }
   /* the sidebar's button under 768px (#1288), at the head's start; the open questions it leads to are counted on it */
   .side-open { position: absolute; top: 9px; left: 12px; z-index: 70; display: grid; place-items: center; width: 44px; height: 40px; padding: 0; border: 0;
     border-radius: ${tok("radius.card")}; background: ${tok("color.surface.cell")}; box-shadow: inset 0 0 0 1px ${tint("color.ink", 10)}; color: ${tok("color.text.primary")}; cursor: pointer; }

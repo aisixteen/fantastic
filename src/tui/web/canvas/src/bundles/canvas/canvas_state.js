@@ -6,7 +6,7 @@
 import { exactLine } from "./action_popup.js";
 import { sublineOf } from "../../client/face.js";
 import { MOBILE_MAX_WIDTH, layoutFor, ordered } from "./layout.js";
-import { SWITCH_H, VIEW_MODES, cameraAfterCol, effectiveMode, fitRect, fitTarget, guestKey } from "./view_mode.js";
+import { VIEW_MODES, cameraAfterCol, effectiveMode, fitRect, fitTarget, guestKey } from "./view_mode.js";
 import { nameOf } from "../files/paths.js";
 
 // ─── the wire ─────────────────────────────────────────────────────
@@ -263,9 +263,6 @@ export function leafHead(maps, id, said) {
 /** Whether a press on the "add here" button adds: its second one (`detail`, two taps as on the bare canvas), or one by
  *  the keyboard (0). */
 export const addsAt = (detail) => detail === 0 || detail === 2;
-
-/** Where the column view starts: under the view switch (`SWITCH_H`) where the page has lists, else (#1366) at the top. */
-export const columnsTop = (lists) => (lists ? SWITCH_H : 0);
 
 /** An agent the list selected that is no cell of this canvas: drawn in fit, and under 768px in col as the column (#1288). */
 export const guestOf = (id) => ({ id, display_name: "", handler_module: "", has_renderer: true, delete_lock: false, place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false } });

@@ -1,6 +1,9 @@
 @@ day
 a light lilac page, white cells, a purple accent; amber where a question waits
 
+@@ night
+near-black and neutral, high contrast, a clear blue accent, the colours of a code editor; its background moves as fine lit lines
+
 @@ dark
 the canvas's own look: deep violet cells, a lilac accent (the web default)
 

@@ -48,6 +48,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "world",
             "view-switch",
             "view:",
+            "theme",
             "side-open",
             "side-scrim",
             "full-hint",
@@ -1256,6 +1257,12 @@ impl<'p> Canvas<'p> {
     #[must_use]
     pub fn view_switch(&self) -> Part<'p> {
         self.ui.at(&[Q::part("view-switch")])
+    }
+
+    /// The day and night switch.
+    #[must_use]
+    pub fn theme_switch(&self) -> Part<'p> {
+        self.ui.at(&[Q::part("theme")])
     }
 
     /// The mode the switch shows pressed; `None` when no button is.

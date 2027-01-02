@@ -8,7 +8,8 @@ import { DockVM, GroupVM } from "./dock_vm.js";
 import { createDnd } from "./dock_dnd.js";
 import { columnLeaf, dragOver, isGroup, ofCells } from "./dock_state.js";
 import { mountDock } from "./dock_view.js";
-import { columnsTop, leafHead } from "./canvas_state.js";
+import { leafHead } from "./canvas_state.js";
+import { SWITCH_H } from "./view_mode.js";
 
 /** `f(value)` on each change of `sig` after now; returns the way out. */
 const changes = (sig, f) => {
@@ -80,7 +81,7 @@ export function createDocking(o) {
   const colHost = document.createElement("div");
   colHost.dataset.part = "col-dock";
   colHost.hidden = true;
-  colHost.style.cssText = `position: absolute; left: 0; right: 0; top: ${columnsTop(o.lists)}px; bottom: 0; z-index: 2; overflow: hidden;`;
+  colHost.style.cssText = `position: absolute; left: 0; right: 0; top: ${SWITCH_H}px; bottom: 0; z-index: 2; overflow: hidden;`;
   o.el.appendChild(colHost);
   const startColumns = () => {
     const shadow = colHost.shadowRoot ?? colHost.attachShadow({ mode: "open" });

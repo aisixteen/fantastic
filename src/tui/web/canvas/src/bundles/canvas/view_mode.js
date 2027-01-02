@@ -18,7 +18,7 @@ export const DEFAULT_MODE = "fit";
 /** What the switch calls each. */
 export const MODE_NAMES = { fit: "One", col: "Columns", spatial: "Free" };
 
-/** The strip the columns leave at the canvas's top for the switch (under 768px: the lists' button). */
+/** The strip the columns leave at the canvas's top for the switches (under 768px: the lists' button, and day and night). */
 export const SWITCH_H = 58;
 
 /** The page-bus topic the agents list talks to its host on. */
