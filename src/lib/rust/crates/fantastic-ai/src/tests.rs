@@ -86,12 +86,19 @@ pub(crate) struct MockScript {
     scripted_stop: std::sync::Mutex<bool>,
     /// The model the scripted endpoint says served each pass.
     model: std::sync::Mutex<String>,
+    /// The question about an answer with no call is a request of the script.
+    about: std::sync::atomic::AtomicBool,
 }
 
 /// A request's messages → the completion for it, or `None` to serve the queue.
 type Responder = Box<dyn Fn(&[Value]) -> Option<String> + Send + Sync>;
 
 impl MockScript {
+    /// The script answers the question about an answer with no call itself (#1527).
+    pub(crate) fn answer_about(&self) {
+        self.about.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// Hold the NEXT request until the returned gate is notified (its `gate`
     /// field): a test makes its own write while that pass is in flight.
     pub(crate) fn hold_next(&self) -> Arc<tokio::sync::Notify> {
@@ -137,6 +144,19 @@ impl MockScript {
     }
 }
 
+/// The answer of a scripted model that is asked about its answer with no call (#1527): again
+/// no call, so that answer stands. Such a request is no pass of the test's script; the tests
+/// of the question itself take it with [`MockScript::answer_about`].
+pub(crate) fn about(messages: &[Value]) -> Option<ProviderStream> {
+    let head = crate::model_format::hint::Fault::NoCall.text();
+    let head = head.split(". ").next().expect("a first sentence");
+    let last = messages.last()?["content"].as_str()?;
+    last.starts_with(head).then(|| {
+        let text = ProviderEvent::Token("nothing to add".to_string());
+        Box::pin(futures_util::stream::iter([Ok(text)])) as ProviderStream
+    })
+}
+
 /// A provider that replays its agent's shared [`MockScript`], optionally after a
 /// per-call delay (to exercise cancel / status mid-flight).
 struct MockProvider {
@@ -150,6 +170,10 @@ impl Provider for MockProvider {
         messages: &[Value],
         max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
+        let scripted = (self.script.about).load(std::sync::atomic::Ordering::SeqCst);
+        if let Some(stream) = about(messages).filter(|_| !scripted) {
+            return Ok(stream);
+        }
         // THE GATE IS TAKEN BEFORE THE REQUEST IS RECORDED: a test that saw this request
         // (`until_passes`) and then holds the next one never replaces this one's gate
         let gate = self.script.gate.lock().unwrap().take();
@@ -284,6 +308,7 @@ pub(crate) fn script(
         report: std::sync::Mutex::new(Default::default()),
         scripted_stop: std::sync::Mutex::new(false),
         model: std::sync::Mutex::new("test-model".to_string()),
+        about: Default::default(),
     });
     scripts().insert(agent.as_str().to_string(), Arc::clone(&s));
     s
@@ -394,6 +419,7 @@ fn script_for(agent: &AgentId) -> Arc<MockScript> {
             report: std::sync::Mutex::new(Default::default()),
             scripted_stop: std::sync::Mutex::new(false),
             model: std::sync::Mutex::new("test-model".to_string()),
+            about: Default::default(),
         })
     }))
 }
@@ -2661,7 +2687,7 @@ async fn a_verb_in_the_tool_slot_is_refused_by_name() {
         "it must show where the verb goes: {pass2}"
     );
     assert!(
-        pass2.contains("send, inquiry_answer"),
+        pass2.contains("send, done, inquiry_answer"),
         "it must name the closed set: {pass2}"
     );
 }
@@ -3287,74 +3313,6 @@ async fn a_text_after_a_reply_ends_the_chain_without_a_note() {
     );
     assert_eq!(s.passes_served(), 2, "the text must end the chain silently");
     assert_eq!(last_answer(&kernel, &backend).await, "finished.");
-}
-
-/// A `done` call is no tool any more (#1359): written alone it is reported as not a tool
-/// and the answer is asked again; written beside a `send`, the `send` runs and the `done`
-/// is reported alone.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_done_call_is_not_a_tool_alone_or_beside_a_send() {
-    const OLD: &str = r#"{"name":"done","arguments":{}}"#;
-    let not_a_tool = "`done` is not a tool";
-    let go = |kernel: &Arc<Kernel>, backend: &AgentId| {
-        let (kernel, backend) = (Arc::clone(kernel), backend.clone());
-        async move {
-            let _ = crate::tests::settled(
-                &kernel,
-                fantastic_kernel::test_support::send_settled(
-                    &kernel,
-                    vec![Item::new(
-                        backend,
-                        json!({"type": "send", "client_id": "cli", "text": "go"}),
-                    )],
-                ),
-            )
-            .await;
-            assert!(
-                crate::tests::settle(&kernel).await,
-                "the agents never went quiet"
-            );
-        }
-    };
-    // alone: asked again inside the pass, then the text ends the work
-    let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_kernel(&tmp, "olddone_a").await;
-    let s = script(
-        &backend,
-        vec![pass(OLD), pass("finished"), pass("never asked")],
-        Duration::ZERO,
-    );
-    go(&kernel, &backend).await;
-    assert_eq!(s.passes_served(), 2, "one re-ask, then the end");
-    let told = last_content(&s, 1);
-    assert!(
-        told.starts_with("[malformed call — nothing ran]") && told.contains(not_a_tool),
-        "{told}"
-    );
-    // beside a send: the send runs (its reply comes back), and the `done` is told back alone
-    let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_kernel(&tmp, "olddone_b").await;
-    let reflect = call_envelope("kernel", json!({"type": "reflect", "tree": "none"}), None);
-    let s = script(
-        &backend,
-        vec![
-            pass(format!("{reflect}\n{OLD}")),
-            pass("finished"),
-            pass("finished"),
-            pass("never asked"),
-        ],
-        Duration::ZERO,
-    );
-    go(&kernel, &backend).await;
-    // the report and the reply reach the chat in one request or in two, as they land
-    let n = s.passes_served();
-    assert!((2..=3).contains(&n), "{n} requests");
-    let woke = s.request(n - 1);
-    assert!(woke.contains("· kernel reflect"), "the send ran: {woke}");
-    assert!(
-        woke.contains("[malformed call — the other calls ran]") && woke.contains(not_a_tool),
-        "{woke}"
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -8503,6 +8461,9 @@ mod keep;
 /// The pass path of a pass and of its helpers; retries inside the pass (#766).
 #[path = "tests_pass_retry.rs"]
 mod pass_retry;
+/// `done`, and the question about an answer with no call (#1527).
+#[path = "tests_done.rs"]
+mod done;
 /// The repeat check (#1192).
 #[path = "tests_repeat.rs"]
 mod repeat;
@@ -9088,7 +9049,7 @@ async fn an_empty_wrapper_is_reported_by_name() {
     );
     assert!(
         nxt.contains(
-            "If the work is finished, write no call and no marker: an answer with no call ends it."
+            "If the task is completed, write this call and no marker: {\"name\":\"done\",\"arguments\":{}}"
         ),
         "{nxt}"
     );
@@ -10070,6 +10031,9 @@ pub(crate) fn echo_entered(model: &str) -> Arc<tokio::sync::Notify> {
 #[async_trait]
 impl Provider for EchoWords {
     async fn chat(&self, m: &[Value], _x: Option<i64>) -> Result<ProviderStream, ProviderError> {
+        if let Some(stream) = about(m) {
+            return Ok(stream);
+        }
         // `m-gated`: the pass waits on `echo_gate` before it answers `done` (`m-gated-call`:
         // a call to `slow` whose reply goes nowhere)
         if self.0.starts_with("m-gated") {

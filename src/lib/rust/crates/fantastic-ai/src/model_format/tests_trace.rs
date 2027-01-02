@@ -179,6 +179,9 @@ impl Provider for Scripted {
         messages: &[Value],
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
+        if let Some(stream) = crate::tests::about(messages) {
+            return Ok(stream);
+        }
         self.asked.lock().unwrap().push(messages.to_vec());
         self.noted.notify_waiters();
         let mut step = self
@@ -421,6 +424,8 @@ pub(super) async fn generate(
     provider: &Arc<Scripted>,
     client: &str,
 ) -> Result<Generation, GenFailure> {
+    // the rows of one answer: no question about an answer with no call (#1527)
+    crate::tests::never_ask_again(kernel, agent).await;
     let p: Arc<dyn Provider> = Arc::clone(provider) as Arc<dyn Provider>;
     let state = crate::state::state_for(kernel, agent);
     as_agent(

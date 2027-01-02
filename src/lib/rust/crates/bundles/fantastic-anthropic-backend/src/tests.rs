@@ -3611,7 +3611,9 @@ async fn chat_max_passes(
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     );
     let kernel = mk_unbounded_store(&tmp, &ep, &id, extra).await;
-    pair_chat(&kernel, &AgentId::from(id.as_str())).await;
+    // the requests are counted: one message is one request
+    let chat = pair_chat(&kernel, &AgentId::from(id.as_str())).await;
+    fantastic_ai_core::never_ask_again(&kernel, &chat).await;
     let r = call(
         &kernel,
         "kernel_state",

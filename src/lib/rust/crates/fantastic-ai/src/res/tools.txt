@@ -46,6 +46,9 @@ Say in one line what is done now.
 @@ verb.line_summary.text
 The line.
 
+@@ verb.done
+Say that the task is completed.
+
 @@ verb.stop
 End the work as one that cannot be done.
 

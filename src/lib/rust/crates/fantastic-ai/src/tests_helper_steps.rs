@@ -44,6 +44,9 @@ impl Provider for Held {
         messages: &[Value],
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
+        if let Some(stream) = crate::tests::about(messages) {
+            return Ok(stream);
+        }
         let n = {
             let mut asked = self.asked.lock().unwrap();
             asked.push(messages.to_vec());

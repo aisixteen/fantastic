@@ -835,6 +835,8 @@ async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
         let tmp = tempfile::TempDir::new().unwrap();
         let (kernel, id) = mk_kernel_with(&tmp, &ep, extra).await;
         set_key(&kernel, &tmp, &id, "sk-x").await;
+        let chat = pair_chat(&kernel, &id).await;
+        fantastic_ai_core::never_ask_again(&kernel, &chat).await;
         send_once(&kernel, &id).await;
         let rows = chat_rows(&kernel, &id).await;
         let row = rows
@@ -918,6 +920,8 @@ async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
         usage(&kernel, &id, json!({"type": "usage"})).await["requests"],
         json!(0)
     );
+    let chat = pair_chat(&kernel, &id).await;
+    fantastic_ai_core::never_ask_again(&kernel, &chat).await;
     send_once(&kernel, &id).await;
     send_once(&kernel, &id).await;
     let u = usage(&kernel, &id, json!({"type": "usage"})).await;
@@ -959,6 +963,8 @@ async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
     assert_eq!(bad["arg"], json!("reset"), "{bad}");
     // no prices: the counts alone, never $0
     let (kernel, id, _tmp) = provider(&ep, json!({})).await;
+    let chat = pair_chat(&kernel, &id).await;
+    fantastic_ai_core::never_ask_again(&kernel, &chat).await;
     send_once(&kernel, &id).await;
     let n = usage(&kernel, &id, json!({"type": "usage"})).await;
     assert_eq!(

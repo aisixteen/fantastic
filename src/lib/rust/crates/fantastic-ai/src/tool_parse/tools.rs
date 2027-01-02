@@ -71,6 +71,11 @@ pub struct LineSummary {
     pub text: String,
 }
 
+/// Say that the task is completed.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Done {}
+
 /// End the work as one that cannot be done.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -101,6 +106,7 @@ tools! {
     "keep" => Keep,
     "inquiry_answer" => InquiryAnswer,
     "line_summary" => LineSummary,
+    "done" => Done,
     "stop" => Stop,
 }
 

@@ -255,7 +255,7 @@ fn a_report_of_each_form_holds_only_its_own_form() {
 }
 
 /// The faults of the whole answer: one note, holding no call syntax of any form, so it reads
-/// the same in every one.
+/// the same in every one. The one call a note shows (`done`) is written in the chat's form.
 #[test]
 fn a_note_holds_no_syntax_of_any_form() {
     for fault in Fault::ALL.into_iter().filter(|f| f.is_note()) {
@@ -264,6 +264,7 @@ fn a_note_holds_no_syntax_of_any_form() {
             ("count", "3"),
             ("budget", "10"),
             ("n", "2"),
+            ("done", ""),
         ];
         let json = super::fill(fault.text(), &fillers);
         let xml = by_id(XML_ID).render_text(&json).expect("renders");

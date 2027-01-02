@@ -10,7 +10,7 @@ pub mod chat_bundle;
 mod pair;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-pub use pair::pair_chat;
+pub use pair::{never_ask_again, pair_chat};
 
 #[cfg(test)]
 mod tests_renderer;

@@ -1,0 +1,3 @@
+Your answer called no agent, so nothing ran. There is no separate tool channel: a call written in your answer is the call; one in your thinking or inside code does not run. If anything is left to do, write its call now. If the task is completed, write this call:
+{done}
+If you only wait for a message, answer with no call.

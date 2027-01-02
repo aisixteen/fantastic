@@ -322,9 +322,10 @@ fn an_empty_wrapper_gets_the_wrapper_report() {
             r[0]
         );
         assert!(
-            r[0].contains(
-                "If the work is finished, write no call and no marker: an answer with no call ends it."
-            ),
+            r[0].contains(&t(
+                g,
+                "If the task is completed, write this call and no marker: {\"name\":\"done\",\"arguments\":{}}"
+            )),
             "{}",
             r[0]
         );

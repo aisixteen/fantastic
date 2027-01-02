@@ -125,6 +125,11 @@ pub(crate) fn send_call(routing: Value, payload: &Value) -> Call {
     Call::send(Grammar::shipped(), routing, payload)
 }
 
+/// The `done` call, written in the dialect `id`.
+pub(crate) fn done(id: &str) -> String {
+    call(id, "done", serde_json::json!({}))
+}
+
 /// A `stop` call, written in the dialect `id`.
 pub(crate) fn stop(id: &str) -> String {
     call(id, "stop", serde_json::json!({"reason": "impossible"}))

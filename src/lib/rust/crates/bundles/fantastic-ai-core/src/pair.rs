@@ -87,3 +87,20 @@ pub async fn pair_chat(kernel: &Arc<Kernel>, provider: &AgentId) -> AgentId {
         fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(root, create)]).await;
     chat
 }
+
+/// TESTS: the chat made by [`pair_chat`] is never asked again (`empty_retries: 0`), nor about an
+/// answer that holds no call: one message is one request, for a test that counts requests or tokens.
+pub async fn never_ask_again(kernel: &Arc<Kernel>, chat: &AgentId) {
+    let root = kernel
+        .root()
+        .map_or_else(|| AgentId::from("kernel"), |r| r.id.clone());
+    let item = Item::new(
+        root,
+        json!({"type": "update_agent", "id": chat.as_str(), "empty_retries": 0}),
+    );
+    let r = fantastic_kernel::test_support::send_settled(kernel, vec![item])
+        .await
+        .remove(0)
+        .result;
+    assert!(r.get("error").is_none(), "{r}");
+}

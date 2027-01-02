@@ -955,6 +955,7 @@ fn unpriced(rows: &[&Value]) -> usize {
 async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provider() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "ra_total").await;
+    never_ask_again(&kernel, &agent).await;
     provider_agent(
         &kernel,
         "prov_a",
@@ -1284,6 +1285,7 @@ async fn the_running_cost_continues_after_a_restart() {
     )
     .await;
     assert!(r.get("error").is_none(), "{r}");
+    never_ask_again(&kernel, &agent).await;
     let s = script(&agent, passes(3), Duration::ZERO);
     *s.report.lock().unwrap() = pass_of("prov_r", "m-r", 1000, 100, None, None).report;
     *s.model.lock().unwrap() = "m-r".to_string();

@@ -265,6 +265,7 @@ fn every_shape(tags: &str) -> Vec<Call> {
         .map(|t| {
             let arguments = match *t {
                 "send" => json!({"routing": routing, "type": "write", "text": tags, "n": 1.5, "on": true, "none": null, "list": [tags]}),
+                "done" => json!({}),
                 "inquiry_answer" => json!({"answer": tags}),
                 "keep" => json!({"of": [1, 2], "summary": tags}),
                 "line_summary" => json!({"text": tags}),
@@ -657,7 +658,7 @@ fn a_record_without_line_summary_reads_in_the_set_without_it() {
     assert_eq!(on.tools(), TOOLS);
     assert_eq!(
         off.tools(),
-        ["send", "inquiry_answer", "keep", "stop"]
+        ["send", "done", "inquiry_answer", "keep", "stop"]
     );
     assert!(on.offers("line_summary") && !off.offers("line_summary"));
     assert_eq!(on.tool_id("line_summary"), Some("line_summary"));
@@ -682,7 +683,7 @@ fn off_the_not_a_tool_refusal_names_only_the_offered_tools() {
     let off = tool_call(Grammar::offering(false), &call).expect_err("off: no tool");
     assert!(off.contains("`line_summary` is not a tool"), "{off}");
     assert!(
-        off.contains("the tools are send, inquiry_answer, keep, stop;"),
+        off.contains("the tools are send, done, inquiry_answer, keep, stop;"),
         "{off}"
     );
 }

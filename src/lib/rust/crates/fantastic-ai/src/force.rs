@@ -78,10 +78,15 @@ async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, arrival: Arrival, nex
     // whatever it had written: a thought or a call alone is work cut off too
     if !entry.text_so_far.trim().is_empty() {
         let id = kernel.mint_id();
-        partial_id = Some(id);
+        // a whole answer stays in the view as it is
+        partial_id = (!entry.whole).then_some(id);
         let mut row = json!({
             "role": "assistant",
-            "content": crate::stream_parts::cut_marker(&entry.text_so_far, crate::model_format::texts::FORCE_WHY),
+            "content": if entry.whole {
+                crate::model_format::read::answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &entry.text_so_far)
+            } else {
+                crate::stream_parts::cut_marker(&entry.text_so_far, crate::model_format::texts::FORCE_WHY)
+            },
             "id": id,
             "parent": entry.answers,
         });

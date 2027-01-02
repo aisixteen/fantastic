@@ -17,8 +17,9 @@ use super::grammar::{self, Found};
 use serde_json::{json, Map, Value};
 
 /// The tools; any other `name` is refused with the shape.
-pub const TOOLS: [&str; 5] = [
+pub const TOOLS: [&str; 6] = [
     "send",
+    "done",
     "inquiry_answer",
     "keep",
     "line_summary",
@@ -209,6 +210,12 @@ pub fn send_text(target: &str, payload: &Value) -> String {
     send_routed(&json!({"target_id": target}), payload)
 }
 
+/// `done`, as a scripted model writes it: its task is completed.
+#[must_use]
+pub fn done_text() -> String {
+    grammar::render("done", &json!({}))
+}
+
 /// A `send` with its whole `routing` object (`target_id`, `reply_to`, `title`, …).
 #[must_use]
 pub fn send_routed(routing: &Value, payload: &Value) -> String {
@@ -349,7 +356,7 @@ mod tests {
         refused("{\"name\":\"send\", not json}", &["not JSON"]);
         refused(
             &raw("write", &json!({"x": 1})),
-            &["`write` is not a tool", "the tools are send, inquiry_answer"],
+            &["`write` is not a tool", "the tools are send, done, inquiry_answer"],
         );
         refused(
             &raw("send", &json!({"type": "reflect"})),

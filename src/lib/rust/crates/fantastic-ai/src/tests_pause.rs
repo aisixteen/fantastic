@@ -56,6 +56,9 @@ impl Provider for Mock {
         messages: &[Value],
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
+        if let Some(stream) = crate::tests::about(messages) {
+            return Ok(stream);
+        }
         self.served.requests.lock().unwrap().push(messages.to_vec());
         self.served.arrived.notify_one();
         let ev: Vec<Result<ProviderEvent, ProviderError>> =

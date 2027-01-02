@@ -526,6 +526,8 @@ async fn paired(extra: Value) -> Paired {
         fantastic_ram_store::test_support::MEMORY,
         json!({"call": ["*"]}),
     );
+    // what a pass used is counted here: one message is one request
+    fantastic_ai_core::never_ask_again(&kernel, &chat).await;
     Paired {
         kernel,
         chat,

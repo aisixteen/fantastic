@@ -40,10 +40,11 @@ pub use shape::{mint_call_id, ToolCall};
 pub const BODY: &str = "bytes";
 
 /// The tools' ids (the grammar spells each, [`Grammar::tool`]). Any other `name` is refused
-/// with the shape — a verb is `type` beside the `routing` of a `send`, never the tool name. `stop`
-/// ends the chain as failed, with its `reason` (#766, 1.8).
-pub const TOOLS: [&str; 5] = [
+/// with the shape — a verb is `type` beside the `routing` of a `send`, never the tool name. `done`
+/// says that the task is completed (#1527); `stop` ends the chain as failed, with its `reason` (#766, 1.8).
+pub const TOOLS: [&str; 6] = [
     "send",
+    "done",
     "inquiry_answer",
     "keep",
     "line_summary",

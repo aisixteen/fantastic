@@ -19,7 +19,7 @@ use super::{Markers, Section};
 /// this text and the router are one change. It states facts and a few short working
 /// rules: how to address an agent, what `reflect` returns, where `reply_to` sends the
 /// answer, how to recognise a reply, and when work counts as done. It never names a
-/// loop; an answer with no call ends the work, a `stop` ends it as failed.
+/// loop; `done` says the task is completed, a `stop` ends the work as failed.
 pub(crate) const HOWTO_SEND: &str = include_str!("res/texts/howto_send.txt");
 /// The working rules, placed LAST in the default system block: the model follows the
 /// most recent instructions most closely, and these must survive a long task brief.

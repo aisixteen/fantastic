@@ -14,9 +14,11 @@
 //!    and never taken as run. After the last one the harness stops the
 //!    pass with the `stop` call. An attempt whose thinking the harness cut at the
 //!    chat's cap (`stop_reason` [`THINKING_CUT`], #782) is re-asked ONCE with a short
-//!    "answer now" note; a second cut stops it the same way. An answer with text and no
-//!    call ends the work (#1359): it is accepted like any other, and nothing asks again;
-//!    one with no text and no call is asked again as it was, up to the record's
+//!    "answer now" note; a second cut stops it the same way. An answer with text and
+//!    neither a call nor `done` is asked about ONCE in its pass (#1527), unless a reply to
+//!    one of its calls is still out: with nothing added it is accepted as it stands, and no
+//!    trace of the question is kept; with a call added the two are one answer. One with no
+//!    text and no call is asked again as it was, up to the record's
 //!    `empty_retries` times, then it fails the pass.
 //! 3. An ACCEPTED answer is stored as the pass's assistant row (a step), its trace rows
 //!    written (steps), the pass ENDS ([`crate::life::end`]), and its calls go out
@@ -139,6 +141,7 @@ pub(crate) fn entry_of(tail: &[Arrival]) -> Option<CurrentEntry> {
         answers: last.row_id,
         tail: tail.to_vec(),
         answer: None,
+        whole: false,
         request: 0,
         reask: Vec::new(),
     })
@@ -815,6 +818,10 @@ pub(crate) struct PassRec {
     loops: usize,
     /// Empty answers asked again so far (`empty_retries`).
     empties: u64,
+    /// The answer with text and no call that is asked about now (#1527).
+    callless: Option<Callless>,
+    /// The pass has asked about such an answer: it does so once.
+    asked_about: bool,
     /// The other wrong answers of the sequence, the ones the retries count.
     malformed: usize,
     reason: Option<String>,
@@ -826,6 +833,48 @@ pub(crate) struct PassRec {
     deadline: std::time::Instant,
     prev_request: Option<crate::row_attrs::PrevRequest>,
     seed: Option<Value>,
+}
+
+/// An answer with text and no call, kept while the model is asked about it (#1527): it is
+/// the pass's answer unless the next one makes a call.
+struct Callless {
+    /// Its text, as an accepted answer's.
+    text: String,
+    /// Its text as the model wrote it, its thinking dropped: what the request about it holds.
+    said: String,
+    /// What the model is told of it.
+    note: String,
+    /// Its counts.
+    report: crate::provider::ProviderReport,
+    /// How long it took to write.
+    took: std::time::Duration,
+}
+
+impl Callless {
+    /// The answer and the note on it, as the model reads them.
+    fn pair(&self) -> [Value; 2] {
+        [
+            json!({"role": "assistant", "content": self.said}),
+            json!({"role": "user", "content": self.note}),
+        ]
+    }
+
+    /// Its text and the answer after it as one answer, what both say once; `None` when the
+    /// text would hide or change the calls of that answer (an open code block).
+    fn with(&self, next: &str) -> Option<String> {
+        let g = crate::grammar::Grammar::shipped();
+        let calls = |t: &str| -> Vec<(String, Map<String, Value>)> {
+            let of = crate::tool_parse::calls_of(g, t).into_iter();
+            of.map(|c| (c.name, c.arguments)).collect()
+        };
+        // the model said it again with its call: that answer is the whole one
+        if next.contains(self.text.trim()) {
+            return Some(next.to_string());
+        }
+        let whole = format!("{}\n\n{next}", self.text);
+        let both = [calls(&self.text), calls(next)].concat();
+        (calls(&whole) == both).then_some(whole)
+    }
 }
 
 /// What the assembly gives a pass.
@@ -857,6 +906,8 @@ impl PassRec {
             cut_before: false,
             loops: 0,
             empties: 0,
+            callless: None,
+            asked_about: false,
             malformed: 0,
             reason: None,
             attempt: 1,
@@ -1013,6 +1064,7 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
             c.request += 1;
             c.task_id = None;
             request.extend(c.reask.iter().cloned());
+            request.extend(rec.callless.iter().flat_map(Callless::pair));
             (c.request, Arc::clone(&c.abort))
         });
         let Some((serial, abort)) = asked else {
@@ -1072,19 +1124,21 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
 async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     if !crate::life::is_current(&rec.run.kernel, &rec.run.self_id, rec.run.epoch) {
         // a `stop` or a cancel ended this pass already: nothing of it is acted on
-        return;
+        return never_settled(&mut rec);
     }
     let (raw, cut) = match r {
         Ok(raw) => (raw, false),
         // THE KERNEL IS STOPPING and cut the request: no row says the messages were read,
         // the next start asks again
         Err(_) if rec.run.kernel.draining() => {
+            never_settled(&mut rec);
             drop(rec.view.take());
             crate::life::end(&rec.run.kernel, &rec.run.self_id, rec.run.epoch);
             return;
         }
         // A CANCEL OF THE REQUEST ends the pass as stopped, never re-asked
         Err(e) if e.is_cancelled() => {
+            never_settled(&mut rec);
             // its pins go first: nothing of the pass outlives its end
             drop(rec.view.take());
             let PassRec { run, .. } = *rec;
@@ -1111,11 +1165,21 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         Err(mut e) if e.text.is_some() => {
             let raw = e.text.take().unwrap_or_default();
             if !dispatches(&raw, rec.cur().decl) {
+                if let Some(first) = rec.callless.take() {
+                    let report = rec.cur().provider.report();
+                    return stands(rec, first, &report).await;
+                }
                 return cut_failed(rec, &raw, e).await;
             }
             (raw, true)
         }
         Err(e) => {
+            // the question about an answer that stands failed: the answer is the pass's
+            if let Some(first) = rec.callless.take() {
+                fantastic_kernel::elog!("  [ai] {}: {e}", rec.run.self_id);
+                let report = rec.cur().provider.report();
+                return stands(rec, first, &report).await;
+            }
             // what the provider reported of it was billed: a thrown-away attempt's counts
             rec.cur().rejected(&rec.cur().provider.report());
             let f = abort_parts(&rec.parts, e).await;
@@ -1140,6 +1204,9 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         )
     });
     if let Some(fault) = refused {
+        if let Some(first) = rec.callless.take() {
+            return stands(rec, first, &report).await;
+        }
         rec.cur().rejected(&report);
         let e = ProviderError::permanent(
             crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault),
@@ -1158,6 +1225,9 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     // stops the pass
     let thought_cut = read.bad.is_none() && report.stop_reason.as_deref() == Some(THINKING_CUT);
     if thought_cut {
+        if let Some(first) = rec.callless.take() {
+            return stands(rec, first, &report).await;
+        }
         reask_whole(
             &mut read,
             thinking_note(
@@ -1190,6 +1260,9 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         None
     };
     if let Some((hit, max_loops)) = &looped {
+        if let Some(first) = rec.callless.take() {
+            return stands(rec, first, &report).await;
+        }
         let said = hit.chunk.split_whitespace().collect::<Vec<_>>().join(" ");
         let seen = hit.seen.to_string();
         rec.loops += 1;
@@ -1218,8 +1291,10 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     } else if read.bad.is_some() {
         rec.loops = 0;
     }
-    // AN ANSWER WITH NO CALL ENDS THE WORK (#1359): its text is the pass's answer, and nothing
-    // asks again. Two answers are no such end:
+    // AN ANSWER WITH TEXT AND NO CALL (#1359) is the pass's answer. It may be a call the model
+    // only thought it made, so the model is told once that nothing ran (#1527, `callless`): it
+    // writes the call, says `done`, or answers without one again. Nobody is asked while a reply
+    // is out: it wakes the agent. Two answers are no such end:
     // - one the provider stopped at its output bound without failing the pass: it takes the cut
     //   path, its row the cut marker, never a finished answer (#1320);
     // - one that holds no text either (nothing, only thinking, a call only in the thinking):
@@ -1227,6 +1302,9 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     //   the pass fails. Notes alone (`keep`,
     //   `line_summary`) are taken: the answer held a call, so the error would not be true.
     if read.bad.is_none() && !read.open && !read.cut && !crate::route::acts(&read.text) {
+        if let Some(first) = rec.callless.take() {
+            return stands(rec, first, &report).await;
+        }
         if bound {
             read.open = true;
         } else if !says(&raw[..kept_len], decl) {
@@ -1243,6 +1321,38 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             drop(rec.view.take());
             let PassRec { run, .. } = *rec;
             return failed(run, f).await;
+        } else if asks_about(&rec) {
+            let said = crate::model_format::read::answer_of(decl.dialect, &raw[..kept_len]);
+            return ask_about(rec, read.text, said, report).await;
+        }
+    }
+    // the answer after one with no call: both are one answer, or the first stands above it
+    if let Some(first) = rec.callless.take() {
+        if read.open {
+            return stands(rec, first, &report).await;
+        }
+        rec.cur().rejected(&first.report);
+        let whole = read.bad.is_none().then(|| first.with(&read.text)).flatten();
+        match whole {
+            Some(whole) => read.text = whole,
+            None => {
+                crate::life::with_entry(&rec.run.kernel, &rec.run.self_id, rec.run.epoch, |c| {
+                    c.reask.extend(first.pair());
+                });
+            }
+        }
+        // the time of the answer whose counts are told, as its speed is of both
+        rec.gen_started += first.took;
+        // what was added is shown now, whole: it was not shown over the answer before it
+        if read.bad.is_none() {
+            let more = match read.text.strip_prefix(first.text.as_str()) {
+                Some(more) => more.to_string(),
+                None => {
+                    discard(&rec.run, &rec.parts, None).await;
+                    read.text.clone()
+                }
+            };
+            LiveView::new(&rec).send(&more, &mut false).await;
         }
     }
     // A BAD BLOCK BESIDE CALLS THAT RAN (#1252) counts toward `CALL_RETRIES` like a whole bad
@@ -1324,8 +1434,8 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     rec.errors.push(error.clone());
     // A REPLY NAMING A MODEL OF ANOTHER TYPE (Q26): the sequence restarts once under
     // the new type, with the same view mapped for it — unless the harness stop is already
-    // decided (the slip limit): that stop stands
-    if rec.may_restart && rec.reason.is_none() {
+    // decided (the slip limit): that stop stands. An answer asked about stays in the sequence
+    if rec.may_restart && rec.reason.is_none() && !rec.asked_about {
         let model = rec.cur().provider.model();
         if let Some(next) = rec.cur().retyped(&model) {
             discard(&rec.run, &rec.parts, Some(wrong_call(attempt, &error))).await;
@@ -1410,6 +1520,101 @@ async fn ask_again(mut rec: Box<PassRec>, retries: u64, report: &crate::provider
     discard(&rec.run, &rec.parts, Some(detail)).await;
     rec.attempt += 1;
     ask(rec).await;
+}
+
+/// Whether an answer with text and no call is asked about (#1527): once in a pass, of a
+/// model (a setup's answers are written by the program), unless the record says never
+/// (`empty_retries` 0) or a reply to one of the chat's calls is still out.
+fn asks_about(rec: &PassRec) -> bool {
+    let (kernel, me) = (&rec.run.kernel, &rec.run.self_id);
+    !rec.asked_about
+        && crate::record::ai::RECORD
+            .get(&rec.meta, "empty_retries")
+            .and_then(|v| v.as_u64())
+            .is_some_and(|n| n > 0)
+        && !crate::life::waits(kernel, me)
+        && !crate::setup::runs(kernel, me)
+}
+
+/// THE MODEL IS TOLD ONCE THAT ITS ANSWER HELD NO CALL (#1527). The answer stays as it is
+/// shown; what comes back is shown only when it is an answer of its own.
+async fn ask_about(
+    mut rec: Box<PassRec>,
+    text: String,
+    said: String,
+    report: crate::provider::ProviderReport,
+) {
+    let d = rec.cur().decl.dialect;
+    let (note, refused) =
+        crate::model_format::map::capture(|| crate::model_format::hint::no_call(d));
+    rec.asked_about = true;
+    let first = Callless {
+        text,
+        said,
+        note,
+        took: rec.gen_started.elapsed(),
+        report,
+    };
+    // a note the model's form cannot write is not sent: the answer stands
+    if refused.is_some() {
+        return accept(rec, first).await;
+    }
+    let mut fields = Map::new();
+    fields.insert("attempt".into(), json!(rec.attempt));
+    fields.insert("error".into(), json!("no_call"));
+    fields.extend(retry_counts(&first.report));
+    let kind = rec.cur().kind;
+    rec.cur()
+        .events()
+        .push(Mode::Pass.name(), kind, "retry", fields);
+    // whole, whatever ends the pass now
+    crate::life::with_entry(&rec.run.kernel, &rec.run.self_id, rec.run.epoch, |c| {
+        c.whole = true;
+    });
+    rec.callless = Some(first);
+    rec.attempt += 1;
+    ask(rec).await;
+}
+
+/// The pass ended while an answer of it was asked about: that answer was billed, its counts go
+/// to the next row's `pass.rejected`.
+fn never_settled(rec: &mut PassRec) {
+    if let Some(first) = rec.callless.take() {
+        rec.cur().rejected(&first.report);
+    }
+}
+
+/// The model had no call to add to `first` (its answer about it is `report`'s): `first` is
+/// the pass's answer, as if nobody had asked.
+async fn stands(rec: Box<PassRec>, first: Callless, report: &crate::provider::ProviderReport) {
+    rec.cur().rejected(report);
+    accept(rec, first).await;
+}
+
+/// `first` is the pass's answer.
+async fn accept(mut rec: Box<PassRec>, first: Callless) {
+    if let Some(view) = rec.view.take() {
+        let mut events = rec.cur().events();
+        view.finish(&mut events, Mode::Pass.name());
+    }
+    // its speed is its own, without the time the question took
+    if let Some(at) = std::time::Instant::now().checked_sub(first.took) {
+        rec.gen_started = at;
+    }
+    let accepted = rec.cur().accepted(&first.report);
+    let told = Told {
+        slips: None,
+        again: None,
+    };
+    answered(
+        rec,
+        first.text,
+        first.report,
+        accepted,
+        (false, false),
+        told,
+    )
+    .await;
 }
 
 /// What the `retrying` status says of a wrong answer asked again ([`CALL_RETRIES`]).
@@ -2281,6 +2486,7 @@ async fn discard(
         .as_mut()
     {
         c.text_so_far.clear();
+        c.whole = false;
     }
 }
 
@@ -2295,6 +2501,9 @@ struct LiveView {
     parts: Arc<tokio::sync::Mutex<PassParts>>,
     /// The first token is still to come.
     first: tokio::sync::Mutex<bool>,
+    /// The request asks about an answer that is shown already ([`ask_about`]): its tokens
+    /// are not shown over it.
+    about: bool,
 }
 
 impl LiveView {
@@ -2306,6 +2515,7 @@ impl LiveView {
             client_id: rec.run.client_id.clone(),
             parts: Arc::clone(&rec.parts),
             first: tokio::sync::Mutex::new(true),
+            about: rec.callless.is_some(),
         }
     }
 
@@ -2349,6 +2559,9 @@ impl LiveView {
 #[async_trait]
 impl crate::provider::Live for LiveView {
     async fn token(&self, t: &str) {
+        if self.about {
+            return;
+        }
         let mut first = self.first.lock().await;
         self.send(t, &mut first).await;
     }

@@ -208,18 +208,18 @@ fn every_text_that_shows_a_call_shows_a_whole_one() {
     }
 }
 
-/// How an answer ends (#1359), in the how-to: every answer carries a call until the task is
-/// completed, saying a step does not do it, an answer with no call ends the work, and a text
-/// that is to reach another agent goes in a call.
+/// How an answer ends (#1527), in the how-to: every answer carries a call until the task is
+/// completed, saying a step does not do it, `done` only when it is completed, no call only to
+/// wait, and a text that is to reach another agent goes in a call.
 #[test]
-fn the_how_to_says_that_an_answer_with_no_call_ends_the_work() {
+fn the_how_to_says_that_done_is_for_a_completed_task_alone() {
     let text = HOWTO_SEND.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut from = 0;
     for part in [
         "Until the task is completed, every answer carries a call.",
         "make that call in the same answer: saying it does not do it.",
-        "An answer with no call ends your work.",
-        "Write one only when the task is finished and checked, or when a reply or the end of a job you started is still to come: it wakes you.",
+        "When the task is completed and checked, and only then, end your answer with {\"name\":\"done\",\"arguments\":{}}",
+        "An answer with no call runs nothing. Write one only when a reply, a message or the end of a job you started is still to come: it wakes you;",
         "With no reply and no job of yours still out, nothing wakes you.",
         "The text of an answer stays in this chat: what has to reach another agent goes in a call.",
     ] {
@@ -263,15 +263,15 @@ fn a_how_to_shows_calls_in_the_chats_form_alone() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// One rule ends an answer: no call. The working rules say the same for a wait.
+/// A wait ends an answer with no call. The working rules say the same.
 #[test]
-fn a_wait_ends_the_answer_with_no_call_as_every_end_does() {
+fn a_wait_ends_the_answer_with_no_call() {
     let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
     // every way a call may be sent is told: a model cannot guess a key of `routing`
     for key in ["`timeout`", "`retries`", "`id`", "`reply_to`", "`ledger`"] {
         assert!(words(HOWTO_SEND).contains(key), "{key}");
     }
-    assert!(words(HOWTO_SEND).contains("An answer with no call ends your work."));
+    assert!(words(HOWTO_SEND).contains("An answer with no call runs nothing."));
     assert!(words(texts::HOWTO_WORKING).contains(
         "is not the result: go on with what does not need it; with nothing else to do, end your answer with no call, and the job's end message wakes you with it."
     ));

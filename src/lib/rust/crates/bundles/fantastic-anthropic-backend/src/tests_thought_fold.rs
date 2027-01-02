@@ -75,6 +75,9 @@ async fn run(
         .lock()
         .expect("budgets poisoned")
         .insert(kept, 64000);
+    // the requests are compared one by one: one message is one request
+    let chat = fantastic_ai_core::pair_chat(&kernel, &AgentId::from(id)).await;
+    fantastic_ai_core::never_ask_again(&kernel, &chat).await;
     for t in texts {
         let r = call(
             &kernel,

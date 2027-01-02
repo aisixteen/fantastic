@@ -90,6 +90,10 @@ pub fn chats(stub: &Mock) -> (Vec<Value>, Vec<(String, Value)>) {
     let (c, a) = chat_cells(&plug, &[(UNPRICED, [800, 200, 440, 520])]);
     cells.extend(c);
     agents.extend(a);
+    // one message is one request here: no question about an answer with no call (#1527)
+    for c in &mut cells {
+        c["empty_retries"] = json!(0);
+    }
     (cells, agents)
 }
 

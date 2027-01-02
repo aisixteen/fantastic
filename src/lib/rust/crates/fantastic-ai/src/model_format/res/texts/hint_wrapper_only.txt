@@ -1,5 +1,5 @@
 {head} {reason}. {shape}
-If the work is finished, write no call and no marker: an answer with no call ends it.
+If the task is completed, write this call and no marker: {done}
 {form}
 
 your block:

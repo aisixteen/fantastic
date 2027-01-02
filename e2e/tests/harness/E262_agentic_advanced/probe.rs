@@ -117,7 +117,7 @@ async fn inquiry_cases(env: &Env, c: &mut Checks) -> Result<()> {
     let m = model(inquirer(true)).await?;
     let out = inquiry::play(env, &Backend::scripted(&m.url(), MODEL), &limits(40, 32)).await?;
     c.need(out == Outcome::Pass("the inquiry protocol carries BOTH answer kinds".into()), format!("1a: both arms hold when the inquiry is sent: {out:?}"));
-    c.need(m.requests().iter().all(|r| r.kind == fantastic_e2e::mocks::Kind::Pass), "1a: the server saw passes only");
+    c.need(m.requests().iter().all(|r| matches!(r.kind, fantastic_e2e::mocks::Kind::Pass | fantastic_e2e::mocks::Kind::About)), "1a: the server saw passes only, and the question about an answer with no call");
     println!("\n── 1b · inquiry: never asked ──");
     let m = model(inquirer(false)).await?;
     let out = inquiry::play(env, &Backend::scripted(&m.url(), MODEL), &limits(40, 32)).await?;

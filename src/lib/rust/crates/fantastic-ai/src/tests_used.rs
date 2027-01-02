@@ -187,6 +187,9 @@ impl Provider for Metered {
         messages: &[Value],
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
+        if let Some(stream) = crate::tests::about(messages) {
+            return Ok(stream);
+        }
         self.asked.lock().unwrap().push(messages.to_vec());
         let step = self
             .steps

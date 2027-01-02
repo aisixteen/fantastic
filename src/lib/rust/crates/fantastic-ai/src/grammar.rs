@@ -185,10 +185,10 @@ pub struct Grammar {
     /// The call object's keys, in [`KEYS`] order.
     keys: [String; 3],
     /// The tool names, in [`TOOLS`] order.
-    tools: [String; 5],
+    tools: [String; 6],
     /// Whether each tool is offered, in [`TOOLS`] order: an unoffered tool is spelled
     /// (its name stays taken) but is no tool when an answer is read ([`Self::without`]).
-    offered: [bool; 5],
+    offered: [bool; 6],
     /// The routing names, in [`ROUTING`] order.
     routing: [String; 8],
     /// The row header shapes, in [`HEADERS`] order.
@@ -270,7 +270,7 @@ impl Grammar {
             xml,
             keys,
             tools,
-            offered: [true; 5],
+            offered: [true; 6],
             routing,
             headers,
             shapes,

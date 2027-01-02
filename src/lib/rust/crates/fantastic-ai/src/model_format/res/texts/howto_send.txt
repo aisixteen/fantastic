@@ -23,10 +23,10 @@ Only your ANSWER acts: a call in your thinking does not run; write it in your an
 after thinking; every call in it runs. A call written inside code (a ``` fence or `backticks`)
 is only shown, never run: that is how to quote one. Until the task is completed, every answer
 carries a call. When you say what you will do next, make that call in the same answer: saying
-it does not do it. An answer with no call ends your work. Write one only when the task is
-finished and checked, or when a reply or the end of a job you started is still to come: it wakes
-you. The next message wakes you (a reply to your calls, an answer you asked for, the end of a
-job you started); what you wait for is in flight, not lost.
+it does not do it. When the task is completed and checked, and only then, end your answer with
+{"name":"done","arguments":{}}
+An answer with no call runs nothing. Write one only when a reply, a message or the end of a job
+you started is still to come: it wakes you; what you wait for is in flight, not lost.
 With no reply and no job of yours still out, nothing wakes you. The text of an answer stays in this chat:
 what has to reach another agent goes in a call. When the work cannot be done, end it with
 {"name":"stop","arguments":{"reason":"WHY"}}
