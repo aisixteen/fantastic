@@ -416,6 +416,9 @@ export async function mountCanvas(o) {
     call: (id, payload) => ws.call(id, payload),
     url: (bytes, type) => URL.createObjectURL(new Blob([bytes], { type })),
     revoke: (url) => URL.revokeObjectURL(url),
+    on: (id, fn) => ws.watch(id, fn),
+    onReconnect: services.onReconnect,
+    gone: (id) => !vm.model.value.cells.has(id),
   });
   // ─── the sidebar: the agent the presets name, its own renderer, when the page may draw it ───
   // until it is known whether a list comes, a view that asks for an agent's picture (`ctx.page.face`) is told nothing yet
@@ -450,7 +453,7 @@ export async function mountCanvas(o) {
     document.body.classList.add("dragging-frame");
     const origin = boxOf(el);
     // over another cell the zone shows (#1099); a drop there docks it, and the cell does not move
-    const move = dock.dragCell(id, (b) => controls.moved(id, b));
+    const move = dock.dragCell(e, id, (b) => controls.moved(id, b));
     trackDrag(window, e.clientX, e.clientY, origin, vm.camera.value.z, null, (b) => setBox(el, b), (b) => {
       el.classList.remove("dragging");
       document.body.classList.remove("dragging-frame");
@@ -541,7 +544,7 @@ export async function mountCanvas(o) {
     // ✕ HIDES the frame; Shift+✕ deletes the agent (`cell_menu.js`)
     on(".close", (e) => {
       if (closeIntent(e.shiftKey) === "delete") vm.remove(id);
-      else controls.hide(id);
+      else vm.hide(id);
     });
     for (const h of el.querySelectorAll(":scope > .resize-handle")) {
       h.addEventListener("mousedown", (e) => startResize(e, id, el, h.dataset.corner ?? "se"));
@@ -591,7 +594,7 @@ export async function mountCanvas(o) {
       b.addEventListener("click", (e) => {
         e.stopPropagation();
         closeCellMenu();
-        if (item.intent === "hide") controls.hide(id);
+        if (item.intent === "hide") vm.hide(id);
         else vm.remove(id);
       });
       menu.appendChild(b);

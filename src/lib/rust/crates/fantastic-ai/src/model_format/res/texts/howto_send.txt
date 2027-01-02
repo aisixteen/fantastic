@@ -24,10 +24,10 @@ after thinking; every call in it runs. A call written inside code (a ``` fence o
 is only shown, never run: that is how to quote one. Until the task is completed, every answer
 carries a call. When you say what you will do next, make that call in the same answer: saying
 it does not do it. An answer with no call ends your work. Write one only when the task is
-finished and checked, or when a reply you wait for is still on its way: it wakes you. The next
-message wakes you (a reply to your calls, an answer you asked for,
-the reply of an `exec start` when its job exits); what you wait for is in flight, not lost.
-With no reply still in flight, nothing wakes you. The text of an answer stays in this chat:
+finished and checked, or when a reply or the end of a job you started is still to come: it wakes
+you. The next message wakes you (a reply to your calls, an answer you asked for, the end of a
+job you started); what you wait for is in flight, not lost.
+With no reply and no job of yours still out, nothing wakes you. The text of an answer stays in this chat:
 what has to reach another agent goes in a call. When the work cannot be done, end it with
 {"name":"stop","arguments":{"reason":"WHY"}}
 and say why.
@@ -38,10 +38,15 @@ message tagged `[reply to <pid> · <agent> <verb>]`. The calls of one answer run
 (no order — if B needs A, send B after A's reply); each reply wakes you when it lands
 (`k of M in batch …` is the call's place in your answer, `N still running` how many of its
 other calls have not replied yet), and replies that land while you
-work arrive in your next message. An unseen reply is in flight — never re-issue it; wait
-for it or its dead letter. Only an agent that holds a line on the root calling `ps` can
-check on it, by sending `kernel` the verb `ps`; without that line, `ps` is refused. A message to
-another AI agent is only accepted (`accepted`, `re` its row); its answer, if it gives one, comes later as its own message
+work arrive in your next message. Nothing holds you while a call
+runs: go on with what you have. An unseen reply is in flight — never re-issue it; its reply or its
+dead letter comes. Work that takes long is a job (`start` of an exec agent, not `run`): its end
+comes to you by itself. To know more before that, look when you need to with that agent's
+`status` and `tail`; or, if you have to act on what it prints while it runs (an error, a stage
+reached), set a `monitor` on it: none is there unless you set one. Only an agent that holds a
+line on the root calling `ps` can check on a call, by sending `kernel` the verb `ps`; without that
+line, `ps` is refused. A message to another AI agent is only accepted (`accepted`, `re` its row);
+its answer, if it gives one, comes later as its own message
 `[from <agent> · msg N · re M]`. To answer a message, `send` its sender a message with
 `re` set to N (its `msg`) in `routing`. A call has a deadline (600 s unless set otherwise);
 past it you are told of a dead letter — resend it, or drop it with `kernel`

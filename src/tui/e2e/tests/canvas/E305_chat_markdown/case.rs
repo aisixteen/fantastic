@@ -4,6 +4,7 @@
 //!
 //! The stub answers with [`TEXT`], in small pieces with time between them; the same text is a file the previewer shows.
 //! a) while the answer is written it is drawn as it grows: a table, a formula and a code block before its last words, and a formula still open as its source;
+//!    the code block keeps the words it has coloured while more of it comes (#1520);
 //! b) the message is drawn: headings, emphasis, lists, a table, a link, a quote, highlighted code, a formula of each way to mark one, with the formula fonts loaded from the binary;
 //! c) markup and a script in it are text and do not run;
 //! d) a formula with a mistake, and what the page does not know, stand as they were written;
@@ -162,8 +163,8 @@ fn whole(v: &Value) -> bool {
     v["text"].as_str().is_some_and(|t| t.ends_with("The last words.")) && v["fonts"].as_u64().is_some_and(|n| n >= 2)
 }
 
-/// What the page draws while the answer is written: its open formula, and near its end every kind of text.
-const PARTS: [&str; 2] = ["$$\n\\frac", "a note[^1]."];
+/// What the page draws while the answer is written: its open formula, its code block with one line of it, and near its end every kind of text.
+const PARTS: [&str; 3] = ["$$\n\\frac", "def step(u, r):", "a note[^1]."];
 const KINDS: [&str; 4] = ["math", "items", "tables", "code"];
 
 /// The states of `seen` before the answer's last words.
@@ -181,6 +182,16 @@ fn every_kind(seen: &Value) -> bool {
     KINDS.iter().all(|k| early(seen).iter().any(|s| s[*k].as_u64().is_some_and(|n| n > 0)))
 }
 
+/// The states of `seen` with the code block's first statement whole in them, before the answer's last words.
+fn coded(seen: &Value) -> Vec<&Value> {
+    early(seen).into_iter().filter(|s| s["text"].as_str().is_some_and(|t| t.contains(PARTS[1]))).collect()
+}
+
+/// Was the code block drawn before its last line, with coloured words in it?
+fn open_code(seen: &Value) -> bool {
+    coded(seen).iter().any(|s| s["word"].as_u64().is_some() && s["text"].as_str().is_some_and(|t| !t.contains("u[:-2]")))
+}
+
 /// a) the answer drawn while it is written, on a Chrome page. Its stream stands at each of [`PARTS`] until the page drew
 /// it: a busy page draws several frames at once, and a state it never drew cannot be seen.
 async fn grows(pg: &Page, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
@@ -190,17 +201,21 @@ async fn grows(pg: &Page, stub: &Mock, r: &mut Checks, info: &mut Map<String, Va
         return Err(format!("the chat view never drew ({tag})").into());
     }
     at.js("watch the answer", &markdown::watch()).await?;
-    let [formula, end] = stub.hold_at(TEXT, PARTS);
+    let [formula, code, end] = stub.hold_at(TEXT, PARTS);
     chat.say(ASK).await?;
     at.until("the open formula", markdown::GROWN, 60, open_formula).await?;
     formula.notify_one();
-    at.until("every kind before the end", markdown::GROWN, 60, every_kind).await?;
+    at.until("the open code block", markdown::GROWN, 60, open_code).await?;
+    code.notify_one();
+    at.until("every kind, and more of the code block, before the end", markdown::GROWN, 60, |v| every_kind(v) && coded(v).len() >= 2).await?;
     end.notify_one();
     at.until("the whole answer", &markdown::drawn(&markdown::in_chat()), 60, whole).await?;
     let seen = at.js("the answer as it grew", markdown::GROWN).await?;
     let (n, before, open) = (seen.as_array().map_or(0, Vec::len), early(&seen), open_formula(&seen));
     info.insert(format!("E305: {tag} grown"), json!({"states": n, "early": before.len(), "open": open, "last": before.last()}));
-    r.set(&format!("E305: {tag}: a) the answer is drawn as it is written: a formula, a list, a table and code before its last words, an open formula as its source"), before.len() >= 5 && open && every_kind(&seen));
+    r.set(&format!("E305: {tag}: a) the answer is drawn as it is written: a formula, a list, a table and code before its last words, an open formula as its source"), before.len() >= PARTS.len() && open && every_kind(&seen));
+    let coded = coded(&seen);
+    r.set(&format!("E305: {tag}: a) the code block keeps its first coloured word, the same node, while more of it comes"), open_code(&seen) && coded.len() >= 2 && coded.iter().all(|s| s["word"] == coded[0]["word"]));
     Ok(())
 }
 

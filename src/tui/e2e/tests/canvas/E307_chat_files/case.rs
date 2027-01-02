@@ -200,6 +200,15 @@ async fn play(rig: &mut Rig, at: &At<'_>, r: &mut Checks, info: &mut Map<String,
     let name = |what: &str| format!("E307: {tag}: {what}");
     let wide = tag != "narrow";
     let before = fit(at, tag).await?;
+    // what stands on the free canvas before any file is opened (for o)
+    let mut stood = Value::Null;
+    if wide {
+        at.click("view:spatial", 0).await?;
+        at.shows("the chat on the free canvas", |v| v["chat"]["seen"] == json!(true)).await?;
+        stood = at.js("the cells of the free canvas", files::CELLS).await?;
+        at.click("view:fit", 0).await?;
+        at.shows("the chat in fit, no file opened yet", |v| closed(v) && v["answer"].as_str().is_some_and(|t| t.ends_with(LAST)) && v["card"].as_array().is_some_and(|c| c.len() == 5)).await?;
+    }
     // b) the buttons and the card; the card is in view at the end of the answer
     let got = at.shows("the small pictures", |v| v["drawn"] == json!(2)).await.unwrap_or(before);
     info.insert(name("answered"), got.clone());
@@ -260,6 +269,24 @@ async fn play(rig: &mut Rig, at: &At<'_>, r: &mut Checks, info: &mut Map<String,
         r.set(&name("n) in columns another cell comes and goes: the chat stays at its place"), ok && [&beside, &left].iter().all(|v| (v["chat"]["top"].as_i64().unwrap_or(-99) - PLACE).abs() <= 2));
         at.click("view:fit", 0).await?;
         at.shows("the chat in fit again", |v| closed(v) && v["answer"].as_str().is_some_and(|t| t.ends_with(LAST)) && v["opens"].as_array().is_some_and(|o| o.len() == 6)).await?;
+        at.js("scroll back", &files::place(PLACE)).await?;
+    }
+    // o) what was opened and closed in One is no cell of the free canvas (#1515)
+    if wide {
+        at.click("view:spatial", 0).await?;
+        let last = std::sync::Mutex::new(Value::Null);
+        let only = kernel_fx::until(Duration::from_secs(10), || async {
+            let now = at.js("the cells of the free canvas", files::CELLS).await?;
+            let done = now == stood;
+            *last.lock().expect("lock") = now;
+            Ok(done)
+        })
+        .await?;
+        info.insert(name("cells"), json!([stood, last.into_inner().expect("lock")]));
+        at.picture(rig, &format!("{tag}-free")).await?;
+        r.set(&name("o) the files opened and closed in One are no cells of the free canvas"), only);
+        at.click("view:fit", 0).await?;
+        at.shows("the chat in fit after the free canvas", |v| closed(v) && v["answer"].as_str().is_some_and(|t| t.ends_with(LAST)) && v["opens"].as_array().is_some_and(|o| o.len() == 6)).await?;
         at.js("scroll back", &files::place(PLACE)).await?;
     }
     // l) the path in the code block is written with a line

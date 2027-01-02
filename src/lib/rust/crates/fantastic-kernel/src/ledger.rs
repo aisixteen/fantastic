@@ -24,9 +24,10 @@
 //! `ledger` verb shows an agent only its own, the operator everything.
 
 use crate::agent::AgentId;
+use crate::declared::IdOrName;
 use crate::outcome::{Outcome, Status};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 /// A JOINER's delivery: run once with the joined execution's settle
@@ -117,6 +118,11 @@ struct Inner {
     cap: Option<usize>,
     /// The last joiner token handed out.
     joiner_seq: u64,
+    /// The ids and names a send joins right now ([`Ledger::hold`]), each with how many sends
+    /// do: the rows they name stay.
+    joining: HashMap<String, usize>,
+    /// The rows that would have left meanwhile: they leave when no send joins them any more.
+    late: HashSet<i64>,
 }
 
 /// The kernel's execution ledger, process side. The durable half is the `call` +
@@ -143,8 +149,22 @@ impl Ledger {
                 next_seq: 0,
                 cap,
                 joiner_seq: 0,
+                joining: HashMap::new(),
+                late: HashSet::new(),
             }),
         }
+    }
+
+    /// THE EXECUTIONS `ids` NAME STAY until the answer is dropped, those put back meanwhile too:
+    /// a send looks them up in the store first and joins them then, and a flush that ends in
+    /// between would take one out of RAM, so its resend would run it again.
+    pub(crate) fn hold<'a>(&self, ids: impl Iterator<Item = &'a IdOrName>) -> Holding<'_> {
+        let keys: Vec<String> = ids.map(|id| id.to_value().to_string()).collect();
+        let mut g = self.inner.lock().expect("ledger poisoned");
+        for key in &keys {
+            *g.joining.entry(key.clone()).or_default() += 1;
+        }
+        Holding { ledger: self, keys }
     }
 
     /// Claim `execution_id` for an execution, or discover it is already taken.
@@ -477,10 +497,13 @@ impl Ledger {
     pub fn forget_done(&self, ids: impl IntoIterator<Item = i64>) {
         let mut g = self.inner.lock().expect("ledger poisoned");
         for id in ids {
-            if g.rows
-                .get(&id)
-                .is_some_and(|r| r.outcome.is_some() && r.released && r.lost.is_none())
-            {
+            let Some(r) = g.rows.get(&id) else { continue };
+            if r.outcome.is_none() || !r.released || r.lost.is_some() {
+                continue;
+            }
+            if g.joined(id, r) {
+                g.late.insert(id);
+            } else {
                 g.drop_row(id);
             }
         }
@@ -664,6 +687,7 @@ impl Ledger {
                             && r.released
                             && r.lost.is_none()
                             && r.name.is_some() == named_pass
+                            && !g.joined(*id, r)
                     })
                 })
                 .take(over)
@@ -678,7 +702,44 @@ impl Ledger {
     }
 }
 
+/// The executions a send joins: see [`Ledger::hold`].
+pub(crate) struct Holding<'a> {
+    ledger: &'a Ledger,
+    keys: Vec<String>,
+}
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        let late = {
+            let mut g = self.ledger.inner.lock().expect("ledger poisoned");
+            for key in &self.keys {
+                if let Some(n) = g.joining.get_mut(key) {
+                    *n -= 1;
+                    if *n == 0 {
+                        g.joining.remove(key);
+                    }
+                }
+            }
+            std::mem::take(&mut g.late)
+        };
+        // one that another send joins still goes on the list again
+        if !late.is_empty() {
+            self.ledger.forget_done(late);
+        }
+    }
+}
+
 impl Inner {
+    /// Does a send join the row `r` under `id` right now, by its number or by its name?
+    fn joined(&self, id: i64, r: &Row) -> bool {
+        !self.joining.is_empty()
+            && (self.joining.contains_key(&id.to_string())
+                || r.name.as_ref().is_some_and(|n| {
+                    self.joining
+                        .contains_key(&Value::from(n.as_str()).to_string())
+                }))
+    }
+
     /// Give the row just inserted under `id` its place in the order.
     fn place(&mut self, id: i64) {
         self.order.insert(self.next_seq, id);

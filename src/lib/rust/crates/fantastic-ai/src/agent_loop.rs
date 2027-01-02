@@ -1874,20 +1874,33 @@ async fn traced(rec: Box<PassRec>, done: Answered) {
     route(rec, last_text, message_id, cut, told)
 }
 
+/// The client ids of every message the pass read: those it began with, and those that came while
+/// it read its history and are in its request with it ([`crate::life::read_by_pass`]).
+fn clients_read(run: &Run) -> Vec<String> {
+    let of =
+        |tail: &[Arrival]| -> Vec<String> { tail.iter().map(|a| a.client_id.clone()).collect() };
+    let mut clients = of(&run.tail);
+    let all = crate::life::with_entry(&run.kernel, &run.self_id, run.epoch, |c| of(&c.tail));
+    clients.extend(all.unwrap_or_default());
+    let mut seen = std::collections::HashSet::new();
+    clients.retain(|c| seen.insert(c.clone()));
+    clients
+}
+
 /// THE PASS ENDS with its row written, and its calls go out: the route is owed work
 /// until they are.
 fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, told: Told) {
     let dialect = rec.cur().decl.dialect;
     let run = &rec.run;
-    let mut clients: Vec<String> = run.tail.iter().map(|a| a.client_id.clone()).collect();
-    clients.dedup();
+    let clients = clients_read(run);
     crate::life::owe(&run.kernel, &run.self_id, 1);
     // read while the pass still runs: a stop or a clear that lands before its calls go out
     // ends the work they are part of
     let own = crate::route::Born::of(&run.kernel, run.self_id.as_str());
-    // before the pass ends: a late reply that waits unread starts no pass ahead of its calls
+    // counted before the pass ends: its end says whether the agent waits
     let waits = !cut && crate::route::awaited(run.self_id.as_str(), &last_text) > 0;
-    let asked = crate::life::Asked::new(&run.kernel, &run.self_id, message_id, waits);
+    let asked = waits.then(|| crate::life::Asked::new(&run.kernel, &run.self_id));
+    let read = crate::route::questions_read(&run.kernel, &run.self_id);
     if !crate::life::end(&run.kernel, &run.self_id, run.epoch) {
         // stopped while its rows were written: the row says so, and no call goes out
         crate::life::owe(&run.kernel, &run.self_id, -1);
@@ -1897,10 +1910,11 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, told:
     crate::life::at_rest(&run.kernel, &run.self_id);
     let route = crate::route::Routed {
         own,
-        asked: Some(asked),
+        asked,
         text: last_text,
         client_id: run.client_id.clone(),
         clients,
+        read,
         send_timeout: crate::route::route_deadline(&run.kernel),
         model_window: run.cfg.model_window,
         dialect,
@@ -2099,8 +2113,7 @@ async fn told(run: Run, why: String, permanent: bool) {
         "error".to_string(),
         json!(crate::route::pass_failed(self_id, &why)),
     );
-    let mut clients: Vec<String> = run.tail.iter().map(|a| a.client_id.clone()).collect();
-    clients.dedup();
+    let clients = clients_read(&run);
     for c in clients {
         crate::route::close_inquiry(kernel, self_id.as_str(), &c, body.clone()).await;
     }

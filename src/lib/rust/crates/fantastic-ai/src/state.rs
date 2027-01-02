@@ -226,9 +226,6 @@ pub(crate) struct Life {
     pub(crate) landing: HashMap<i64, Option<u64>>,
     /// The calls the agent's answers sent whose replies have not come yet.
     pub(crate) open: usize,
-    /// The row of the newest answer while replies to its calls are still to come and no pass
-    /// has begun since ([`crate::life::Asked`]).
-    pub(crate) asked: Option<i64>,
     /// The answers a reply to a call of which is still to come back to the agent, older ones
     /// included ([`crate::life::Asked`]): while there is one, the agent is not done.
     pub(crate) waits: usize,

@@ -31,9 +31,16 @@ class El {
     this.children = [];
   }
   set innerHTML(_v) {}
-  appendChild(c) {
-    this.children.push(c);
+  insertBefore(c, at) {
+    this.children.splice(at === null ? this.children.length : this.children.indexOf(at), 0, c);
+    c.parentNode = this;
     return c;
+  }
+  appendChild(c) {
+    return this.insertBefore(c, null);
+  }
+  remove() {
+    this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
   }
   setAttribute() {}
   addEventListener() {}

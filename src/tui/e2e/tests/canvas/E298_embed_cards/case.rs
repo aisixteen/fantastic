@@ -133,7 +133,9 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     info.insert("E298: removed".into(), json!([out, stored]));
     r.set("E298: h) the ✕ of the deleted agent's card takes the card out, as a stored unembed row", out && stored);
     // every error line up to here; from here on the page's own lines about the refused renderer are expected (k)
-    r.set("E298: g) no page error", page_errors(&pg.logs()).is_empty());
+    let errors = page_errors(&pg.logs());
+    r.set("E298: g) no page error", errors.is_empty());
+    info.insert("E298: page errors".into(), json!(errors));
     pg.clear_logs();
     refused(rig, stub, &ui, r, info).await?;
     info.insert("E298: passes".into(), json!(stub.pass_count()));

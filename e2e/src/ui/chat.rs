@@ -391,6 +391,38 @@ impl<'p> Chat<'p> {
             == Some(true))
     }
 
+    /// From here every painted frame's distance of the dialog from its end is written down: [`Chat::way`] reads it.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn watch_way(&self) -> crate::Result<()> {
+        self.read(
+            "watch_way",
+            "(() => { const g = P('dialog')[0], w = window.__way = {g, d: [], on: true}; const f = () => { if (!w.on) return; w.d.push(Math.round(g.scrollHeight - g.scrollTop - g.clientHeight)); requestAnimationFrame(f); }; f(); return true; })()",
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// The places the dialog stood at between [`Chat::watch_way`] and now, in px from its end, each once, in order.
+    ///
+    /// # Errors
+    /// [`Chat::watch_way`] did not run, or the page's.
+    pub async fn way(&self) -> crate::Result<Vec<i64>> {
+        let got = self
+            .read(
+                "way",
+                "(() => { const w = window.__way; w.on = false; return w.d.filter((d, i) => i === 0 || d !== w.d[i - 1]); })()",
+            )
+            .await?;
+        Ok(got
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_i64)
+            .collect())
+    }
+
     /// The path to a part of this chat (its frame, then the part), for an agent-scoped chat; a chat by order has none.
     fn parts_path(&self, part: &str) -> crate::Result<Vec<Q>> {
         match &self.scope {
@@ -485,7 +517,7 @@ impl<'p> Chat<'p> {
             .run(
                 &format!("chat choose {label}"),
                 &format!(
-                    "hit(all({})[{i}])",
+                    "still(() => all({})[{i}])",
                     js::path(&base.iter().map(Q::css).collect::<Vec<_>>())
                 ),
             )

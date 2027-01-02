@@ -419,6 +419,7 @@ pub(crate) fn respond(
 pub(crate) fn respond_stream(
     content_type: &str,
     content_length: Option<u64>,
+    extras: &[(HeaderName, String)],
     body: Body,
 ) -> Response {
     let mut headers = HeaderMap::new();
@@ -426,6 +427,11 @@ pub(crate) fn respond_stream(
         headers.insert(header::DATE, v);
     }
     headers.insert(header::SERVER, HeaderValue::from_static("uvicorn"));
+    for (name, value) in extras {
+        if let Ok(v) = HeaderValue::from_str(value) {
+            headers.insert(name.clone(), v);
+        }
+    }
     if let Some(n) = content_length {
         if let Ok(v) = HeaderValue::from_str(&n.to_string()) {
             headers.insert(header::CONTENT_LENGTH, v);

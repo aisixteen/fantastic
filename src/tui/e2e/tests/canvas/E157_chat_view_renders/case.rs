@@ -25,7 +25,7 @@
 //! g) Earlier: messages from outside fill the history past the rows the view keeps; the control
 //!    offers the rows past them, as many as the history holds, and a press draws the first message again;
 //!    the view nobody scrolled is still at its end then;
-//! h) Down: the view scrolled up by the wheel offers it; a press brings the last message back;
+//! h) Down: the view scrolled up by the wheel offers it; a press brings the last message back, in a glide (#1518);
 //!    a small scroll up while a pass streams holds through the pass's head changes and new text (#1289);
 //! i) Clear: the history stores a clear row.
 //!
@@ -585,7 +585,8 @@ async fn history_controls(
         })
         .await?;
     // nobody scrolled: past the rows it keeps too, each new one at the end took the view along
-    let at_end = json!({"at_end": chat.at_end().await?, "down": chat.part("down")?.shown().await?});
+    let end = ui.until(5.0, || async { chat.at_end().await }).await?;
+    let at_end = json!({"at_end": end, "down": chat.part("down")?.shown().await?});
     r.set(
         "E157: 12c a view nobody scrolled is at its end, with more rows in the chat than it keeps",
         offered && at_end == json!({"at_end": true, "down": false}),
@@ -679,6 +680,9 @@ async fn history_controls(
     let up = ui.until(10.0, || async { down.shown().await }).await?;
     let left_end = !chat.at_end().await?;
     let mut back = false;
+    // a second of frames: with the reader's hand still on the wheel the view goes to its end at once, not in a glide
+    pg.frames(60).await?;
+    chat.watch_way().await?;
     if up {
         down.click().await?;
         back = ui
@@ -686,14 +690,24 @@ async fn history_controls(
                 Ok(chat.at_end().await? && !down.shown().await?)
             })
             .await?;
+        // the end counts as reached within two px: the glide's last steps are painted too
+        pg.frames(10).await?;
     }
+    let way = chat.way().await?;
     info.insert(
         "down".into(),
-        json!({"offered": up, "left_end": left_end, "back": back}),
+        json!({"offered": up, "left_end": left_end, "back": back, "way": way}),
     );
     r.set(
         "E157: 13 Down, offered once the view is scrolled up, brings the last message back",
         up && left_end && back,
+    );
+    // the way back is a glide: several painted places, each nearer to the end
+    let last = way.iter().rev().take_while(|d| **d < 1500).count();
+    let near = &way[way.len() - last..];
+    r.set(
+        "E157: 13a the view glides to its end: it is painted on the way, each time nearer (#1518)",
+        near.len() > 4 && near.windows(2).all(|w| w[1] < w[0]) && near.last() == Some(&0),
     );
     // #1289: a small scroll up while a pass streams holds: neither the pass's head changes nor the
     // text it adds below pull the view back to the end; Down then returns
@@ -707,12 +721,14 @@ async fn history_controls(
         .iter()
         .any(|m| m.contains(READ_FIRST))
         && ui.until(10.0, || async { chat.at_end().await }).await?;
+    chat.watch_way().await?;
     chat.scroll(-30.0).await?;
     let left = ui
         .until(5.0, || async {
             Ok(!chat.at_end().await? && down.shown().await?)
         })
         .await?;
+    let small = chat.way().await?;
     let ended = chat
         .rows_until(30.0, |g| {
             strings(&g["agent"]).iter().any(|m| m.contains(READ_REST))
@@ -734,7 +750,7 @@ async fn history_controls(
             })
             .await?;
     }
-    info.insert("small_scroll".into(), json!({"mid": mid, "left": left, "rest": rest, "settled": settled, "stayed": stayed, "returned": returned}));
+    info.insert("small_scroll".into(), json!({"mid": mid, "left": left, "way": small, "rest": rest, "settled": settled, "stayed": stayed, "returned": returned}));
     r.set(
         "E157: 13b a small scroll up while a pass streams holds through its head changes and new text; Down returns (#1289)",
         mid && left && stayed && returned,

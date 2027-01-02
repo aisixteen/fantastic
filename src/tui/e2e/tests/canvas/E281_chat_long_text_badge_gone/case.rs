@@ -134,13 +134,18 @@ async fn drive(
         30.0,
     )
     .await?;
+    // a closed group holds no text of its calls (#1520)
+    pg.until_fn(20.0, || async {
+        Ok(len_of(&chat.rows().await?["tools"]) > 0)
+    })
+    .await?;
+    chat.open_tools().await?;
     pg.until_fn(20.0, || async {
         Ok(chat.tools_fit().await?["pres"]
             .as_i64()
             .is_some_and(|n| n > 0))
     })
     .await?;
-    chat.open_tools().await?;
     let tool = chat.tools_fit().await?;
     info.insert(format!("E281: {tag} tool_fit"), tool.clone());
     r.set(&format!("E281: {tag}: b) the tool call's group, `.call pre` and the column stay inside the column"), tool["pres"].as_i64().is_some_and(|n| n > 0) && tool["column_fits"] == json!(true) && tool["inside"] == json!(true));

@@ -43,7 +43,7 @@ class El extends Node_ {
   value = "";
   placeholder = "";
   dataset = {};
-  style = {};
+  style = { setProperty(k, v) { this[k] = v; } };
   attrs = {};
   scrollTop = 0;
   scrollHeight = 0;
@@ -335,7 +335,7 @@ function store() {
   const answer = (p) => {
     if (p["type"] === "history") {
       const after = typeof p["after"] === "number" ? (p["after"]) : 0;
-      return { rows: rows.filter((r) => (r["id"]) > after) };
+      return { rows: rows.filter((r) => (r["id"]) > after), total: rows.length };
     }
     if (p["type"] === "rows") return { rows: [], next: null };
     if (p["type"] === "status") return { current: null };
@@ -343,11 +343,17 @@ function store() {
     return {};
   };
   const add = (role, head, source) => {
-    rows.push({ id: rows.length + 1, role, head, kind: "msg", ...(source === undefined ? {} : { attributes: { source } }) });
+    // (a digest's `kind` is the row's role where it has none)
+    rows.push({ id: rows.length + 1, role, head, kind: role, ...(source === undefined ? {} : { attributes: { source } }) });
   };
   return { rows, answer, add };
 }
 
+/** Opens a closed box, as the browser does. */
+const openBox = (d) => {
+  d.open = true;
+  d.fire("toggle");
+};
 const dialogText = (root) => root.getElementById("dialog").textContent;
 const bubbles = (root) => root.getElementById("dialog").querySelectorAll(".msg").map((m) => m.textContent);
 
@@ -467,6 +473,8 @@ test("a chain of calls this view started keeps drawing the stored rows while its
   const dialog = pg.root.getElementById("dialog");
   const liveThought = dialog.querySelectorAll("details.think.live");
   assert.equal(liveThought.length, 1, "the running call's live thought is kept");
+  // a closed box does not hold what is being written in it (#1520)
+  openBox(liveThought[0]);
   assert.equal(liveThought[0].textContent.includes("now the tests"), true);
   assert.equal(dialog.children[dialog.children.length - 2], liveThought[0], "it stays after the rows drawn, before the status row");
   assert.equal(dialog.children[dialog.children.length - 1].dataset["part"], "live-status", "the status row is the last");
@@ -1415,9 +1423,10 @@ test("a redraw while the agent works keeps an opened call and thought, and an em
   assert.equal(mounts, 1);
   const dialog = pg.root.getElementById("dialog");
   const tools = dialog.querySelector("details.tools"), think = dialog.querySelector("details.think"), card = dialog.querySelector(".card");
+  openBox(tools);
+  openBox(think);
   const more = tools.querySelector(".more");
   more.onclick();
-  tools.open = think.open = true;
   // the slow call's reply is stored: its group shows it, in the same node
   st.rows.push({ id: 6, role: "user", kind: "msg", head: "[reply to 10 · shell run · ↑2 · 2 of 2 in batch 2]\nbuilt", attributes: { source: "lead" } });
   await pass();
@@ -1619,8 +1628,7 @@ test("a read of the stored rows that answers late never takes a newer drawing aw
   st.add("user", "hello");
   let late = null;
   const v = pg.mount((p) => {
-    // (the read for new rows asks once with no `after`, then the drawing does)
-    if (late !== null && !late.taken && p["type"] === "history" && p["after"] === undefined && ++late.asked === 2) {
+    if (late !== null && !late.taken && p["type"] === "history") {
       late.taken = true;
       const was = st.answer(p);
       return late.promise.then(() => was);
@@ -1629,18 +1637,50 @@ test("a read of the stored rows that answers late never takes a newer drawing aw
   });
   await drain();
   while (pg.t.fire() > 0) await drain();
-  late = { ...deferred(), taken: false, asked: 0 };
-  // the first redraw reads now and is answered last
-  pg.emit({ source: "lead", type: "send" });
-  while (pg.t.fire() > 0) await drain();
-  assert.equal(late.taken, true, "a redraw waits for its rows");
+  late = { ...deferred(), taken: false };
+  // the first drawing reads now and is answered last
+  pg.root.getElementById("dialog").children[0].onclick();
+  await drain();
+  assert.equal(late.taken, true, "a drawing waits for its rows");
   st.add("user", "[from timer · msg 1] go on", "timer");
-  pg.emit({ source: "lead", type: "send" });
-  while (pg.t.fire() > 0) await drain();
+  // the socket came back: what was asked before may never be answered, and is not waited for
+  pg.reconnect();
+  await drain();
   assert.deepEqual(bubbles(pg.root), ["hello", "go on"]);
   late.resolve();
   await drain();
   assert.deepEqual(bubbles(pg.root), ["hello", "go on"], "the older read took nothing away");
+  v.unmount();
+});
+
+test("the stored rows are read and drawn one time at once, with one more after it however often it was asked for (#1520)", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  let held = null;
+  const v = pg.mount((p) => {
+    if (held === null || p["type"] !== "history") return st.answer(p);
+    const was = st.answer(p), mine = deferred();
+    held.push(mine);
+    return mine.promise.then(() => was);
+  });
+  await drain();
+  while (pg.t.fire() > 0) await drain();
+  held = [];
+  for (let i = 0; i < 5; i++) {
+    st.add("user", `[from timer · msg ${i}] go ${i}`, "timer");
+    pg.emit({ source: "lead", type: "send" });
+    while (pg.t.fire() > 0) await drain();
+  }
+  assert.equal(held.length, 1, "one read is out");
+  held[0].resolve();
+  await drain();
+  assert.equal(held.length, 2, "one more after it");
+  held[1].resolve();
+  await drain();
+  while (pg.t.fire() > 0) await drain();
+  assert.equal(held.length, 2);
+  assert.deepEqual(bubbles(pg.root), ["hello", "go 0", "go 1", "go 2", "go 3", "go 4"]);
   v.unmount();
 });
 
@@ -1817,7 +1857,7 @@ test("a retry says what it repeats and its count, until the next attempt writes"
     say("streaming");
     say("retrying", { attempt: 1, of: 2, error: "line 1", kind: "call" });
     assert.equal(row.textContent, "malformed, retry 1 of 2", client_id);
-    assert.equal(badge.dataset["state"], "working");
+    assert.deepEqual([badge.dataset["state"], badge.hidden, badge.textContent], ["working", false, ""], "at work: the border of its picture (#1523)");
     say("streaming");
     assert.equal(row.textContent, "writing…");
     say("retrying", { attempt: 2, of: 5, error: "the link broke" });
@@ -1825,6 +1865,7 @@ test("a retry says what it repeats and its count, until the next attempt writes"
     say("done", { reason: "ok" });
     while (pg.t.fire() > 0) await drain();
     assert.equal(row.hidden, true);
+    assert.deepEqual([badge.dataset["state"], badge.hidden], ["done", true], "done: no sign (#1523)");
   }
   v.unmount();
 });
@@ -1940,7 +1981,7 @@ test("messages sent while an answer is written stand below it as ghosts, in orde
   c.part("p2", "a time");
   assert.deepEqual(bubbles(c.pg.root), ["tell me a story", "once upon", "a time", "shorter please", "and in French"]);
   // the answer ends and is stored; the next call reads both
-  c.st.rows.splice(1, 0, { id: 9, role: "assistant", head: "once upon a time", kind: "msg", attributes: { ts: 103 } });
+  c.st.rows.splice(1, 0, { id: 9, parent: 1, role: "assistant", head: "once upon a time", kind: "assistant", attributes: { ts: 103 } });
   c.pass("done", 100, { reason: "ok" });
   c.pass("thinking", 104);
   assert.deepEqual(c.ghosts(), [], "read: no ghost any more");
@@ -2532,7 +2573,7 @@ test("my message comes up from the field once: other changes leave it, it stays 
   const st = store();
   st.add("user", "hello");
   let held = null;
-  const v = pg.mount((p) => (p["type"] === "send" ? { accepted: true, re: 2 } : held !== null && p["type"] === "history" && !(p["after"] > 0) ? held.promise.then(() => st.answer(p)) : st.answer(p)));
+  const v = pg.mount((p) => (p["type"] === "send" ? { accepted: true, re: 2 } : held !== null && p["type"] === "rows" ? held.promise.then(() => st.answer(p)) : st.answer(p)));
   await drain();
   pg.root.getElementById("text").value = "do it";
   pg.root.getElementById("send").onclick();
@@ -2549,6 +2590,7 @@ test("my message comes up from the field once: other changes leave it, it stays 
   assert.equal(puts, 0, "the queued message was not put in again");
   await drain();
   st.add("user", "[from web_ws] do it", "web_ws"); // as the page's own agent sends it
+  st.rows[1].bytes = 200; // its whole text is read too
   held = deferred();
   while (pg.t.fire() > 0) await drain();
   // its row is read, the drawing still waits for the rest: a state change meanwhile takes nothing away
@@ -2588,9 +2630,11 @@ test("my message stays on the screen while a drawing that began before its row w
   assert.equal(held.length, 1, "a drawing is out");
   st.add("user", "[from web_ws] do it", "web_ws");
   while (pg.t.fire() > 0) await drain();
-  assert.ok(held.length > 1, "the row is read, and a newer drawing is out");
+  assert.equal(held.length, 1, "the next one waits for its end (#1520)");
   held[0].resolve();
-  await drain();
+  held[0] = null;
+  // (its rows are put on the page before the next read is answered)
+  for (let i = 0; i < 20 && held.length < 2; i++) await Promise.resolve();
   assert.equal(shown(), "do it", "the older drawing does not hold it: it stays where it was");
   held.slice(1).forEach((h) => h.resolve());
   held = null;
@@ -2686,10 +2730,13 @@ test("a reply that lands is marked once, on the group's line while it is closed 
   await read();
   assert.deepEqual(marks(), [], "marked once");
   st.rows[2].head += ", all of it";
-  await read();
+  // (a stored row does not change: another store is read after a reconnect)
+  pg.reconnect();
+  await drain();
+  assert.deepEqual(marks(), [], "a reply that was there and says more is no new one");
+  openBox(box);
   assert.ok(box.textContent.includes("all of it"));
   assert.deepEqual(marks(), [], "a reply that was there and says more is no new one");
-  box.open = true;
   st.add("user", '[reply to 10 · files list · ↑2 · 2 of 2 in batch 2]\n{"error":"no such folder","reason":"not_found"}', "lead");
   await read();
   assert.deepEqual(box.querySelectorAll("pre").map((n) => n.classList.contains("bad")), [false, false, false, true], "the failed reply alone has the colours of a failure (#1452)");
@@ -2727,4 +2774,439 @@ test("arrivals: what stands under the rows is no end of them; an answered questi
   assert.deepEqual(at([a, { kind: "tools" }], [a], [live]), [undefined, ""], "an answer of calls alone was on the screen as it was written");
   assert.deepEqual(at([a, open], [a]), [undefined, "m-ask"]);
   assert.deepEqual(at([a, n], [a], [], [], [n]), [undefined, undefined], "a row drawn again");
+});
+
+test("the view glides to its new end frame by frame, counted as following all the way; the reader's wheel takes it there at once; less motion asked for: it jumps", async () => {
+  const frames = [], real = Date.now;
+  let ahead = 0;
+  Date.now = () => real() + ahead;
+  globalThis.requestAnimationFrame = (fn) => frames.push(fn);
+  globalThis.cancelAnimationFrame = () => {};
+  let calm = false;
+  globalThis.matchMedia = () => ({ get matches() { return calm; } });
+  try {
+    const pg = page(), st = store();
+    st.add("user", "hello");
+    const v = pg.mount(st.answer);
+    await drain();
+    const dialog = pg.root.getElementById("dialog"), model = pg.kept.get("lead");
+    const frame = (ms) => frames.shift()?.((now += ms));
+    dialog.clientHeight = 400;
+    dialog.scrollHeight = 2000;
+    pg.mutate();
+    assert.equal(dialog.scrollTop, 2000, "the first fill stands at its end at once (a browser clamps it)");
+    assert.equal(frames.length, 0);
+    ahead += 5000;
+    dialog.scrollTop = 1600;
+    dialog.fire("scroll");
+    // a message of 100 px came
+    dialog.scrollHeight = 2100;
+    pg.mutate();
+    assert.equal(dialog.scrollTop, 1600, "it has not jumped");
+    let now = performance.now();
+    const seen = [];
+    for (let i = 0; i < 200 && frames.length > 0; i++) {
+      frame(16);
+      seen.push(dialog.scrollTop);
+      dialog.fire("scroll");
+      assert.equal(model.following, true);
+    }
+    assert.ok(seen.length > 5 && seen[0] > 1600 && seen[0] < 1700 && seen.every((y, i) => i === 0 || y >= seen[i - 1]), seen.join(" "));
+    assert.equal(seen.at(-1), 1700);
+    assert.equal(frames.length, 0, "at its place nothing runs");
+    // the next one: the reader turns the wheel on the way
+    dialog.scrollHeight = 2300;
+    pg.mutate();
+    now = performance.now();
+    frame(16);
+    dialog.fire("wheel");
+    assert.equal(dialog.scrollTop, 2300);
+    dialog.scrollTop = 1850;
+    dialog.fire("scroll");
+    assert.equal(model.following, false, "scrolled up from the end: the reader's");
+    frame(16);
+    assert.deepEqual([dialog.scrollTop, frames.length], [1850, 0], "and no glide goes on");
+    // a message that comes between the turn of the wheel and the move it makes does not swallow that move
+    ahead += 5000;
+    dialog.scrollTop = 1900;
+    dialog.fire("wheel");
+    dialog.fire("scroll");
+    assert.equal(model.following, true, "back at the end");
+    dialog.fire("wheel");
+    dialog.scrollHeight = 2320;
+    pg.mutate();
+    dialog.scrollTop = 1890;
+    dialog.fire("scroll");
+    assert.deepEqual([model.following, frames.length], [false, 0]);
+    dialog.scrollHeight = 2300;
+    dialog.scrollTop = 1850;
+    ahead += 5000;
+    (pg.root.getElementById("down").onclick)();
+    assert.ok(frames.length === 1 && model.following);
+    for (let i = 0; i < 200 && frames.length > 0; i++) frame(16);
+    assert.equal(dialog.scrollTop, 1900);
+    calm = true;
+    dialog.scrollHeight = 2400;
+    pg.mutate();
+    assert.deepEqual([dialog.scrollTop, frames.length], [2400, 0]);
+    v.unmount();
+  } finally {
+    Date.now = real;
+    for (const k of ["requestAnimationFrame", "cancelAnimationFrame", "matchMedia"]) delete globalThis[k];
+  }
+});
+
+// ─── the work of a drawing (#1520) ─────────────────────────────────────────
+
+/** A store that answers as the chat does: digests of the newest rows (`history`), whole rows (`rows`), both in pages. */
+function longStore() {
+  const rows = [];
+  const add = (role, content, more = {}) => rows.push({ id: rows.length + 1, role, content, attributes: { ts: 1000 + rows.length, ...more } });
+  const digest = (r) => ({
+    id: r.id,
+    role: r.role,
+    kind: r.kind ?? r.role,
+    head: Array.from(r.content).slice(0, 120).join("").replace(/\n/g, " "),
+    bytes: Array.from(r.content).length,
+    attributes: r.attributes,
+  });
+  const answer = (p) => {
+    if (p["type"] === "history") {
+      const limit = p["limit"] ?? 200;
+      if (typeof p["after"] === "number") return { rows: rows.filter((r) => r.id > p["after"]).slice(0, limit).map(digest), next: null, total: rows.length };
+      const upTo = rows.filter((r) => p["before"] === undefined || r.id < p["before"]);
+      const page = upTo.slice(-limit);
+      return { rows: page.map(digest), next: page.length < upTo.length ? page[0].id : null, total: rows.length };
+    }
+    if (p["type"] === "rows") {
+      const from = rows.filter((r) => r.id > (p["after"] ?? 0)), page = from.slice(0, p["limit"] ?? 200);
+      return { rows: page.map((r) => ({ ...r })), next: page.length < from.length ? page.at(-1).id : null };
+    }
+    if (p["type"] === "status") return { current: null };
+    if (p["type"] === "inquiries") return { inquiries: [] };
+    return {};
+  };
+  return { rows, add, answer };
+}
+
+/** What `run` costs: regular expressions run, characters parsed and written as JSON, nodes made. */
+async function counted(run) {
+  const { parse, stringify } = JSON, exec = RegExp.prototype.exec, { createElement, createTextNode } = document;
+  const n = { expressions: 0, json: 0, nodes: 0 };
+  JSON.parse = (s, ...a) => ((n.json += String(s).length), parse(s, ...a));
+  JSON.stringify = (v, ...a) => {
+    const s = stringify(v, ...a);
+    n.json += s === undefined ? 0 : s.length;
+    return s;
+  };
+  RegExp.prototype.exec = function (s) {
+    n.expressions++;
+    return exec.call(this, s);
+  };
+  document.createElement = (t) => (n.nodes++, createElement(t));
+  document.createTextNode = (t) => (n.nodes++, createTextNode(t));
+  try {
+    await run();
+  } finally {
+    Object.assign(JSON, { parse, stringify });
+    RegExp.prototype.exec = exec;
+    Object.assign(document, { createElement, createTextNode });
+  }
+  return n;
+}
+
+const sendCall = (target, type, more = {}) => JSON.stringify({ name: "send", arguments: { routing: { target_id: target }, type, ...more } });
+
+/** A chat of 300 long rows: a message, an answer, a call and its reply, again and again. */
+function longChat() {
+  const st = longStore();
+  const words = "these are many words of it ".repeat(70);
+  for (let i = 0; i < 75; i++) {
+    st.add("user", `do ${i}: ${words}`, { source: "web" });
+    st.add("assistant", `done **${i}**: ${words}`);
+    st.add("assistant", sendCall("files", "write", { path: `a${i}.txt`, content: words }));
+    st.add("user", `[reply to ${4 * i + 3} · files write · ↑${4 * i + 3}]\n{"ok":true,"said":"${words}"}`, { source: "lead" });
+  }
+  return st;
+}
+
+/** Lets all that is asked for be read and drawn. */
+const settled = async (pg) => {
+  await drain();
+  while (pg.t.fire() > 0) await drain();
+};
+
+test("a chat of 300 long rows reads and shapes only what is new when calls and their replies come (#1520)", async () => {
+  const pg = page(), st = longChat();
+  let rows = 0;
+  const v = pg.mount((p) => {
+    const r = st.answer(p);
+    if (Array.isArray(r.rows)) rows += r.rows.length;
+    return r;
+  });
+  await settled(pg);
+  const dialog = pg.root.getElementById("dialog");
+  assert.equal(dialog.querySelectorAll("details.tools").length, 75);
+  const from = pg.calls.length;
+  rows = 0;
+  const cost = await counted(async () => {
+    for (let i = 0; i < 10; i++) {
+      st.add("assistant", sendCall("files", "read", { path: `b${i}.txt` }));
+      pg.emit({ source: "lead", type: "send" });
+      await settled(pg);
+      st.add("user", `[reply to ${st.rows.length} · files read · ↑${st.rows.length}]\n{"content":"${"text ".repeat(100)}"}`, { source: "lead" });
+      pg.emit({ source: "lead", type: "send" });
+      await settled(pg);
+    }
+  });
+  const sent = pg.calls.slice(from).filter((c) => c["type"] === "history" || c["type"] === "rows");
+  const said = JSON.stringify({ ...cost, calls: sent.length, rows });
+  // the last group: the ten calls with their answers
+  const last = dialog.querySelectorAll("details.tools").at(-1);
+  openBox(last);
+  assert.equal(last.querySelectorAll(".call").length, 11, said);
+  assert.equal(last.querySelectorAll(".run").length, 0);
+  // twenty looks for new rows, each one small read, and the whole texts of the new rows that are long
+  assert.ok(sent.every((c) => typeof c["after"] === "number"), `only what is new is asked for: ${said}`);
+  assert.ok(sent.length <= 40, said);
+  assert.ok(rows <= 40, said);
+  assert.ok(cost.json < 100_000, said);
+  // (each drawing looks at the first words of its rows, 300 of them, a few times)
+  assert.ok(cost.expressions < 30_000, said);
+  v.unmount();
+});
+
+test("rows that come one by one are drawn as all of them read at once are (#1520)", async () => {
+  let seed = 11;
+  const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const long = "and so on ".repeat(30);
+  const kinds = [
+    (st) => st.add("user", `do it ${rnd(9) > 4 ? long : ""}`, { source: "web" }),
+    (st) => st.add("user", "[from planner · msg 4] the plan", { source: "planner" }),
+    (st) => st.add("assistant", `so **${st.rows.length}** ${rnd(9) > 4 ? long : ""}`),
+    (st) => st.add("assistant", `first this\n${sendCall("files", "read", { path: long })}`),
+    (st) => st.add("assistant", [sendCall("files", "read"), sendCall("shell", "run", { cmd: "ls" })].slice(rnd(2)).join("\n")),
+    (st) => st.add("user", `[reply to ${Math.max(1, st.rows.length - rnd(3))} · files read · ↑${Math.max(1, st.rows.length - rnd(3))}]\n${rnd(2) ? long : '{"error":"gone"}'}`, { source: "lead" }),
+    (st) => st.add("user", `[reply to ${st.rows.length} · shell run · ↑${st.rows.length}]\n{"job_id":${st.rows.length}}`, { source: "lead" }),
+    (st) => st.add("user", "[exec job 3 ended] exit 0", { source: "lead" }),
+    (st) => (st.add("user", "a late one", { source: "lead" }), (st.rows.at(-1).kind = "late")),
+    (st) => (st.add("user", "look again", { source: "lead" }), (st.rows.at(-1).kind = "notice")),
+    (st) => (st.add("assistant", sendCall("files", "list")), (st.rows.at(-1).kind = "attempt")),
+    (st) => (st.add("assistant", "thought of it"), (st.rows.at(-1).thinking = long)),
+    (st) => (st.add(null, "panel"), (st.rows.at(-1).kind = rnd(2) ? "embed" : "unembed")),
+    (st) => (st.add("user", "cleared"), (st.rows.at(-1).kind = "clear")),
+  ];
+  const see = (n) => (n instanceof Text_ ? n.data : { tag: n.tagName, cls: n.className.split(" ").filter((c) => !/^m-/.test(c)).join(" "), in: n.children.map(see) });
+  const all = (pg) => {
+    const dialog = pg.root.getElementById("dialog");
+    dialog.querySelectorAll("details").forEach(openBox);
+    return dialog.children.map(see);
+  };
+  for (let chat = 0; chat < 25; chat++) {
+    const st = longStore(), pg = page();
+    // an answer names the row its request ended with; the chat's rows stand in its order
+    const read = (p) => {
+      const r = st.answer(p);
+      if (p["type"] === "history") r.rows = chatState.sentOrder(r.rows).map((x) => (st.rows[x.id - 1].thinking ? { ...x, has_thinking: true } : x));
+      return r;
+    };
+    const v = pg.mount(read);
+    await settled(pg);
+    for (let i = 0; i < 30; i++) {
+      for (let n = rnd(3); n >= 0; n--) {
+        kinds[rnd(kinds.length)](st);
+        const r = st.rows.at(-1);
+        if (r.role === "assistant" && r.id > 1) r.parent = Math.max(1, r.id - 1 - rnd(3));
+      }
+      pg.emit({ source: "lead", type: "send" });
+      await settled(pg);
+    }
+    const grown = all(pg);
+    v.unmount();
+    const other = page(), w = other.mount(read);
+    await settled(other);
+    assert.deepEqual(grown, all(other), JSON.stringify(st.rows.map((r) => [r.id, r.role, r.kind, r.parent, r.content.slice(0, 40)])));
+    w.unmount();
+  }
+});
+
+test("the held rows are read again after a fold, a clear, a count that is another, and a reconnect, and what is drawn is right (#1520)", async () => {
+  const pg = page(), st = longStore();
+  st.add("user", "one", { source: "web" });
+  st.add("assistant", "two");
+  const v = pg.mount(st.answer);
+  await settled(pg);
+  const look = async () => {
+    const from = pg.calls.length;
+    pg.emit({ source: "lead", type: "send" });
+    await settled(pg);
+    return pg.calls.slice(from).filter((c) => c["type"] === "history").map((c) => (c["after"] === undefined ? "all" : "new"));
+  };
+  assert.deepEqual(await look(), ["new"], "nothing came: one small read");
+  st.add("user", "three", { source: "web" });
+  assert.deepEqual(await look(), ["new"]);
+  assert.deepEqual(bubbles(pg.root), ["one", "two", "three"]);
+  for (const kind of ["fold", "clear"]) {
+    st.add("user", kind);
+    st.rows.at(-1).kind = kind;
+    assert.ok((await look()).includes("all"), kind);
+    assert.deepEqual(await look(), ["new"], `${kind}: read once`);
+  }
+  // another store under the same chat: fewer rows, other texts
+  st.rows.splice(0, st.rows.length);
+  st.add("user", "other", { source: "web" });
+  assert.ok((await look()).includes("all"));
+  assert.deepEqual(bubbles(pg.root), ["other"]);
+  // one with as many rows, seen after the socket came back
+  st.rows[0].content = "another";
+  pg.reconnect();
+  await settled(pg);
+  assert.deepEqual(bubbles(pg.root), ["another"]);
+  v.unmount();
+});
+
+test("dropped events read the digests again, not the whole texts; those of another store go (#1520)", async () => {
+  const pg = page(), st = longChat();
+  const v = pg.mount(st.answer);
+  await settled(pg);
+  const back = async () => {
+    const from = pg.calls.length;
+    pg.reconnect();
+    await settled(pg);
+    return pg.calls.slice(from).filter((c) => c["type"] === "rows").length;
+  };
+  assert.equal(await back(), 0, "no stored row changed: none is read whole again");
+  st.rows[297].content = `said otherwise: ${"x".repeat(st.rows[297].content.length - 16)}`;
+  assert.ok((await back()) > 0);
+  assert.ok(dialogText(pg.root).includes("said otherwise"));
+  v.unmount();
+});
+
+test("the texts of a group of calls are made when it is opened, and stay when it is closed (#1520)", async () => {
+  const pg = page(), st = longStore();
+  st.add("assistant", sendCall("files", "read", { path: "a.txt" }));
+  st.add("user", '[reply to 1 · files read · ↑1]\n{"error":"no such file"}', { source: "lead" });
+  const v = pg.mount(st.answer);
+  await settled(pg);
+  const box = pg.root.getElementById("dialog").querySelector("details.tools"), sum = box.querySelector("summary");
+  assert.equal(box.querySelectorAll("pre").length, 0);
+  assert.equal(box.querySelector(".ct").textContent, "files read");
+  // by a press: they are there before it opens
+  sum.onclick();
+  const texts = box.querySelectorAll("pre");
+  assert.ok(texts.some((p) => p.textContent.includes("no such file") && p.classList.contains("bad")));
+  openBox(box);
+  box.open = false;
+  box.fire("toggle");
+  openBox(box);
+  assert.deepEqual(box.querySelectorAll("pre"), texts, "the same nodes, once");
+  v.unmount();
+});
+
+/** A page whose frames the test draws: `frame()` runs what waits for the next one. */
+function framed() {
+  const pg = page(), due = new Map();
+  let n = 0;
+  globalThis.requestAnimationFrame = (fn) => (due.set(++n, fn), n);
+  globalThis.cancelAnimationFrame = (id) => due.delete(id);
+  const frame = () => {
+    const now = [...due.values()];
+    due.clear();
+    for (const fn of now) fn();
+    return now.length;
+  };
+  const off = () => {
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.cancelAnimationFrame;
+  };
+  const part = (type, more) => pg.emit({ source: "lead", client_id: "timer", type, ...more });
+  return { ...pg, frame, off, part, waiting: () => due.size };
+}
+
+test("an answer of 40,000 characters in pieces is drawn once a frame, and its code is coloured about once (#1520)", async () => {
+  const text = `Here:\n\`\`\`rust\n${Array.from({ length: 1000 }, (_, i) => `    let row_${i} = "v${i}"; // step ${i}`).join("\n")}\n\`\`\`\nDone.`;
+  const draw = async (pieces, perFrame) => {
+    const pg = framed(), st = store();
+    try {
+      const v = pg.mount(st.answer);
+      await settled(pg);
+      let changed = 0;
+      pg.part("part_start", { kind: "text", stream_id: "a" });
+      const bubble = pg.root.getElementById("dialog").querySelectorAll(".msg").at(-1);
+      const cost = await counted(async () => {
+        const size = Math.ceil(text.length / pieces);
+        for (let i = 0; i < pieces; i++) {
+          const before = bubble.textContent;
+          pg.part("part_delta", { stream_id: "a", text: text.slice(i * size, (i + 1) * size) });
+          if (bubble.textContent !== before) changed++;
+          if (i % perFrame === perFrame - 1) pg.frame();
+        }
+        pg.part("part_end", { stream_id: "a", ok: true });
+      });
+      assert.equal(pg.waiting(), 0, "the end is drawn at once");
+      const shown = bubble.textContent;
+      assert.ok(shown.includes('let row_999 = "v999"; // step 999') && shown.includes("Done."));
+      v.unmount();
+      return { ...cost, changed };
+    } finally {
+      pg.off();
+    }
+  };
+  const once = await draw(1, 1), many = await draw(800, 4);
+  const said = JSON.stringify({ characters: text.length, once, many });
+  assert.equal(many.changed, 0, `no piece is drawn outside a frame: ${said}`);
+  assert.ok(many.nodes < 2 * once.nodes, said);
+  assert.ok(many.expressions < 3 * once.expressions, said);
+});
+
+test("a hidden page draws no piece and is whole when it is seen again, and when the part ends; with no frames each piece is drawn (#1520)", async () => {
+  const pg = framed(), st = store();
+  const v = pg.mount(st.answer);
+  await settled(pg);
+  pg.part("part_start", { kind: "text", stream_id: "a" });
+  for (const text of ["one ", "two ", "three"]) pg.part("part_delta", { stream_id: "a", text });
+  assert.equal(bubbles(pg.root).at(-1), "");
+  assert.equal(pg.frame(), 1, "one drawing waits, however many pieces came");
+  assert.equal(bubbles(pg.root).at(-1), "one two three");
+  pg.part("part_delta", { stream_id: "a", text: " four" });
+  pg.part("part_end", { stream_id: "a", ok: true });
+  assert.equal(bubbles(pg.root).at(-1), "one two three four", "ended while hidden");
+  assert.equal(pg.frame(), 0);
+  // a view that went draws nothing more
+  pg.part("part_start", { kind: "text", stream_id: "b" });
+  pg.part("part_delta", { stream_id: "b", text: "late" });
+  v.unmount();
+  assert.equal(pg.waiting(), 0);
+  pg.off();
+});
+
+test("a thought being written is put in its box only while that is open, and once it ends (#1520)", async () => {
+  const pg = framed(), st = store();
+  const v = pg.mount(st.answer);
+  await settled(pg);
+  pg.part("part_start", { kind: "thinking", stream_id: "t" });
+  const box = pg.root.getElementById("dialog").querySelector("details.think"), body = box.children[1];
+  let writes = 0;
+  const set = Object.getOwnPropertyDescriptor(El.prototype, "textContent");
+  Object.defineProperty(body, "textContent", { get: () => set.get.call(body), set: (t) => (writes++, set.set.call(body, t)) });
+  const piece = (text) => {
+    pg.part("part_delta", { stream_id: "t", text });
+    pg.frame();
+  };
+  for (let i = 0; i < 50; i++) piece(`${i} `);
+  assert.equal(writes, 0, "closed");
+  box.querySelector("summary").onclick();
+  openBox(box);
+  assert.ok(body.textContent.endsWith("48 49 "), "all of it as it opens");
+  assert.equal(writes, 1);
+  piece("more");
+  assert.ok(body.textContent.endsWith("49 more"));
+  box.open = false;
+  piece(" unseen");
+  assert.equal(writes, 2);
+  pg.part("part_end", { stream_id: "t", ok: true });
+  assert.ok(body.textContent.endsWith("49 more unseen"));
+  assert.equal(writes, 3);
+  v.unmount();
+  pg.off();
 });

@@ -208,38 +208,34 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String
     // Working: thinking while the model has not answered; a second message meanwhile is stored
     // and read by the next pass
     let slow = spawn_send(port, "S_SLOW");
-    r.set(&format!("{tag}: 8b Working: the spinner, the word thinking"), p8.state(A, "active", Some("thinking"), 20.0).await?);
+    r.set(&format!("{tag}: 8b Working: the border of its picture, the word thinking"), p8.state(A, "active", Some("thinking"), 20.0).await?);
     let x = p8.now("thinking", info).await?;
     r.set(
-        &format!("{tag}: 8b2 the spinner is the working colour's ring that spins (no glyph)"),
-        truthy(&x)
-            && x["glyph"] == ""
-            && x["anim"] == "spin"
-            && x["border"].as_str().zip(x["tok"]["info"].as_str()).is_some_and(|(b, a)| b.ends_with(a))
-            && x["ring"].as_str().zip(x["tok"]["cell"].as_str()).is_some_and(|(b, a)| b.starts_with(a)),
+        &format!("{tag}: 8b2 a line stands around the whole picture and a light runs in it, no glyph and no circle beside it (#1523)"),
+        truthy(&x) && x["glyph"] == "" && truthy(&x["around"]) && x["light"] == "ring-round",
     );
     let second = spawn_send(port, "S_AGAIN");
     r.set(&format!("{tag}: 8c Working: a message sent while a pass runs leaves the tile Working (read by the next pass)"), p8.state(A, "active", None, 20.0).await?);
     info.insert("slow".into(), joined(slow).await);
     info.insert("again".into(), joined(second).await);
 
-    // Done: a call that completed keeps the check until the next call
-    r.set(&format!("{tag}: 8d Done: a call that completed, the check on ok"), p8.ends(0, &["active:thinking", "done:done"], 30.0).await?);
+    // Done: a call that completed has no sign on its picture (#1523), and keeps its word until the next call
+    r.set(&format!("{tag}: 8d Done: a call that completed, no sign, the word done"), p8.ends(0, &["active:thinking", "none:done"], 30.0).await?);
     pg.frames(6).await?;
-    let x = p8.now("done", info).await?;
-    r.set(&format!("{tag}: 8d2 kept after the call: the check on ok, the word done"), look(&x, "done", "\u{2713}", "ok", "ok_on", "done"));
+    let kept = !list.badge_shown(A).await? && list.word_of(A).await?.as_deref() == Some("done");
+    r.set(&format!("{tag}: 8d2 kept after the call: no sign on the picture, the word done"), kept);
 
     // Working: writing while the answer streams
     let n = p8.seen().await?.len();
     let write = spawn_send(port, "S_WRITE");
-    r.set(&format!("{tag}: 8e Working: the spinner, the word writing (the answer streams)"), p8.state(A, "active", Some("writing"), 20.0).await?);
+    r.set(&format!("{tag}: 8e Working: the border, the word writing (the answer streams)"), p8.state(A, "active", Some("writing"), 20.0).await?);
     info.insert("write".into(), joined(write).await);
-    p8.ends(n, &["active:writing", "done:done"], 30.0).await?;
+    p8.ends(n, &["active:writing", "none:done"], 30.0).await?;
 
     // Working: retrying after a stream that died; then Failed when the retry dies too
     let n = p8.seen().await?.len();
     let retry = spawn_send(port, "S_RETRY");
-    r.set(&format!("{tag}: 8f Working: the spinner, the word retrying (a dropped stream)"), p8.state(A, "active", Some("retrying"), 20.0).await?);
+    r.set(&format!("{tag}: 8f Working: the border, the word retrying (a dropped stream)"), p8.state(A, "active", Some("retrying"), 20.0).await?);
     // the link retry dies too: the call fails, and nothing re-runs it (#795)
     r.set(&format!("{tag}: 8g Failed: the retry died too, the cross on error"), p8.ends(n, &["active:retrying", "failed:failed"], 45.0).await?);
     info.insert("retry".into(), joined(retry).await);
@@ -263,7 +259,7 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String
     let wait = spawn_send(port, "S_HANDOFF");
     r.set(&format!("{tag}: 8i the chat it handed work to is Working, thinking"), p8.state(B, "active", Some("thinking"), 20.0).await?);
     info.insert("handoff".into(), joined(wait).await);
-    let woke = p8.ends(n, &["done:done", "active:thinking", "done:done"], 30.0).await?;
+    let woke = p8.ends(n, &["none:done", "active:thinking", "none:done"], 30.0).await?;
     r.set(&format!("{tag}: 8i2 A ended its answer (Done), then B's answer woke it: Working, then Done"), woke);
 
     // Asks you: the chat's question to the person; the answer takes the badge away
@@ -292,7 +288,7 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String
     }
     r.set(&format!("{tag}: 8j3 the answer takes the ? away"), pg.until_fn(30.0, || async { Ok(list.badge_kind(A).await?.as_deref() != Some("ask")) }).await?);
     info.insert("ask".into(), joined(ask).await);
-    r.set(&format!("{tag}: 8j4 the answer wakes it: Done"), p8.ends(n, &["ask:asks you", "done:done"], 30.0).await?);
+    r.set(&format!("{tag}: 8j4 the answer wakes it: Done"), p8.ends(n, &["ask:asks you", "none:done"], 30.0).await?);
     info.insert("seen".into(), json!(p8.seen().await?));
     // 8k: a click is given to no row when the one it went down on was drawn anew before it came up
     let target = list.row(B).part("row-main");
@@ -505,6 +501,13 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String,
     r.set(
         &format!("{tag}: 6a the filter narrows the list to the match and the rows above it"),
         pg.until_fn(10.0, || async { Ok(files.row("docs/a.md").present().await? && !files.row("notes.txt").present().await? && files.rows().await?.len() < 12) }).await?,
+    );
+
+    let ring = list.filter_ring().await?;
+    info.insert("filter ring".into(), ring.clone());
+    r.set(
+        &format!("{tag}: 6c the ring around the search box that is typed in is seen whole"),
+        ring["drawn"] == json!(true) && ring["cut"].as_f64().is_some_and(|c| c <= 0.5),
     );
 
     states(rig, pg, r, info, tag).await?;
@@ -960,10 +963,10 @@ mod tests {
 
     #[test]
     fn a_look_wants_every_part_of_the_design() {
-        let x = json!({"kind": "done", "glyph": "\u{2713}", "shown": true, "bg": "rgb(1)", "fg": "rgb(2)", "sub": "done",
+        let x = json!({"kind": "ask", "glyph": "?", "shown": true, "bg": "rgb(1)", "fg": "rgb(2)", "sub": "asks you",
             "ring": "rgb(9) 0px 0px 0px 2px", "face": "none",
-            "tok": {"ok": "rgb(1)", "ok_on": "rgb(2)", "cell": "rgb(9)"}});
-        assert!(look(&x, "done", "\u{2713}", "ok", "ok_on", "done"));
-        assert!(!look(&x, "failed", "\u{2713}", "ok", "ok_on", "done"));
+            "tok": {"warn": "rgb(1)", "warn_on": "rgb(2)", "cell": "rgb(9)"}});
+        assert!(look(&x, "ask", "?", "warn", "warn_on", "asks you"));
+        assert!(!look(&x, "failed", "?", "warn", "warn_on", "asks you"));
     }
 }

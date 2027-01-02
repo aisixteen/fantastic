@@ -36,6 +36,9 @@ pub const STATE: &str = r#"(() => {
   };
 })()"#;
 
+/// The agents whose cells the free canvas draws.
+pub const CELLS: &str = "(opt(() => all(['[data-part=\"frame\"]'])) ?? []).filter((e) => seen(e) === '').map((e) => e.dataset.agent)";
+
 /// Whether the page that was asked to load again (`window.__before` set on the old one) is drawn.
 pub const PAGE_AGAIN: &str =
     "!window.__before && opt(() => one(['[data-part=\"canvas\"]'])) !== null";

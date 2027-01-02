@@ -8,7 +8,10 @@
 //!   kernel that connected or left is the `kernels` agent's, `kern/kernels`);
 //! - `status_changed {agent, phase}` — a chat's call moved (its own `status` event). The
 //!   agent list keeps each chat's LAST phase — a call's end (`done`, `failed`,
-//!   `awaiting`) and `paused` stay until the next call moves the chat; `idle` drops it;
+//!   `awaiting`) and `paused` stay until the next call moves the chat; `idle` drops it.
+//!   An exec agent's job that started (`running`) or ended (`done`) is told the same way and
+//!   not kept: the view reads the agent's jobs then, and needs no watch on it, which would
+//!   bring all that its jobs print (#1522);
 //! - `line_summary_changed {agent, text, ts}` — a chat wrote a new one-line summary of what
 //!   it does now (its own `line_summary_changed {text, ts}`, #709). The agent list keeps each
 //!   chat's latest line;
@@ -77,6 +80,10 @@ pub enum Change {
         /// Whether the chat says that a reply to one of its calls is still to come.
         waits: Option<bool>,
     },
+    Job {
+        agent: String,
+        phase: &'static str,
+    },
     Line {
         agent: String,
         text: String,
@@ -101,7 +108,8 @@ const TREE_EMITS: [&str; 1] = ["agent_updated"];
 /// One state-stream event → the change it is to the tree. An `emit` mirrored to a watcher is
 /// published again under the WATCHER's id: each rule names whose event it takes (a chat's own
 /// status is its `source`, so is a chat's question, a folder change is the files
-/// agent's), so a mirror is never taken for a second change.
+/// agent's, a job is told only of an exec agent, [`start`]), so a mirror is never taken for a
+/// second change.
 #[must_use]
 pub fn change_of(ev: &Value, ids: &Named) -> Option<Change> {
     let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
@@ -122,6 +130,14 @@ pub fn change_of(ev: &Value, ids: &Named) -> Option<Change> {
                         waits,
                     })
                 }
+                "job_started" => Some(Change::Job {
+                    agent: at,
+                    phase: "running",
+                }),
+                "job_done" => Some(Change::Job {
+                    agent: at,
+                    phase: "done",
+                }),
                 t if t == LINE_SUMMARY_CHANGED => {
                     let text = s(p, "text")?;
                     let ts = p.get("ts").and_then(Value::as_f64)?;
@@ -184,6 +200,17 @@ pub fn lines(kernel: &Kernel, me: &AgentId) -> Value {
 /// The bundle of an AI chat, or the base of its bundle: the agents whose line, pause, questions and colour the list reads.
 const AI_CHAT: &str = "ai_chat.tools";
 
+/// The bundle of an exec agent, or the base of its bundle: the agents whose jobs the list tells.
+const EXEC: &str = "exec_bridge.tools";
+
+/// Whether agent `id` of `kernel` is of `bundle`, or of one made over it.
+fn is_of(kernel: &Kernel, id: &AgentId, bundle: &str) -> bool {
+    kernel
+        .resolve_target(id.as_str())
+        .and_then(|a| a.handler_module.clone())
+        .is_some_and(|m| kernel.bundles.base_of(&m) == bundle)
+}
+
 /// What an AI chat holds when the agent list starts following it: its current line
 /// `(text, ts)` and whether it is paused.
 #[derive(Debug, Clone, PartialEq)]
@@ -198,12 +225,7 @@ fn chats(kernel: &Kernel) -> Vec<AgentId> {
     kernel
         .agent_ids()
         .into_iter()
-        .filter(|id| {
-            kernel
-                .resolve_target(id.as_str())
-                .and_then(|a| a.handler_module.clone())
-                .is_some_and(|m| kernel.bundles.base_of(&m) == AI_CHAT)
-        })
+        .filter(|id| is_of(kernel, id, AI_CHAT))
         .collect()
 }
 
@@ -345,6 +367,12 @@ pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
                     let phase = shown_phase(mine.get(&agent), phase, waits, out)?;
                     keep_phase(mine, &agent, &phase);
                     drop(all);
+                    json!({"type": STATUS_CHANGED, "agent": agent, "phase": phase})
+                }
+                Change::Job { agent, phase } => {
+                    if !is_of(k, &AgentId::from(agent.as_str()), EXEC) {
+                        return None;
+                    }
                     json!({"type": STATUS_CHANGED, "agent": agent, "phase": phase})
                 }
                 Change::Line { agent, text, ts } => {
@@ -520,6 +548,22 @@ mod tests {
                 change: "removed"
             })
         );
+        for (ty, phase) in [("job_started", "running"), ("job_done", "done")] {
+            assert_eq!(
+                change_of(&emit("box", json!({"type": ty, "job_id": 7})), &ids()),
+                Some(Change::Job {
+                    agent: "box".into(),
+                    phase
+                })
+            );
+        }
+        for ty in ["output", "progress"] {
+            assert_eq!(
+                change_of(&emit("box", json!({"type": ty, "job_id": 7})), &ids()),
+                None,
+                "{ty}: what a job prints is no change"
+            );
+        }
     }
 
     #[test]

@@ -98,18 +98,22 @@ pub fn copy(path: &[Q], all: bool, key: bool) -> String {
 pub const COPIED: &str = "window.__copied ?? null";
 
 /// From now on, note each state the last text of the one chat the page shows takes as it grows: the formulas, tables, code blocks
-/// and list items drawn, and its words. [`GROWN`] reads the notes.
+/// and list items drawn, its words, and which node is the first coloured word of its code (`word`: each node has its number).
+/// [`GROWN`] reads the notes.
 #[must_use]
 pub fn watch() -> String {
     format!(
         r#"(() => {{
-  const d = one({}), seen = window.__grown = [];
+  const d = one({}), seen = window.__grown = [], words = [];
   const had = deep(d, {}).length;
   new MutationObserver(() => {{
     const all = deep(d, {}), md = all.length > had ? all.at(-1).querySelector('.md') : null;
     if (!md) return;
     const n = (s) => md.querySelectorAll(s).length;
     const s = {{math: n('.katex-html'), tables: n('table'), code: n('pre'), items: n('li'), text: md.textContent}};
+    const first = md.querySelector('pre [class^="tk-"]');
+    if (first && !words.includes(first)) words.push(first);
+    if (first) s.word = words.indexOf(first);
     if (seen.at(-1)?.text !== s.text) seen.push(s);
   }}).observe(d, {{childList: true, subtree: true, characterData: true}});
   return true;

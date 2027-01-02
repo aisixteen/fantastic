@@ -60,8 +60,9 @@ export function kindOf(handler) {
   return { icon: "box", word: handler.replace(/\.tools$/, "").replaceAll("_", " ") };
 }
 
-/** The states a badge is drawn for, and its sign (working: a turning ring). */
-const BADGE = { asks: "?", done: "✓", failed: "×", working: "" };
+/** The states a badge is drawn for, and its sign. At work there is none: the border of the picture runs (`ringCss`). An
+ *  agent that is done needs no sign: its picture is at rest. */
+const BADGE = { asks: "?", failed: "×", working: "" };
 
 /** Whether an agent is a chat by its handler alone; a bundle over the chat says so itself (`ctx.page.head({chat})`). */
 const isChat = (handler) => handler === "ai_chat.tools";
@@ -95,8 +96,25 @@ export function sublineOf(handler, said) {
   return isChat(handler) ? "Idle" : kindOf(handler).word;
 }
 
-/** One turn of the ring of an agent at work. */
-const TURN = "900ms";
+/** One round of the light in the border of an agent at work, in ms. */
+const ROUND = 1600;
+
+/** The delay that puts a border drawn at `now` (ms) where every other one is: one clock for the whole page, so one made
+ *  again goes on, and the agent's pictures run as one. */
+export const ringAt = (now) => `-${now % ROUND}ms`;
+
+/** THE BORDER OF AN AGENT AT WORK: `at` (a selector inside the picture's box) is a thin line
+ *  around the picture (`--corner`: the picture's own corners), and a light runs along it. Only that light turns, under a
+ *  mask, so nothing is laid out again; who asked for less motion sees the line whole and still. */
+export const ringCss = (at) => `
+  ${at} { --off: 4px; position: absolute; inset: calc(-1 * var(--off)); display: block; box-sizing: border-box; width: auto; height: auto; padding: 2px; overflow: hidden; pointer-events: none;
+    border-radius: calc(var(--corner, ${tok("radius.card")}) + var(--off)); background: color-mix(in srgb, ${tok("color.status.info")} 24%, transparent); box-shadow: none;
+    mask: linear-gradient(currentColor 0 0) content-box exclude, linear-gradient(currentColor 0 0); }
+  ${at}::before { content: ""; position: absolute; inset: -25%; background: conic-gradient(transparent 45%, ${tok("color.status.info")} 92%, ${tok("color.accent.base")} 98%, transparent);
+    animation: ring-round ${ROUND}ms linear infinite; animation-delay: var(--sd, 0ms); }
+  @keyframes ring-round { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) { ${at} { background: ${tok("color.status.info")}; } ${at}::before { display: none; } }
+`;
 
 /** `html` drawn into `el`, again only when `key` changed: a face made again would start its badge again. */
 export const put = (el, key, html) => {
@@ -120,10 +138,6 @@ export const FACE_CSS = `
   .bdg { position: absolute; right: -5px; bottom: -4px; box-sizing: border-box; width: 17px; height: 17px; display: grid; place-items: center; border-radius: 50%;
     font: 750 11px/1 ${tok("font.family.sans")}; font-style: normal; box-shadow: 0 0 0 2.5px ${tok("color.surface.cell-lit")}; }
   .bdg.asks { background: ${tok("color.status.warn")}; color: ${tok("color.status.warn-on")}; }
-  .bdg.done { background: ${tok("color.status.ok")}; color: ${tok("color.status.ok-on")}; }
   .bdg.failed { background: ${tok("color.status.error")}; color: ${tok("color.accent.on")}; }
-  .bdg.working { background: ${tok("color.surface.cell-lit")}; }
-  .bdg.working::before { content: ""; box-sizing: border-box; width: 13px; height: 13px; border-radius: 50%; border: 2px solid ${tok("color.status.info")}; border-top-color: transparent;
-    animation: face-turn ${TURN} linear infinite; }
-  @keyframes face-turn { to { transform: rotate(1turn); } }
+  ${ringCss(".bdg.working")}
 `;

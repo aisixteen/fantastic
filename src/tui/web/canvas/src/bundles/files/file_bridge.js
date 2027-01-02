@@ -1,4 +1,5 @@
 import { norm, parentOf, wire } from "./paths.js";
+import { PIECE, transfers } from "./transfers.js";
 import { WatchLedger } from "./watch_ledger.js";
 
 // THE FILE TREE'S AND THE PREVIEWER'S CLIENT of a file agent (`file_bridge.tools`):
@@ -34,76 +35,89 @@ const noAgent = (r) => r["reason"] === "unknown_agent";
 /** A refusal's one line for the screen. */
 export const said = (r) => `${r.error}${typeof r["hint"] === "string" ? ` — ${r["hint"]}` : ""}`;
 
+/** The lines of one `read` of a text: at most, and the first time for a text not known to fit in one piece. */
 const PAGE_LINES = 2000;
+const FIRST_LINES = 200;
 const TRIES = 3;
 const CHANGING = (path) => ({ error: `${path} kept changing while it was read`, reason: "changing", hint: "read it again once the writer is done" });
-/** The bytes of one `read_stream` call. */
-const CHUNK = 1 << 20;
+const OVERTAKEN = (path) => ({ ok: false, refusal: { error: `the read of ${path} was given up`, reason: "overtaken" } });
+const always = () => true;
 
-/** The whole text file, paged. The `version` must be one on every page: a file that
- *  changes mid-read is read again, up to `TRIES` times, then said so. */
-export async function readAll(b, path) {
-  for (let attempt = 0; attempt < TRIES; attempt++) {
-    const lines = [];
-    let version = null;
-    let changed = false;
-    let newline = false;
-    for (let offset = 0; ; ) {
-      const r = (await b.call({ type: "read", path: wire(path), offset, limit: PAGE_LINES }));
-      if (isRefusal(r)) return { ok: false, refusal: r };
-      const v = String(r["version"] ?? "");
-      if (version !== null && v !== version) {
-        changed = true;
-        break;
-      }
-      version = v;
-      newline = r["newline"] === true;
-      const page = Array.isArray(r["lines"]) ? (r["lines"]) : [];
-      for (const l of page) lines.push(String(l.text ?? ""));
-      if (r["eof"] === true || page.length === 0) break;
-      offset += page.length;
-    }
-    if (changed) continue;
-    return { ok: true, text: lines.join("\n") + (newline && lines.length > 0 ? "\n" : ""), version: version ?? "" };
-  }
-  return { ok: false, refusal: CHANGING(path) };
-}
+const linesOf = (r) => (Array.isArray(r["lines"]) ? r["lines"].map((l) => String(l.text ?? "")) : []);
 
-/** The chunks of a file asked for at once. */
-const AT_ONCE = 4;
-
-/** The whole file's bytes (`read_stream`): the first chunk says the size, the rest are asked for together,
- *  `AT_ONCE` at a time. A file over `max` bytes is refused with its `size` before a second chunk is asked for. */
-export async function readBytes(b, path, max) {
-  const read = async (offset) => {
-    const r = await b.call({ type: "read_stream", path: wire(path), offset, length: CHUNK });
-    if (!isRefusal(r) && !(r["bytes"] instanceof Uint8Array)) return { error: `read_stream ${path}: the chunk is not bytes`, reason: "bad_reply" };
+/** The whole text file, paged: the first page says how many lines there are, the rest are asked for together, each about
+ *  a piece long, as the page's queue has room (`transfers.js`). `size` is the file's bytes, when known. The `version` must
+ *  be one on every page: a file that changes mid-read is read again, up to `TRIES` times, then said so. Once `still()` is
+ *  false no further page is asked for, and a read not complete by then is refused as `overtaken`. */
+export function readAll(b, path, { size = Infinity, still = always } = {}) {
+  let refusal = null, version = null, changed = false;
+  const page = (offset, limit) => async () => {
+    const r = await b.call({ type: "read", path: wire(path), offset, limit });
+    if (isRefusal(r)) refusal ??= r;
+    else if ((version ??= String(r["version"] ?? "")) !== String(r["version"] ?? "")) changed = true;
     return r;
   };
-  for (let attempt = 0; attempt < TRIES; attempt++) {
-    const first = await read(0);
-    if (isRefusal(first)) return { ok: false, refusal: first };
-    const size = Number(first["size"]), step = first["bytes"].length;
-    if (size > max) return { ok: false, refusal: { error: `${path} is ${size} bytes; the previewer reads at most ${max}`, reason: "too_large", size } };
-    const chunks = [first["bytes"]], rest = [];
-    if (first["eof"] !== true && step > 0) for (let at = step; at < size; at += step) rest.push(at);
-    while (rest.length > 0) {
-      const got = await Promise.all(rest.splice(0, AT_ONCE).map(read));
-      const refusal = got.find(isRefusal);
-      if (refusal !== undefined) return { ok: false, refusal };
-      chunks.push(...got.map((r) => r["bytes"]));
+  return transfers.read(() => refusal === null && !changed && still(), async (get) => {
+    for (let attempt = 0; attempt < TRIES; attempt++) {
+      [version, changed] = [null, false];
+      const [first] = await get([page(0, size <= PIECE ? PAGE_LINES : FIRST_LINES)]);
+      if (refusal !== null) return { ok: false, refusal };
+      if (first === null) return OVERTAKEN(path);
+      const head = linesOf(first), total = Number(first["total"] ?? 0);
+      const rest = [];
+      if (first["eof"] !== true && head.length > 0) {
+        const wide = size < Infinity ? size / total : head.join("\n").length / head.length;
+        const limit = Math.max(1, Math.min(PAGE_LINES, Math.floor(PIECE / wide)));
+        for (let at = head.length; at < total; at += limit) rest.push(page(at, limit));
+      }
+      const pages = await get(rest);
+      if (refusal !== null) return { ok: false, refusal };
+      if (changed && still()) continue;
+      if (changed || pages.includes(null)) return OVERTAKEN(path);
+      const lines = [head, ...pages.map(linesOf)].flat();
+      return { ok: true, text: lines.join("\n") + (first["newline"] === true && lines.length > 0 ? "\n" : ""), version };
     }
-    // a file written meanwhile is another length: it is read again
-    if (chunks.reduce((n, c) => n + c.length, 0) !== size) continue;
-    const bytes = new Uint8Array(size);
-    let at = 0;
-    for (const c of chunks) {
-      bytes.set(c, at);
-      at += c.length;
+    return { ok: false, refusal: CHANGING(path) };
+  });
+}
+
+/** The whole file's bytes (`read_stream`): the first piece says the size, the rest are asked for together, as the page's
+ *  queue has room (`transfers.js`). A file over `max` bytes is refused with its `size` before a second piece is asked for.
+ *  Once `still()` is false, or a piece was refused, no further one is asked for; a read given up is refused as `overtaken`. */
+export function readBytes(b, path, max, { still = always } = {}) {
+  let refusal = null;
+  const piece = (offset) => async () => {
+    const r = await b.call({ type: "read_stream", path: wire(path), offset, length: PIECE });
+    if (isRefusal(r)) refusal ??= r;
+    else if (!(r["bytes"] instanceof Uint8Array)) refusal ??= { error: `read_stream ${path}: the chunk is not bytes`, reason: "bad_reply" };
+    return r;
+  };
+  return transfers.read(() => refusal === null && still(), async (get) => {
+    for (let attempt = 0; attempt < TRIES; attempt++) {
+      const [first] = await get([piece(0)]);
+      if (refusal !== null) return { ok: false, refusal };
+      if (first === null) return OVERTAKEN(path);
+      const size = Number(first["size"]), step = first["bytes"].length;
+      if (size > max) return { ok: false, refusal: { error: `${path} is ${size} bytes; the previewer reads at most ${max}`, reason: "too_large", size } };
+      const rest = [];
+      if (first["eof"] !== true && step > 0) for (let at = step; at < size; at += step) rest.push(piece(at));
+      const got = [first, ...(await get(rest))];
+      if (refusal !== null) return { ok: false, refusal };
+      // bytes carry no version: pieces from before and after a change would be one broken picture
+      if (rest.length > 0 && !still()) return OVERTAKEN(path);
+      const chunks = got.map((r) => r["bytes"]);
+      // a file written meanwhile is another length: it is read again
+      if (chunks.reduce((n, c) => n + c.length, 0) !== size) continue;
+      const bytes = new Uint8Array(size);
+      let at = 0;
+      for (const c of chunks) {
+        bytes.set(c, at);
+        at += c.length;
+      }
+      return { ok: true, bytes };
     }
-    return { ok: true, bytes };
-  }
-  return { ok: false, refusal: CHANGING(path) };
+    return { ok: false, refusal: CHANGING(path) };
+  });
 }
 
 // ─── WATCHES, ref-counted for the whole page ────────────────────────────────

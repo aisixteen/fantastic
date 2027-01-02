@@ -4,6 +4,8 @@
 //! PARTIAL as `405`, then the trailing-slash toggle as `307`, then `404`), and
 //! each handler answers one route.
 
+use crate::alive::Alive;
+use crate::kept;
 use crate::routes::{self, Handler, Resolved, RouteTable};
 use crate::{mimetypes, ws, AppState, FAVICON_PNG};
 use axum::body::Body;
@@ -127,12 +129,27 @@ async fn run(
 ) -> Response {
     match handler {
         Handler::Favicon => {
-            routes::respond(StatusCode::OK, &[], Some("image/png"), FAVICON_PNG.to_vec())
+            static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            let tag = TAG.get_or_init(|| kept::tag_of([FAVICON_PNG]));
+            if kept::has(req.headers(), tag) {
+                return routes::respond(
+                    StatusCode::NOT_MODIFIED,
+                    &kept::headers(tag),
+                    None,
+                    Vec::new(),
+                );
+            }
+            routes::respond(
+                StatusCode::OK,
+                &kept::headers(tag),
+                Some("image/png"),
+                FAVICON_PNG.to_vec(),
+            )
         }
         Handler::FileProxy => {
             let agent_id = caps.first().cloned().unwrap_or_default();
             let path = caps.get(1).cloned().unwrap_or_default();
-            file_proxy(state, agent_id, path).await
+            file_proxy(state, agent_id, path, req.headers()).await
         }
         Handler::RestPost(owner) => {
             let target = caps.first().cloned().unwrap_or_default();
@@ -160,7 +177,16 @@ async fn run(
 /// each chunk AS ITSELF, so `web`'s own lines judge it; anything that does not answer with a chunk is a 404, and only an
 /// `unauthorized` denial carries a body (a missing file must not leak its
 /// absence).
-async fn file_proxy(state: AppState, agent_id: String, path: String) -> Response {
+///
+/// A file of at most [`kept::MAX`] bytes is read whole first and goes out with the tag of its
+/// bytes (#1514): a browser that says it holds that tag gets `304` and no body. The file is
+/// read, and judged, on every request, so a changed one is always sent.
+async fn file_proxy(
+    state: AppState,
+    agent_id: String,
+    path: String,
+    asked: &axum::http::HeaderMap,
+) -> Response {
     let target = AgentId::from(agent_id.as_str());
     if !state.kernel.exists(target.as_str()) {
         return routes::respond(StatusCode::NOT_FOUND, &[], None, Vec::new());
@@ -196,6 +222,39 @@ async fn file_proxy(state: AppState, agent_id: String, path: String) -> Response
     let ct = mimetypes::content_type(&path);
     // A zero size sends NO content-length and the body is chunked.
     let size = meta.get("size").and_then(Value::as_u64).filter(|n| *n != 0);
+    let mut held = std::collections::VecDeque::from([first]);
+    let mut last = meta;
+    let mut whole = false;
+    let mut total = held[0].len() as u64;
+    let mut tag = kept::Tag::default();
+    tag.add(&held[0]);
+    while size.unwrap_or(0) <= kept::MAX && total <= kept::MAX {
+        if last.get("eof").and_then(Value::as_bool) == Some(true) {
+            whole = true;
+            break;
+        }
+        // what breaks the read here breaks the body below, at the same chunk
+        let Some(n) = last.get("next_offset").cloned() else {
+            break;
+        };
+        let (m, Some(chunk)) = read_chunk(&kernel, &web, &target, &path, n).await else {
+            break;
+        };
+        total += chunk.len() as u64;
+        tag.add(&chunk);
+        held.push_back(chunk);
+        last = m;
+    }
+    let tag = whole.then(|| tag.done());
+    if let Some(tag) = tag.as_deref().filter(|t| kept::has(asked, t)) {
+        return routes::respond(
+            StatusCode::NOT_MODIFIED,
+            &kept::headers(tag),
+            None,
+            Vec::new(),
+        );
+    }
+    let extras = tag.as_deref().map(kept::headers);
     let kernel = Arc::clone(&state.kernel);
     // hyper polls the body after this handler returned, outside its scope: each
     // later read runs with the server's identity again
@@ -204,15 +263,24 @@ async fn file_proxy(state: AppState, agent_id: String, path: String) -> Response
     // at `chunk["next_offset"]` — a chunk without one aborts the body
     // mid-stream.
     let stream = futures_util::stream::unfold(
-        (Some(Step::Yield(meta, first)), kernel, target, path, web),
+        (Some(Step::Held(held, last)), kernel, target, path, web),
         move |(step, kernel, target, path, web)| {
             let inherited = inherited.clone();
             async move {
-                match step? {
-                    Step::Yield(m, buf) => Some((
-                        Ok::<fantastic_kernel::Bytes, std::io::Error>(buf),
-                        (Some(Step::Next(m)), kernel, target, path, web),
-                    )),
+                let step = match step? {
+                    Step::Held(mut held, m) => match held.pop_front() {
+                        Some(buf) => {
+                            return Some((
+                                Ok::<fantastic_kernel::Bytes, std::io::Error>(buf),
+                                (Some(Step::Held(held, m)), kernel, target, path, web),
+                            ))
+                        }
+                        None => Step::Next(m),
+                    },
+                    next => next,
+                };
+                match step {
+                    Step::Held(..) => None,
                     Step::Next(m) => {
                         if m.get("eof").and_then(Value::as_bool) == Some(true) {
                             return None;
@@ -235,13 +303,18 @@ async fn file_proxy(state: AppState, agent_id: String, path: String) -> Response
             }
         },
     );
-    routes::respond_stream(&ct, size, Body::from_stream(stream))
+    routes::respond_stream(
+        &ct,
+        size,
+        extras.as_ref().map_or(&[], |e| e.as_slice()),
+        Body::from_stream(stream),
+    )
 }
 
-/// Where the file proxy's generator stands: a chunk to hand over, or the reply
-/// it came in (whose `eof`/`next_offset` decide what follows).
+/// Where the file proxy's generator stands: the chunks read and not handed over yet, with the
+/// reply the last of them came in, or that reply (whose `eof`/`next_offset` decide what follows).
 enum Step {
-    Yield(Value, fantastic_kernel::Bytes),
+    Held(std::collections::VecDeque<fantastic_kernel::Bytes>, Value),
     Next(Value),
 }
 
@@ -741,9 +814,8 @@ async fn ws_upgrade(
         let Ok(upgraded) = on_upgrade.await else {
             return;
         };
-        let Ok(io) =
-            ws_deflate::DeflateStream::negotiated(hyper_util::rt::TokioIo::new(upgraded), params)
-        else {
+        let (io, signs) = Alive::new(hyper_util::rt::TokioIo::new(upgraded));
+        let Ok(io) = ws_deflate::DeflateStream::negotiated(io, params) else {
             return;
         };
         let socket = tokio_tungstenite::WebSocketStream::from_raw_socket(
@@ -752,7 +824,7 @@ async fn ws_upgrade(
             Some(ws_config()),
         )
         .await;
-        ws::ws_loop(state, socket, host, leg).await;
+        ws::ws_loop(state, socket, signs, host, leg).await;
     });
     let mut resp = Response::new(Body::empty());
     *resp.status_mut() = StatusCode::SWITCHING_PROTOCOLS;

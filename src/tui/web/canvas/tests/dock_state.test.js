@@ -2,13 +2,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { leaf, members } from "../src/bundles/canvas/dock.js";
-import { GROUP, bookWith, columnLeaf, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, marksOf, onlyAgent, outSteps, pickTarget, releaseSteps, shownAs, swept } from "../src/bundles/canvas/dock_state.js";
+import { GROUP, bookWith, columnLeaf, columnsOf, columnsRead, dockedOf, dragOver, dropSteps, isGroup, marksOf, onlyAgent, outSteps, pickTarget, releaseSteps, shownAs, swept } from "../src/bundles/canvas/dock_state.js";
 
 // THE DOCK'S PAGE STATE (#1099): which cells a group hides, where a drop lands and what it does.
 
 const cell = (id, o = {}) => ({ id, display_name: id, handler_module: o.handler_module ?? "", has_renderer: true, delete_lock: false, place: { x: 10, y: 20, w: 300, h: 200, hidden: false, min: false, max: false } });
 const cells = (...ids) => new Map(ids.map((id) => [id, id.startsWith("g") ? cell(id, { handler_module: GROUP }) : cell(id)]));
 const tabs = (ids, active = 0) => ({ kind: "tabs", active, items: ids.map(leaf) });
+
+test("a press on a cell that lies over another docks nothing until the pointer moved (#1516)", () => {
+  const dnd = { over: () => "zone", hit: () => ({ id: "under", zone: "right" }) };
+  const at = (clientX, clientY) => ({ clientX, clientY });
+  const still = dragOver(at(50, 50), dnd, "a");
+  assert.deepEqual([still.over(at(50, 50)), still.hit(at(53, 52))], [null, null], "a click");
+  const drag = dragOver(at(50, 50), dnd, "a");
+  assert.equal(drag.over(at(60, 50)), "zone");
+  assert.deepEqual(drag.hit(at(51, 50)), { id: "under", zone: "right" }, "a drag that came back is a drag");
+});
 
 test("a group hides its members' cells; one with a single member left hides none", () => {
   const book = bookWith(new Map(), "g1", tabs(["a", "b"]));

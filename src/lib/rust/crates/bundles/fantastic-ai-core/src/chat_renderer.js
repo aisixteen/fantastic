@@ -1,6 +1,7 @@
 import { ViewModel, batch, computed, effect, signal, untracked } from "@fantastic/client/vm.js";
 import { parseMarkdown, renderMarkdown, selectedSource, unread } from "@fantastic/markdown/markdown.js";
 import { markdownCss } from "@fantastic/markdown/styles.js";
+import { ringAt, ringCss } from "@fantastic/client/face.js";
 import { MOODS, moodOf } from "@fantastic/robot/moods.js";
 import { mountRobot } from "@fantastic/robot/robot.js";
 import { stand } from "@fantastic/robot/stand.js";
@@ -31,13 +32,12 @@ var STYLE = `
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--fc-color-accent-base);outline-offset:2px}
 .head{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:14px var(--pad);border-bottom:1px solid var(--fc-color-line-button)}
-.avatar{position:relative;flex:none;width:44px;height:44px;border-radius:var(--fc-radius-panel);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);display:flex;align-items:center;justify-content:center}
+.avatar{--corner:var(--fc-radius-panel);position:relative;flex:none;width:44px;height:44px;border-radius:var(--fc-radius-panel);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);display:flex;align-items:center;justify-content:center}
 .badge{position:absolute;right:-5px;bottom:-5px;width:18px;height:18px;border-radius:var(--fc-radius-pill);box-shadow:0 0 0 2px var(--fc-color-surface-raised);background:var(--fc-color-text-subtle);color:var(--fc-color-accent-on);font:700 11px/18px var(--fc-font-family-sans);text-align:center}
 .badge[hidden]{display:none}
 .badge[data-state=asks]{background:var(--fc-color-status-warn)}
 .badge[data-state=failed]{background:var(--fc-color-status-error)}
-.badge[data-state=done]{background:var(--fc-color-status-ok)}
-.badge[data-state=working]{background:transparent;border:2px solid var(--fc-color-line-strong);border-top-color:var(--fc-color-accent-base);animation:spin 900ms linear infinite}
+${ringCss(".badge[data-state=working]")}
 .titles{flex:1 1 160px;min-width:0;display:flex;flex-direction:column;gap:3px}
 .titles .line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .head .name{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
@@ -201,7 +201,6 @@ details.report .n{color:var(--fc-color-status-warn)}
 .field .send:hover{background:var(--fc-color-accent-deep-hover)}
 :host([data-host-head]) .dialog{padding-top:4px}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
-@keyframes spin{to{transform:rotate(360deg)}}
 /* MOTION: a class and its keyframes share a name (MOTIONS). An offset downward stays under the dialog's 18px of
    bottom padding: past it the conversation would grow for a moment */
 .m-in{animation:m-in var(--m-mid) var(--fc-easing-standard)}
@@ -235,7 +234,7 @@ details.report .n{color:var(--fc-color-status-warn)}
 .view{--pad:14px}
 .head{flex-wrap:nowrap;gap:12px;padding:10px 12px 10px 16px}
 .avatar{width:38px;height:38px}
-.badge{width:16px;height:16px;line-height:16px;right:-4px;bottom:-4px}
+.badge:not([data-state=working]){width:16px;height:16px;line-height:16px;right:-4px;bottom:-4px}
 .titles{flex:1 1 0;gap:0}
 .titles .line{flex-direction:column;align-items:flex-start;gap:0}
 .head .name{font-size:16px;line-height:1.3;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -380,8 +379,9 @@ export function callSpans(text) {
   var masked = codeMasked(fill);
   return spans.filter(function (sp) { return sp.whole ? masked[sp.start] === "x" : masked[sp.start] === "{"; });
 }
-export function words(t) {
-  var spans = callSpans(t), u = t;
+export function words(t, spans) {
+  var u = t;
+  spans = spans || callSpans(t);
   for (var i = spans.length - 1; i >= 0; i--) u = u.slice(0, spans[i].start) + u.slice(spans[i].end);
   return u.replace(THINK, "").trim();
 }
@@ -443,12 +443,13 @@ function lateText(text) {
 // (`textsOf`), else its head.
 var EXEC_ENDED = /^\[exec job (\d+) ended\]/m;
 var TARGET_VERB = /^(\S+) (\S+)$/;
-export function runsOf(rows, texts, own) {
+// `said`: what the rows' texts were read as before (`readRow`).
+export function runsOf(rows, texts, own, said) {
   var out = [];
   rows.forEach(function (r) {
-    if (r.role !== "user" || r.kind === "notice" || writerOf(r, own) !== own) return;
-    var text = bodyOf(r, texts), t = toolOf("user", text, true);
-    if (t && t.replies) {
+    if (!runsIn(r, own)) return;
+    var text = bodyOf(r, texts), t = readRow(r, text, own, said);
+    if (t.replies) {
       t.replies.forEach(function (rp) {
         var tv = TARGET_VERB.exec(rp.label);
         if (tv) out.push({ reply: { target: tv[1], verb: tv[2], text: rp.text.replace(REPLY_HEAD, "").trim() } });
@@ -460,9 +461,11 @@ export function runsOf(rows, texts, own) {
   });
   return out;
 }
+// a row that may say what the chat's own calls run: one it wrote, and no notice
+export function runsIn(r, own) { return r.role === "user" && r.kind !== "notice" && writerOf(r, own) === own; }
 // a row the chat wrote whose head is cut short: what it runs may be past the head (`runsOf`)
 export function ownCut(r, own) {
-  return r.role === "user" && r.kind !== "notice" && writerOf(r, own) === own && typeof r.bytes === "number" && r.bytes > CUT;
+  return runsIn(r, own) && typeof r.bytes === "number" && r.bytes > CUT;
 }
 export function monitorOf(text, writer, own) {
   var f = parseFrom(text, writer, own);
@@ -485,9 +488,9 @@ function objectOf(v) {
 }
 // the calls a text makes: one entry each (a cut-off call head still counts one); `waits`: its reply
 // comes to the chat (`own`), so a `send` that hands it to nobody else, never `keep` and the like
-export function callsOf(text, own) {
+export function callsOf(text, own, spans) {
   var calls = [];
-  callSpans(text).forEach(function (sp) {
+  (spans || callSpans(text)).forEach(function (sp) {
     var targets = [""], verb = "", name = "", waits = false;
     if (sp.whole) {
       try {
@@ -512,8 +515,8 @@ export function callsOf(text, own) {
 // wrote: one or several `[reply to …]`; `own`: the chat wrote it, a person's typed one is plain text;
 // `me`: the chat's id)
 export function toolOf(role, text, own, me) {
-  if (role === "assistant" && words(text) === "") {
-    var calls = callsOf(text, me);
+  if (role === "assistant") {
+    var spans = callSpans(text), calls = words(text, spans) === "" ? callsOf(text, me, spans) : [];
     if (calls.length > 0) return { calls: calls };
   }
   if (role === "user" && own && REPLY_HEAD.test(text)) return { replies: repliesIn(text) };
@@ -630,10 +633,54 @@ export function bodyOf(m, texts) {
   var full = texts && typeof m.id === "number" ? texts.get(m.id) : undefined;
   return typeof m.bytes === "number" && m.bytes > CUT && typeof full === "string" ? full : head;
 }
+// WHAT A STORED ROW SAYS (#1520), read from its text `text` (`bodyOf`), for the chat `own`: `calls` or `replies`, of a row
+// that is only that; `told`, the replies told in another row of the chat's own; `shows`, what is drawn for it, and
+// `written`, the calls that stand after its words. A row never changes: `said` (by row id) holds what was read from
+// each, and it is read again only when more of its text is there
+function readRow(m, text, own, said) {
+  var had = said && typeof m.id === "number" ? said.get(m.id) : undefined;
+  if (had !== undefined && had.text === text) return had;
+  var r = rowRead(String(m.role || ""), m.kind || "", text, writerOf(m, own), own);
+  r.text = text;
+  if (said && typeof m.id === "number") said.set(m.id, r);
+  return r;
+}
+function rowRead(role, kind, text, writer, own) {
+  var r = { calls: null, replies: null, told: [], shows: null, written: [] };
+  if (role !== "user") {
+    // (any other role is drawn as the agent's words)
+    var spans = callSpans(text), w = words(text, spans), calls = kind === "notice" ? [] : callsOf(text, own, spans);
+    if (role === "assistant" && w === "" && calls.length > 0) r.calls = calls;
+    else if (w !== "") {
+      r.shows = { kind: "msg", role: "assistant", sender: "", text: w };
+      r.written = calls.filter(function (c) { return c.target !== "done"; });
+    }
+    if (kind === "notice") r.shows = null;
+    return r;
+  }
+  var tool = kind === "notice" ? null : toolOf(role, text, writer === own, own);
+  if (tool) {
+    r.replies = tool.replies;
+    return r;
+  }
+  if (writer === own) r.told = repliesIn(text);
+  var bad = text.search(MALFORMED);
+  if (bad >= 0) { r.shows = { kind: "report", text: text.slice(bad) }; return r; }
+  // the harness's own re-ask of an answer with no call (`attempt`): for the model, not the person (#1307)
+  if (kind === "notice" || kind === "attempt") return r;
+  var ex = kind === "late" ? lateText(text) : execEndText(text);
+  if (ex !== null) { r.shows = { kind: "msg", role: "user", sender: "", muted: true, text: ex }; return r; }
+  var mon = monitorOf(text, writer, own);
+  if (mon) { r.shows = { kind: "monitor", tag: mon.tag, text: mon.lines }; return r; }
+  var p = personText(text, writer, own);
+  r.shows = { kind: "msg", role: "user", sender: p.sender, text: p.text };
+  return r;
+}
 // history rows (+ the thoughts kept on their rows: id -> {text, cut}; + the whole texts: id -> text) -> what the transcript shows, in order,
 // each with the `id` of the row it is drawn from;
-// `costOf(...rows)`: the small cost those assistant rows show (chat_state.js `passCost`)
-export function shapeRows(rows, thoughts, texts, agent, costOf) {
+// `costOf(...rows)`: the small cost those assistant rows show (chat_state.js `passCost`); `said`: what the rows' texts
+// were read as before (`readRow`)
+export function shapeRows(rows, thoughts, texts, agent, costOf, said) {
   var out = [];
   // the open run of calls, and the answers in it that were only calls: their cost is on its line
   var group = null, only = [], asked = [];
@@ -665,19 +712,18 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
       return;
     }
     var t = thoughts && typeof m.id === "number" ? thoughts.get(m.id) : undefined;
-    var writer = writerOf(m, agent);
-    var tool = kind === "notice" ? null : toolOf(role, head, writer === agent, agent);
-    if (tool && tool.calls) {
-      called(tool.calls, m.id, kind !== "attempt");
+    var writer = writerOf(m, agent), row = readRow(m, head, agent, said);
+    if (row.calls) {
+      called(row.calls, m.id, kind !== "attempt");
       only.push(m);
       group.cost = costOf(...only);
       return;
     }
-    if (tool) {
-      tool.replies.forEach(function (rp) {
+    if (row.replies) {
+      row.replies.forEach(function (rp) {
         // the report beside calls that ran comes as a reply to no call
-        var body = rp.text.replace(REPLY_HEAD, "").trim();
-        if (rp.label === "- -" && body.search(MALFORMED) === 0) { group = null; out.push({ id: m.id, kind: "report", text: body }); settled(rp); return; }
+        var body = rp.label === "- -" ? rp.text.replace(REPLY_HEAD, "").trim() : "";
+        if (body.search(MALFORMED) === 0) { group = null; out.push({ id: m.id, kind: "report", text: body }); settled(rp); return; }
         var c = askedOf(asked, rp);
         if (c) c.reply = rp.text;
         else inGroup({ target: "", verb: rp.label, args: "", reply: rp.text, waits: false, row: m.id });
@@ -687,7 +733,7 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
     }
     // a reply told in another row of its own (a refusal before the call ran, a late reply, a restart's)
     if (role === "user" && writer === agent) {
-      repliesIn(head).forEach(function (rp) {
+      row.told.forEach(function (rp) {
         var c = askedOf(asked, rp);
         if (c) c.reply = rp.text;
         settled(rp);
@@ -696,25 +742,13 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
     }
     group = null;
     if (t) out.push({ id: m.id, kind: "think", text: t.text, cut: t.cut || 0 });
-    var bad = role === "user" ? head.search(MALFORMED) : -1;
-    if (bad >= 0) { out.push({ id: m.id, kind: "report", text: head.slice(bad) + (m.repeat ? " ×" + m.repeat : "") }); return; }
-    if (kind === "notice") return;
-    // the harness's own re-ask of an answer with no call: for the model, not the person (#1307)
-    if (kind === "attempt" && role === "user") return;
-    var ex = kind === "late" ? lateText(head) : role === "user" ? execEndText(head) : null;
-    if (ex !== null) { out.push({ id: m.id, kind: "msg", role: "user", sender: "", muted: true, text: ex }); return; }
-    var mon = role === "user" ? monitorOf(head, writer, agent) : null;
-    if (mon) { out.push({ id: m.id, kind: "monitor", tag: mon.tag, text: mon.lines }); return; }
-    if (role === "user") {
-      var p = personText(head, writer, agent);
-      out.push({ id: m.id, kind: "msg", role: "user", sender: p.sender, text: p.text });
-    } else {
-      var w = words(head);
-      if (w !== "") out.push({ id: m.id, kind: "msg", role: "assistant", sender: "", text: w, cost: costOf(m) });
-      // the calls written in the same message are a run of their own, after its words
-      var written = w !== "" ? callsOf(head, agent).filter(function (c) { return c.target !== "done"; }) : [];
-      called(written, m.id, kind !== "attempt");
-    }
+    if (row.shows === null) return;
+    var it = Object.assign({ id: m.id }, row.shows);
+    if (it.kind === "report" && m.repeat) it.text += " ×" + m.repeat;
+    if (it.role === "assistant") it.cost = costOf(m);
+    out.push(it);
+    // the calls written in the same message are a run of their own, after its words
+    called(row.written, m.id, kind !== "attempt");
   });
   return out;
 }
@@ -779,13 +813,35 @@ export function firstId(rows) {
   var ids = rows.map(function (r) { return r.id; }).filter(function (id) { return typeof id === "number"; });
   return ids.length ? Math.min.apply(null, ids) - 1 : undefined;
 }
-// the whole rows `whole` are of the store the history `rows` came from: the newest row in both has one length
+// the whole rows `whole` are of the store the history `rows` came from: each row in both was stored at one time and
+// begins the same, and the newest of them has one length. A store never changes a row, so what was read of it stands
 export function sameStore(whole, rows) {
+  var by = new Map(whole.map(function (x) { return [x.id, x]; })), known = false;
   for (var i = rows.length - 1; i >= 0; i--) {
-    var r = rows[i], w = typeof r.bytes === "number" ? whole.find(function (x) { return x.id === r.id && typeof x.content === "string"; }) : undefined;
-    if (w !== undefined) return Array.from(w.content).length === r.bytes;
+    var r = rows[i], w = by.get(r.id);
+    if (w === undefined || typeof w.content !== "string" || typeof r.bytes !== "number") continue;
+    var at = obj(r, "attributes").ts, was = obj(w, "attributes").ts;
+    if (at !== undefined && was !== undefined && at !== was) return false;
+    // (a head is counted in code points, each one or two places long)
+    if (Array.from(w.content.slice(0, 2 * CUT)).slice(0, CUT).join("").replace(/\n/g, " ") !== str(r, "head")) return false;
+    if (!known && Array.from(w.content).length !== r.bytes) return false;
+    known = true;
   }
-  return false;
+  return known;
+}
+// what `rows` say only as whole rows (a long text, a thought, what a fold holds) is not all among the whole rows
+// read so far (`whole`: {from, last, rows}, null: none)
+export function lacksWhole(rows, whole) {
+  return rows.some(function (r) {
+    return ((typeof r.bytes === "number" && r.bytes > CUT) || r.has_thinking === true || r.kind === "fold") && (whole === null || r.id <= whole.from || r.id > whole.last);
+  });
+}
+// two values of plain data that say the same
+function alike(a, b) {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  var k = Object.keys(a);
+  return k.length === Object.keys(b).length && k.every(function (x) { return alike(a[x], b[x]); });
 }
 // the thoughts kept on rows: id -> {text, cut}
 export function thoughtsOf(rows) {
@@ -855,7 +911,7 @@ export function headOf(m, nowMs, st) {
   var label = line !== "" ? line : state === "asks" ? "asks you" + (age ? " · " + age : "") : state === "working" ? phaseWord(m.phase) : state === "failed" ? "failed · " + m.reason : "";
   return {
     state: state,
-    glyph: { asks: "?", failed: "×", done: "✓" }[state] || "",
+    glyph: { asks: "?", failed: "×" }[state] || "",
     label: label,
     phase: m.phase,
     reason: m.phase === "idle" ? m.reason : "",
@@ -945,7 +1001,7 @@ export class ChatVM extends ViewModel {
   // the entries the running call drew live (its parts): not stored yet, so a redraw keeps
   // them after the rows it draws; they become plain entries when the call ends
   #live = [];
-  // the entries drawn from the stored rows, by what each is drawn from: {entry, says}
+  // the entries drawn from the stored rows, by what each is drawn from: {entry, says} (the shaped row and its meta line; a card: its agent)
   #stored = new Map();
   // the parts streaming now: stream id -> {entry, kind, text}
   #drafts = {};
@@ -971,6 +1027,11 @@ export class ChatVM extends ViewModel {
   // the drawings from the stored rows, in the order they began, and the newest one drawn
   #drawings = 0;
   #drawn = 0;
+  // the newest stored rows as last read: {rows, total} (chat_state.js `cmJoined`); null: not known, the next look reads them all
+  #held = null;
+  // the reading and drawing of stored rows that runs (null: none), and the look for new rows that waits for its end
+  #last = null;
+  #waits = null;
   #following = false;
   // the question gone to last (`nextAsk`), by its `re`
   #gone = null;
@@ -1111,12 +1172,12 @@ export class ChatVM extends ViewModel {
     this.#stored = new Map();
     return items.map((it) => {
       const key = it.kind === "card" ? "card " + it.agent : it.kind + " " + it.id;
-      const e = this.#entryOf(it), says = JSON.stringify(e), had = before.get(key);
-      const at = had !== undefined && (had.says === says || it.kind === "tools") ? had.entry : e;
-      if (had !== undefined && at === e) this.redrawn.add(e);
+      const says = it.kind === "card" ? it.agent : [it, metaOf(it.sender, this.title)], had = before.get(key), as = had !== undefined && alike(had.says, says);
+      const e = as ? had.entry : this.#entryOf(it), at = had !== undefined && it.kind === "tools" ? had.entry : e;
+      if (had !== undefined && at !== had.entry) this.redrawn.add(e);
       if (it.kind === "tools") {
-        if (at === e) e.rev = signal(0);
-        else if (had.says !== says) {
+        if (had === undefined) e.rev = signal(0);
+        else if (!as) {
           at.calls = e.calls;
           at.cost = e.cost;
           at.rev.value++;
@@ -1482,16 +1543,57 @@ export class ChatVM extends ViewModel {
     return r.role === "user" ? personText(bodyOf(r, texts), writerOf(r, this.id), this.id).text : null;
   }
 
+  // THE STORED ROWS ARE READ AND DRAWN ONE TIME AT ONCE (#1520), in the order it was asked for: `job` begins when the one
+  // before it ended, at once when none runs
+  #inLine(job) {
+    const p = this.#last === null ? job() : this.#last.then(job);
+    const end = () => {
+      if (this.#last === last) this.#last = null;
+    };
+    const last = (this.#last = p.then(end, end));
+    return p;
+  }
+  // the new rows, once the reading that runs is over: whoever asks until that one begins asks for the same one
+  #look() {
+    if (this.#waits !== null) return this.#waits;
+    let begun = false, p = null;
+    p = this.#inLine(() => {
+      begun = true;
+      if (this.#waits === p) this.#waits = null;
+      return this.#newRows();
+    });
+    if (!begun) this.#waits = p;
+    return p;
+  }
+  #draw(keep, part, named) {
+    return this.#inLine(() => this.#drawHistory(keep, part, named));
+  }
+
   // rows after the last seen: embed cards and the checker's reports arrive as rows, not events
   async #newRows() {
     if (this.disposed) return;
-    const m = this.model;
+    const m = this.model, held = this.#held;
     const read = (a) => this.#call(Object.assign({ type: "history" }, a)).catch(() => null);
     const rowsOf = (h) => (h && Array.isArray(h.rows) ? h.rows : []);
-    let fresh = m.lastRow > 0 ? rowsOf(await read({ after: m.lastRow })) : [];
+    // what asked for a drawing before this read is answered by it; what asks after it waits for the next one
+    let stale = m.stale;
+    m.stale = false;
+    const newer = m.lastRow > 0 || held !== null ? await read({ after: m.lastRow }) : null;
     if (this.disposed) return;
-    if (fresh.length === 0) fresh = rowsOf(await read({ limit: this.#keepRows })).filter((r) => typeof r.id === "number" && r.id > m.lastRow);
-    if (this.disposed) return;
+    let fresh = rowsOf(newer);
+    // the rows held and these are the newest of the chat; else all of them are read: now, or by the drawing below
+    const known = this.#held === held ? this.st.cmJoined(held, newer, this.#keepRows + (m.following ? 0 : fresh.length)) : null;
+    let page = null;
+    if (known === null) {
+      this.#held = null;
+      // another count of rows than was known: what is drawn may be wrong
+      if (held !== null && newer && typeof newer.total === "number") stale = true;
+      if (fresh.length === 0) {
+        page = await read({ limit: this.#keepRows });
+        if (this.disposed) return;
+        fresh = rowsOf(page).filter((r) => typeof r.id === "number" && r.id > m.lastRow);
+      }
+    } else this.#held = known;
     // scrolled up, the rows the person reads stay: none leaves the top for a new one
     if (!m.following) this.#keepRows += fresh.length;
     // the running cost the head shows until the rows are drawn (a redraw below reads it again)
@@ -1499,10 +1601,10 @@ export class ChatVM extends ViewModel {
     // the rows read settle the queued sends they hold; the person's messages are drawn from the history
     const came = this.st.cmSeen(m, fresh, (r) => this.#rowPerson(r), this.id);
     this.#landing.push(...came);
-    if (came.length > 0) m.stale = true;
+    if (came.length > 0) stale = true;
     this.#ran(fresh, null);
     // the answer of a card answered here is stored: it is drawn as a message, and the card goes
-    if (answersIn(fresh, this.id).some((re) => this.#answered.some((e) => e.q.re === re))) m.stale = true;
+    if (answersIn(fresh, this.id).some((re) => this.#answered.some((e) => e.q.re === re))) stale = true;
     fresh.forEach((r) => {
       if (r.kind === "embed" || r.kind === "unembed") {
         const have = this.entries.peek().find((e) => e.kind === "card" && e.agent === str(r, "head"));
@@ -1510,7 +1612,7 @@ export class ChatVM extends ViewModel {
           if (have) this.#remove(have);
         } else if (!have) {
           const e = this.#push(this.#entryOf({ kind: "card", agent: str(r, "head") }));
-          this.#stored.set("card " + e.agent, { entry: e, says: JSON.stringify(e) });
+          this.#stored.set("card " + e.agent, { entry: e, says: e.agent });
         }
       } else if (MALFORMED.test(str(r, "head"))) this.#push({ kind: "report", text: str(r, "head").slice(str(r, "head").search(MALFORMED)) });
     });
@@ -1524,14 +1626,14 @@ export class ChatVM extends ViewModel {
     if (answers && this.#streamed) this.#early = true;
     if (answers || fresh.some((r) => r.kind === "error" || r.kind === "stopped" || r.kind === "fold")) {
       this.#settling = false;
-      m.stale = true;
+      stale = true;
     }
     // tool calls and their replies are rows, not events: a run that ended is drawn from the stored rows;
     // the head (the running cost the rows carry) is drawn with them, so a pass's cost shows on its
     // row and in the total at once (#970)
-    if (m.stale || fresh.some((r) => r.kind !== "notice" && toolOf(String(r.role || ""), typeof r.head === "string" ? r.head : "", writerOf(r, this.id) === this.id) !== null)) {
+    if (stale || m.stale || fresh.some((r) => r.kind !== "notice" && toolOf(String(r.role || ""), typeof r.head === "string" ? r.head : "", writerOf(r, this.id) === this.id) !== null)) {
       Object.assign(m, cost);
-      await this.#drawHistory(this.#keepRows);
+      await this.#drawHistory(this.#keepRows, false, null, known, page);
       return;
     }
     this.#bump();
@@ -1550,7 +1652,7 @@ export class ChatVM extends ViewModel {
       this.#followStatus().then(() => {
         if (this.disposed) return;
         this.#inquiries();
-        this.#newRows();
+        this.#look();
       });
     }, 250);
   }
@@ -1558,17 +1660,21 @@ export class ChatVM extends ViewModel {
     if (this.#rowTimer) return;
     this.#rowTimer = this.clock.setTimeout(() => {
       this.#rowTimer = null;
-      this.#newRows();
+      this.#look();
     }, 60);
   }
 
   /** THE PAGE'S RECONNECT (#1244): the socket came back or live events were dropped: whatever the
-   *  view held of a running call is not known, rows may be missing; it reads all of it again. */
+   *  view held of a running call is not known, rows may be missing; it reads all of it again. The whole
+   *  texts read before stay, where the rows read now are of the same store (`sameStore`). */
   resync() {
     if (this.disposed) return;
     // what the page's file list said of the paths is asked again by the next drawing
     this.#stats.clear();
-    this.model.whole = null;
+    this.#held = null;
+    // a reading that is out may never be answered: the next one does not wait for it
+    this.#last = null;
+    this.#waits = null;
     this.st.cmLost(this.model);
     this.#bump();
     this.#readRuns();
@@ -1582,7 +1688,7 @@ export class ChatVM extends ViewModel {
         this.#drafts = {};
         this.#streamed = false;
       }
-      return Promise.all([this.#inquiries(), this.#newRows()]);
+      return Promise.all([this.#inquiries(), this.#look()]);
     }));
   }
 
@@ -1731,7 +1837,7 @@ export class ChatVM extends ViewModel {
       if (!(r && r.reason === "bad_arg" && r.arg === "from")) break;
     }
     if (!r || typeof r.folded !== "number") return refused(r);
-    await this.#drawHistory(this.#keepRows);
+    await this.#draw(this.#keepRows);
   }
   /** The line of a rewind's rows, entry `e`: a press shows what was set aside, read from the chat
    *  (`history {fold}`: the fold's members; an earlier rewind among them is a line of its own); a
@@ -1750,7 +1856,7 @@ export class ChatVM extends ViewModel {
       }
       const w = this.#whole, folds = new Map(w.folds);
       folds.delete(e.fold);
-      e.inner.value = shapeRows(this.st.rewound(rows, folds), w.thoughts, w.texts, this.id, this.st.passCost).map((it) => {
+      e.inner.value = shapeRows(this.st.rewound(rows, folds), w.thoughts, w.texts, this.id, this.st.passCost, this.model.said).map((it) => {
         const x = this.#entryOf(it);
         // what was set aside is read, not gone back to
         delete x.row;
@@ -1781,9 +1887,16 @@ export class ChatVM extends ViewModel {
 
   // WHAT THE CHAT'S OWN CALLS RUN (#1290): its jobs and monitors come from its own calls (their
   // replies and its jobs' end messages, in the rows read: `runsOf`, `cmRan`), each with the agent
-  // the call went to; rows that change it read that agent's rows of them again
+  // the call went to; rows that change it read that agent's rows of them again. What a row said is taken once (`ran`);
+  // with one not taken yet, the rows after it are taken again, so it is always in order
   #ran(rows, texts) {
-    if (this.st.cmRan(this.model, runsOf(rows, texts, this.id))) this.#runsMoved();
+    const m = this.model, at = rows.findIndex((r) => runsIn(r, this.id) && readRow(r, bodyOf(r, texts), this.id, m.said).ran !== true);
+    if (at < 0) return;
+    const from = rows.slice(at), facts = runsOf(from, texts, this.id, m.said);
+    from.forEach((r) => {
+      if (runsIn(r, this.id)) readRow(r, bodyOf(r, texts), this.id, m.said).ran = true;
+    });
+    if (this.st.cmRan(m, facts)) this.#runsMoved();
   }
   #runsMoved() {
     this.#bump();
@@ -1889,9 +2002,9 @@ export class ChatVM extends ViewModel {
   }
 
   // the whole rows after row `from`: a stored row never changes, so only those not read before are asked for (the
-  // model keeps them, so a chat opened again reads what is new). `rows`: the history rows they belong to
-  async #wholeRows(from, rows) {
-    const m = this.model, had = m.whole !== null && sameStore(m.whole.rows, rows) ? m.whole : null;
+  // model keeps them, so a chat opened again reads what is new)
+  async #wholeRows(from) {
+    const m = this.model, had = m.whole;
     let all = true;
     const read = (a, to) =>
       readHead(async (p) => {
@@ -1906,14 +2019,19 @@ export class ChatVM extends ViewModel {
   }
 
   // the transcript from the stored rows: the newest `keep`, their kept thoughts and whole texts. `part`: the rest
-  // is drawn next; `named`: drawn once it is known what the chat is called
-  async #drawHistory(keep, part = false, named = null) {
+  // is drawn next; `named`: drawn once it is known what the chat is called; `known`: those rows, where they are held
+  // ({rows, total}); `page`: the answer to the first read of them, where it came already
+  async #drawHistory(keep, part = false, named = null, known = null, page = null) {
     const m = this.model, st = this.st, my = ++this.#drawings;
     if (!part) this.#keepRows = keep;
-    m.stale = false;
+    if (known === null && page === null) m.stale = false;
     // the sends the socket cut before this read: its rows say whether they came
     const cut = m.queued.filter((q) => q.cut !== undefined);
-    const tl = await historyTail((p) => this.#call(p), keep);
+    const tl = known !== null ? { rows: known.rows, earlier: known.total - known.rows.length, lastId: known.rows.reduce((n, r) => Math.max(n, r.id), 0), failed: false } : await historyTail(async (p) => {
+      const first = page;
+      page = null;
+      return first !== null ? first : this.#call(p);
+    }, keep);
     if (this.disposed) return false;
     // a read that failed keeps what is drawn; the next event or reconnect reads the rows again
     if (tl.failed) {
@@ -1923,17 +2041,16 @@ export class ChatVM extends ViewModel {
         return true;
       }
     }
-    const long = tl.rows.some((r) => typeof r.bytes === "number" && r.bytes > CUT);
+    // rows read again: the whole ones read before are theirs, or none
+    if (known === null && !tl.failed && m.whole !== null && !sameStore(m.whole.rows, tl.rows)) m.whole = null;
     // a fold among them: the whole rows say what it holds and who made it (#1355)
-    const head =
-      long || tl.rows.some((r) => r.has_thinking === true || r.kind === "fold")
-        ? await this.#wholeRows(firstId(tl.rows), tl.rows)
-        : [];
+    const head = lacksWhole(tl.rows, m.whole) ? await this.#wholeRows(firstId(tl.rows)) : m.whole !== null ? m.whole.rows : [];
     if (named !== null) await named;
     if (this.disposed) return false;
     // a drawing that began later is done: these rows are the older ones
     if (my < this.#drawn) return true;
     this.#drawn = my;
+    this.#held = tl.failed ? null : { rows: tl.rows, total: tl.rows.length + tl.earlier };
     const texts = textsOf(head);
     // the rows read settle the queued sends they hold (their stored rows are drawn below), and say
     // what the chat's own calls run, from their whole texts where read
@@ -1955,13 +2072,15 @@ export class ChatVM extends ViewModel {
     const first = firstId(tl.rows);
     st.cmDrawn(m, first === undefined ? undefined : first + 1, tl.lastId);
     this.#whole = { folds: st.foldsOf(head), thoughts: thoughtsOf(head), texts: texts };
-    const items = shapeRows(st.rewound(tl.rows, this.#whole.folds), this.#whole.thoughts, texts, this.id, st.passCost);
+    const items = shapeRows(st.rewound(tl.rows, this.#whole.folds), this.#whole.thoughts, texts, this.id, st.passCost, m.said);
     m.calls = callsOut(items);
     const stamps = new Map(tl.rows.map((r) => [r.id, obj(r, "attributes").ts]));
+    // (the first drawing of a chat holds its last rows only: the others are shaped next)
+    if (!part) m.said.forEach((_, id) => stamps.has(id) || m.said.delete(id));
     this.#first = !this.#drew;
     this.#drew ||= !tl.failed;
     // a row newer than these is drawn by a drawing still to come: its message stays in the queue till then
-    const next = my < this.#drawings || m.stale;
+    const next = my < this.#drawings || m.stale || this.#waits !== null;
     this.sent = this.#landing.filter((q) => q.re <= tl.lastId);
     this.#landing = next ? this.#landing.filter((q) => q.re > tl.lastId) : [];
     batch(() => {
@@ -1977,7 +2096,7 @@ export class ChatVM extends ViewModel {
   /** The earlier control: 300 rows more. */
   more() {
     this.earlier.value = { n: this.earlier.peek().n, disabled: true };
-    this.#drawHistory(this.#keepRows + 300).catch((e) => {
+    this.#draw(this.#keepRows + 300).catch((e) => {
       if (!this.disposed) this.#notice("✕ " + (e && e.message ? e.message : e), "error");
     });
   }
@@ -1993,7 +2112,7 @@ export class ChatVM extends ViewModel {
     // the newest messages first, whole: what the person sees of a chat at its end. All of it at once when the
     // view goes back to a place further up
     const named = this.#named(), part = place === null;
-    const drawn = this.#drawHistory(part ? OPEN_ROWS : 300, part, named);
+    const drawn = this.#draw(part ? OPEN_ROWS : 300, part, named);
     await named;
     if (!(await drawn)) return;
     // what the chat's own calls run, as the model kept it: read where it runs (unless the rows drawn
@@ -2021,7 +2140,7 @@ export class ChatVM extends ViewModel {
       }
       this.#bump();
     }
-    await Promise.all([this.#inquiries(), part && this.earlier.peek().n > 0 ? this.#drawHistory(300) : null]);
+    await Promise.all([this.#inquiries(), part && this.earlier.peek().n > 0 ? this.#draw(300) : null]);
   }
   // what the chat says of itself: its name, what it runs on, its line
   async #named() {
@@ -2108,6 +2227,8 @@ const MOTIONS = ["m-in", "m-sent", "m-solid", "m-place", "m-ask", "m-show", "m-o
 // per entry (its DOM cache), so a redraw moves nothing that stays and a live part keeps its node.
 export function render(root, vm) {
   const $ = (id) => root.getElementById(id);
+  let pressed = false;
+  const glide = glider($("dialog"), vm.st, () => pressed, () => hand());
   const dialog = $("dialog"), statusEl = $("livestatus"), down = $("down"), queue = $("queue"), text = $("text");
   const el = (tag, cls, txt) => {
     const e = document.createElement(tag);
@@ -2137,9 +2258,36 @@ export function render(root, vm) {
   // `sites` (a finished answer's): each element that holds a file path, with the paths found in it (#1374)
   const drawText = (node, txt, sites) => {
     const hooks = sites ? { code: chip, path: (e, found) => { sites.push({ e: e, found: found }); } } : { code: chip };
-    const had = texts.get(node), md = renderMarkdown(parseMarkdown(txt), document, hooks, had && had.md);
+    const had = texts.get(node);
+    if (had && had.txt === txt) return;
+    // one that grew is read and drawn on from where it changed
+    const ast = parseMarkdown(txt, had && had.ast), md = renderMarkdown(ast, document, hooks, had && had.md);
     if (!had) node.appendChild(md);
-    texts.set(node, { md, txt });
+    texts.set(node, { md, txt, ast });
+  };
+  // WHAT IS BEING WRITTEN IS DRAWN ONCE A FRAME (#1520), however many pieces came: `soon` draws in the next one (a hidden
+  // page has none until it is seen again, and then it draws before it is), `now` at once, as where there are no frames
+  const paced = (draw) => {
+    let frame = null;
+    const off = () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = null;
+    };
+    const now = () => {
+      off();
+      draw();
+    };
+    return {
+      now,
+      off,
+      soon: () => {
+        if (typeof requestAnimationFrame !== "function") draw();
+        else if (frame === null) frame = requestAnimationFrame(() => {
+          frame = null;
+          draw();
+        });
+      },
+    };
   };
   // THE FILES AN ANSWER NAMES (#1374): a path in an agent's finished answer that the page's own file list names gets
   // an Open button beside it (a folder too: it opens in the file list), a code block a row of them under its text, and
@@ -2396,23 +2544,36 @@ export function render(root, vm) {
     const m = w.querySelector(".msg");
     // being written: a quiet mark beside the bubble, gone when its last word is there
     w.classList.add("writes");
+    const words = paced(() => drawText(m, e.text.peek()));
+    words.now();
     const off = effect(() => {
-      if (e.busy.value) w.classList.add("live");
-      else w.classList.remove("live");
-      drawText(m, e.text.value);
+      e.text.value;
+      if (e.busy.value) {
+        w.classList.add("live");
+        words.soon();
+      } else {
+        w.classList.remove("live");
+        words.now();
+      }
       const why = e.notSent.value;
       if (why) {
         m.classList.add("not-sent");
         m.title = "not sent — " + why;
       }
     });
-    return { node: w, off: off };
+    return { node: w, off: () => (off(), words.off()) };
   };
-  // a box opened by its line: what it holds comes in
-  const opens = (box, sum, body) => {
+  // a box opened by its line: what it holds comes in. `fill` puts there what a closed one does not hold (#1520; true: it put
+  // something): before it opens by a press; opened in any other way, it is no growth to follow to the end
+  const opens = (box, sum, body, fill) => {
     sum.onclick = () => {
-      if (!box.open) play(body, "m-open");
+      if (box.open) return;
+      if (fill) fill();
+      play(body, "m-open");
     };
+    if (fill) box.addEventListener("toggle", () => {
+      if (box.open && fill()) held = dialog.scrollHeight;
+    });
   };
   const thinkNode = (e) => {
     const d = el("details", "think" + (e.live ? " live" : "")), tb = el("div", "body", e.live ? "" : e.text);
@@ -2420,25 +2581,53 @@ export function render(root, vm) {
     tb.dataset.part = "think-body";
     const sum = el("summary", "", e.live ? "" : "thought · " + e.text.length + " chars" + (e.cut > 0 ? " (+" + e.cut + " cut)" : ""));
     d.append(sum, tb);
-    opens(d, sum, tb);
-    if (!e.live) return { node: d };
+    if (!e.live) {
+      opens(d, sum, tb);
+      return { node: d };
+    }
+    // while it is written, a closed box holds none of it
+    let holds = "";
+    const write = () => {
+      const t = e.text.peek(), more = holds !== t;
+      if (more) tb.textContent = holds = t;
+      return more;
+    };
+    const words = paced(() => { if (d.open || !e.busy.peek()) write(); });
+    opens(d, sum, tb, write);
+    const written = effect(() => {
+      e.text.value;
+      if (e.busy.value) words.soon();
+      else words.now();
+    });
     const off = effect(() => {
-      tb.textContent = e.text.value;
       sum.textContent = e.summary.value;
       const busy = e.busy.value;
       if (busy) d.classList.add("live");
       else d.classList.remove("live");
       d.setAttribute("aria-busy", busy ? "true" : "false");
     });
-    return { node: d, off: off };
+    return { node: d, off: () => (off(), written(), words.off()) };
   };
   const toolsNode = (e) => {
     const box = el("details", "tools"), sum = el("summary"), body = el("div");
     box.dataset.part = "tools";
     box.append(sum, body);
-    opens(box, sum, body);
     // a row per call, kept while its call says the same (its text may be opened)
     let rows = [];
+    // what its calls sent and were answered is put in their rows once the box is opened
+    const fill = () => {
+      const empty = rows.filter((r) => !r.full);
+      empty.forEach((r) => {
+        r.full = true;
+        if (r.call.args) r.row.append(...toolText(el, r.call.args));
+        if (r.call.reply === null) return;
+        const [said, ...rest] = toolText(el, r.call.reply);
+        if (failedReply(r.call.reply)) said.classList.add("bad");
+        r.row.append(said, ...rest);
+      });
+      return empty.length > 0;
+    };
+    opens(box, sum, body, fill);
     const off = effect(() => {
       e.rev.value;
       const title = groupTitle(e);
@@ -2450,24 +2639,18 @@ export function render(root, vm) {
       if (e.cost) sum.appendChild(passCostNode("span", e.cost));
       const had = rows;
       rows = e.calls.map((c, i) => {
-        const says = JSON.stringify(c);
-        if (had[i] && had[i].says === says) return had[i];
+        if (had[i] && alike(had[i].call, c)) return had[i];
         const row = el("div", "call");
         row.dataset.part = "tool-call";
         // in a group drawn before: a call that came slides in, one whose reply came is marked, on the group's
         // line while the group is closed
         if (had[i]) {
-          if (had[i].waits && c.reply !== null) play(box.open ? row : sum, failedReply(c.reply) ? "m-fail" : "m-done");
+          if (had[i].call.reply === null && c.reply !== null) play(box.open ? row : sum, failedReply(c.reply) ? "m-fail" : "m-done");
         } else if (had.length > 0 && box.open) play(row, "m-in");
         row.appendChild(el("div", "ct" + (c.reply === null && c.waits ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
-        if (c.args) toolText(el, c.args).forEach((n) => row.appendChild(n));
-        if (c.reply !== null) {
-          const [said, ...rest] = toolText(el, c.reply);
-          if (failedReply(c.reply)) said.classList.add("bad");
-          row.append(said, ...rest);
-        }
-        return { row: row, says: says, waits: c.reply === null };
+        return { row: row, call: c, full: false };
       });
+      if (box.open) fill();
       rows.forEach((r, i) => {
         if (body.children[i] !== r.row) body.insertBefore(r.row, body.children[i] || null);
       });
@@ -2682,9 +2865,11 @@ export function render(root, vm) {
       const h = vm.head.value;
       const badge = $("badge"), pill = $("state"), cost = $("cost");
       if (badge.dataset.state !== h.state && h.glyph) play(badge, "m-pop");
+      if (badge.dataset.state !== h.state) badge.style.setProperty("--sd", ringAt(vm.clock.now()));
       badge.dataset.state = h.state;
       badge.textContent = h.glyph;
-      badge.hidden = h.state === "idle";
+      // at work the border of the robot's picture runs; at rest and done it has no sign
+      badge.hidden = h.state === "idle" || h.state === "done";
       pill.dataset.state = h.state;
       pill.dataset.phase = h.phase;
       pill.dataset.reason = h.reason;
@@ -2787,7 +2972,8 @@ export function render(root, vm) {
     // scrolled up when the view went: the same place again; the down control: the end
     effect(() => {
       const t = vm.scrollTo.value;
-      if (t) dialog.scrollTop = t.end === true ? dialog.scrollHeight : t.top;
+      if (t && t.end === true) glide.toEnd();
+      else if (t) dialog.scrollTop = t.top;
     }),
   ];
 
@@ -2796,6 +2982,7 @@ export function render(root, vm) {
   const toAsk = (e) => {
     const n = e && nodes.get(e);
     if (!n) return false;
+    glide.land();
     const a = n.node.getBoundingClientRect(), d = dialog.getBoundingClientRect(), z = d.height / dialog.offsetHeight || 1;
     dialog.scrollTop += (a.top - d.top) / z - Math.max(12, (d.height / z - a.height / z) / 2);
     const first = n.node.querySelector("button,input");
@@ -2880,10 +3067,14 @@ export function render(root, vm) {
   // A READER'S MOVE has a hand in it: a wheel, a finger, a pointer held on the bar, a key; it goes on while the view
   // coasts. A browser moves the view by itself too, right after the rows changed (Safari, when a bubble is taken out to be
   // put in again): that is never the reader's scroll up, and following, the view goes back to the end
-  let until = 0, pressed = false, changed = 0;
+  let until = 0, changed = 0;
   const byHand = (ms = 400) => (until = Math.max(until, Date.now() + ms)), hand = () => pressed || Date.now() < until;
   const letGo = () => (pressed = false);
-  ["wheel", "touchmove", "keydown"].forEach((k) => dialog.addEventListener(k, () => byHand(), { passive: true }));
+  ["wheel", "touchmove", "keydown"].forEach((k) => dialog.addEventListener(k, () => {
+    // the reader takes the view from where the glide was going
+    glide.land();
+    byHand();
+  }, { passive: true }));
   dialog.addEventListener("pointerdown", () => {
     pressed = true;
     byHand();
@@ -2892,6 +3083,8 @@ export function render(root, vm) {
   dialog.addEventListener("pointermove", (e) => { if (e.buttons === 0) letGo(); });
   dialog.addEventListener("scroll", () => {
     held = dialog.scrollHeight;
+    // the glide's own steps: the view is counted as at the end it goes to
+    if (glide.scrolled()) return;
     if (hand()) byHand(200);
     else if (vm.following() && Date.now() - changed < 300) dialog.scrollTop = held;
     vm.scrolled(dialog.scrollTop, held, dialog.clientHeight);
@@ -2906,8 +3099,7 @@ export function render(root, vm) {
     if (!grew) return;
     if (hand()) vm.scrolled(dialog.scrollTop, before, dialog.clientHeight);
     if (!vm.following()) return;
-    dialog.scrollTop = h;
-    vm.scrolled(dialog.scrollTop, dialog.scrollHeight, dialog.clientHeight);
+    vm.scrolled(glide.toEnd(), dialog.scrollHeight, dialog.clientHeight);
   });
   follower.observe(dialog, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
   // A box that changed size (the window, the frame, the composer) moves the end with no scroll of the
@@ -2915,14 +3107,14 @@ export function render(root, vm) {
   const sized = new ResizeObserver(() => {
     held = dialog.scrollHeight;
     if (!vm.following()) return;
-    dialog.scrollTop = held;
-    vm.scrolled(dialog.scrollTop, held, dialog.clientHeight);
+    vm.scrolled(glide.toEnd(true), held, dialog.clientHeight);
   });
   sized.observe(dialog);
 
   return () => {
     offs.forEach((off) => off());
     follower.disconnect();
+    glide.stop();
     sized.disconnect();
     window.removeEventListener("keydown", onKey);
     ["pointerup", "pointercancel"].forEach((k) => window.removeEventListener(k, letGo));
@@ -2932,6 +3124,105 @@ export function render(root, vm) {
       if (n.off) n.off();
     });
     nodes.clear();
+  };
+}
+
+/** THE CHAT'S SOFT MOVES in `dialog`: the way to its end, and the rows that changed place (one folded or opened, the
+ *  status row that left). Both are steps of the same kind (`cmGlide`), at the screen's pace, and nothing runs once all
+ *  is at its place. No glide: for a reader who asked for less motion, while the chat is first filled, in a hidden tab. */
+function glider(dialog, st, held, hand) {
+  const { cmGlide, cmGlideFrom, cmMoved } = st;
+  const calm = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion:reduce)") : { matches: false };
+  const offs = new Map();
+  let at = null, set = 0, last = 0, frame = null, filled = 0, tops = new Map(), top = 0, moved = 0;
+  const end = () => dialog.scrollHeight - dialog.clientHeight;
+  const still = () => calm.matches || typeof requestAnimationFrame !== "function" || document.hidden === true || !filled || Date.now() - filled < 600;
+  const put = (y) => {
+    dialog.scrollTop = y;
+    set = top = dialog.scrollTop;
+  };
+  const run = () => {
+    if (frame !== null) return;
+    last = performance.now();
+    frame = requestAnimationFrame(step);
+  };
+  const step = (now) => {
+    frame = null;
+    const ms = Math.min(64, now - last);
+    last = now;
+    // a pointer held down keeps what it is on under it
+    if (!held()) {
+      if (at !== null) {
+        const e = end();
+        at = e - cmGlide(e - at, ms);
+        put(at);
+        if (at >= e) at = null;
+      }
+      for (const [n, d] of offs) {
+        const left = cmGlide(d, ms);
+        n.style.translate = left === 0 ? "" : "0 " + left.toFixed(2) + "px";
+        if (left === 0) offs.delete(n);
+        else offs.set(n, left);
+      }
+    }
+    if (at !== null || offs.size > 0) frame = requestAnimationFrame(step);
+  };
+  const land = () => {
+    if (at === null) return;
+    at = null;
+    put(dialog.scrollHeight);
+  };
+  const look = () => {
+    top = dialog.scrollTop;
+    tops = new Map();
+    for (const n of dialog.children) if (n.offsetHeight > 0) tops.set(n, n.offsetTop);
+    if (!filled && dialog.scrollHeight > dialog.clientHeight) filled = Date.now();
+  };
+  // a row's move is the page's own: what the reader's scroll moved is none
+  const rows = new MutationObserver(() => {
+    const was = tops, before = top;
+    look();
+    if (still() || Date.now() - moved < 200) return;
+    const h = dialog.clientHeight, all = dialog.scrollHeight;
+    for (const [n, y] of tops) {
+      if (!was.has(n) || y - top > h || y + n.offsetHeight < top) continue;
+      const off = offs.get(n) || 0, d = cmMoved(off, was.get(n) - before, y - top, all - y - n.offsetHeight, h);
+      if (d === off) continue;
+      n.style.translate = d === 0 ? "" : "0 " + d.toFixed(2) + "px";
+      if (d === 0) offs.delete(n);
+      else offs.set(n, d);
+    }
+    if (offs.size > 0) run();
+  });
+  rows.observe(dialog, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "open"] });
+  return {
+    /** To the end, `now` at once; where the view will stand. */
+    toEnd(now) {
+      const e = end(), from = at ?? dialog.scrollTop;
+      // no glide against the reader: while a hand moves the view, the end is taken at once as it was before
+      if ((now && at === null) || hand() || still() || e - from < 1) {
+        at = null;
+        put(dialog.scrollHeight);
+        return dialog.scrollTop;
+      }
+      at = cmGlideFrom(from, e, dialog.clientHeight);
+      run();
+      return e;
+    },
+    land,
+    /** A scroll was heard: whether it was the glide's own. */
+    scrolled() {
+      // what the browser itself moved on the way, the next step puts right
+      if (at !== null && (!hand() || Math.abs(dialog.scrollTop - set) <= 1)) return true;
+      at = null;
+      if (Math.abs(dialog.scrollTop - set) > 1) moved = Date.now();
+      top = dialog.scrollTop;
+      return false;
+    },
+    stop() {
+      rows.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    },
   };
 }
 
@@ -2963,7 +3254,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmTold, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmStay, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, aboutParts, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines, REWIND_TEXT, REWIND_ASK, REWIND_NONE, foldsOf, rewound, rewindFrom, rewindInside, rowSaid, asideText },
+    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmJoined, cmPhase, cmRetry, cmTold, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmStay, cmFollow, cmGlide, cmGlideFrom, cmMoved, cmDownShown, cmSendAction, passCost, runningCost, aboutParts, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines, REWIND_TEXT, REWIND_ASK, REWIND_NONE, foldsOf, rewound, rewindFrom, rewindInside, rowSaid, asideText },
     clock: CLOCK,
   });
 }

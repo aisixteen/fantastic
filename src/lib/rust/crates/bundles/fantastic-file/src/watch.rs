@@ -168,6 +168,9 @@ type Paths = BTreeMap<String, BTreeSet<String>>;
 #[derive(Default)]
 struct Held {
     paths: Paths,
+    /// The same, for the tasks that tell the changes: one may still judge what it heard, or its
+    /// first look, when a path is let go.
+    now: Arc<Mutex<Paths>>,
     watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
     gone: Gone,
 }
@@ -229,17 +232,13 @@ fn under(root: &Path, norm: &str) -> PathBuf {
     }
 }
 
-/// The nearest existing folder above a missing target, and the missing tail
-/// below it (the part a later `added` event will name).
+/// The deepest folder above `target` that is there now, as the system names it, and the rest of
+/// the path below it (the part a later `added` event will name).
 fn nearest_existing(target: &Path) -> Option<(PathBuf, PathBuf)> {
-    let mut anc = target.parent()?.to_path_buf();
-    loop {
-        if anc.is_dir() {
-            let rest = target.strip_prefix(&anc).ok()?.to_path_buf();
-            return Some((anc, rest));
-        }
-        anc = anc.parent()?.to_path_buf();
-    }
+    target.ancestors().skip(1).find_map(|above| {
+        let dir = above.canonicalize().ok().filter(|c| c.is_dir())?;
+        Some((dir, target.strip_prefix(above).ok()?.to_path_buf()))
+    })
 }
 
 fn paths_json(held: &Paths) -> Value {
@@ -264,30 +263,39 @@ struct Layout {
 fn layout(root: &Path, norms: &[String]) -> Layout {
     let mut l = Layout::default();
     for norm in norms {
-        let target = under(root, norm);
-        if target.is_dir() {
-            if let Ok(c) = target.canonicalize() {
-                l.watch.insert(c.clone());
-                l.dirs.insert(c, norm.clone());
-            }
-        } else if target.is_file() {
-            if let (Some(parent), Some(name)) = (target.parent(), target.file_name()) {
-                if let Ok(c) = parent.canonicalize() {
-                    l.watch.insert(c.clone());
-                    l.files.insert(c.join(name), norm.clone());
-                }
-            }
-        } else if !target.exists() {
-            l.missing.insert(norm.clone());
-            if let Some((anc, rest)) = nearest_existing(&target) {
-                if let Ok(c) = anc.canonicalize() {
-                    l.watch.insert(c.clone());
-                    l.files.insert(c.join(&rest), norm.clone());
-                }
-            }
-        }
+        l.place(&under(root, norm), norm);
     }
     l
+}
+
+impl Layout {
+    /// Put the held path `norm` where it belongs. What it is comes from one look: its folder may
+    /// be replaced at any moment, and two looks that disagree would leave it out of the layout,
+    /// so that no change of it is an event any more.
+    fn place(&mut self, target: &Path, norm: &str) {
+        let is = std::fs::metadata(target).ok();
+        let file = is.as_ref().is_some_and(std::fs::Metadata::is_file);
+        if let Some(m) = is {
+            if m.is_dir() {
+                if let Ok(c) = target.canonicalize() {
+                    self.watch.insert(c.clone());
+                    self.dirs.insert(c, norm.to_string());
+                    return;
+                }
+            } else if !file {
+                return;
+            }
+        }
+        // a file in its folder; or a path that is not there, or went with its folder meanwhile
+        let Some((dir, rest)) = nearest_existing(target) else {
+            return;
+        };
+        if !file || rest.components().count() > 1 {
+            self.missing.insert(norm.to_string());
+        }
+        self.watch.insert(dir.clone());
+        self.files.insert(dir.join(rest), norm.to_string());
+    }
 }
 
 /// A watched folder that was deleted or moved away takes its watch with it, on every OS
@@ -529,10 +537,15 @@ impl Held {
         let old = std::mem::replace(&mut self.watcher, armed.as_ref().map(Armed::watcher));
         // closing a disk watch may keep its thread
         drop(tokio::task::spawn_blocking(move || drop(old)));
-        self.paths.clone_from(&paths);
+        self.hold(paths.clone());
         if let Some(armed) = armed {
-            armed.follow(at, paths);
+            armed.follow(at, paths, Arc::clone(&self.now));
         }
+    }
+
+    fn hold(&mut self, paths: Paths) {
+        self.now.lock().expect("held paths").clone_from(&paths);
+        self.paths = paths;
     }
 
     /// Hold `paths`, some of what was held. What is left was armed before, so a re-arm that
@@ -551,7 +564,7 @@ impl Held {
         };
         match armed {
             Some(armed) => self.put(at, paths, Some(armed)),
-            None => self.paths = paths,
+            None => self.hold(paths),
         }
     }
 }
@@ -631,8 +644,8 @@ impl Armed {
     }
 
     /// The task that hears this watch, for `holders`: as they stand now, for every watch
-    /// change arms a new one.
-    fn follow(self, at: &At, holders: Paths) {
+    /// change arms a new one. A hold that is let go meanwhile (not in `now`) is told nothing more.
+    fn follow(self, at: &At, holders: Paths, now: Arc<Mutex<Paths>>) {
         let Self {
             mut watching,
             record,
@@ -679,7 +692,7 @@ impl Armed {
                 .await;
                 watching = back;
                 for (rel, kind) in moved {
-                    tell(&k, &me, &holders, &rel, kind).await;
+                    tell(&k, &me, &still(&holders, &now), &rel, kind).await;
                 }
                 // `allow` is read LIVE: a path the bridge stopped showing after the
                 // watch was armed reports nothing more.
@@ -689,7 +702,7 @@ impl Armed {
                     .unwrap_or_default();
                 for (rel, kind) in changes {
                     if crate::listed(&allow, &rel) {
-                        tell(&k, &me, &holders, &rel, kind).await;
+                        tell(&k, &me, &still(&holders, &now), &rel, kind).await;
                     }
                 }
                 if closed {
@@ -882,7 +895,25 @@ fn leave(watcher: &Weak<Mutex<RecommendedWatcher>>, armed: &mut BTreeSet<PathBuf
     }
 }
 
-/// One change of a shown path: the bridge's own `changed`, and each view's copy.
+/// What of `holders` is held `now` too.
+fn still(holders: &Paths, now: &Mutex<Paths>) -> Paths {
+    let now = now.lock().expect("held paths");
+    holders
+        .iter()
+        .filter_map(|(path, who)| {
+            let left: BTreeSet<String> = who.intersection(now.get(path)?).cloned().collect();
+            Some((path.clone(), left))
+        })
+        .collect()
+}
+
+/// Is `rel` the held path `norm`, or an entry of that folder?
+fn covers(norm: &str, rel: &str) -> bool {
+    rel == norm || parent_of(rel) == norm
+}
+
+/// One change of a shown path: the bridge's own `changed`, and each view's copy. Nothing when
+/// nobody holds it any more.
 async fn tell(
     kernel: &Arc<Kernel>,
     bridge: &AgentId,
@@ -890,6 +921,9 @@ async fn tell(
     rel: &str,
     kind: &str,
 ) {
+    if !holders.keys().any(|norm| covers(norm, rel)) {
+        return;
+    }
     kernel
         .emit(
             bridge,
@@ -911,7 +945,7 @@ pub(crate) fn relay_to_views(
 ) {
     let ev = json!({"type": "changed", "path": rel, "kind": kind});
     for (norm, callers) in holders {
-        if rel != norm && parent_of(rel) != *norm {
+        if !covers(norm, rel) {
             continue;
         }
         for caller in callers {
@@ -959,6 +993,38 @@ mod tests {
             mtime_ns,
             size,
         }
+    }
+
+    /// A held file whose folder is replaced while it is looked at is in every layout, watched in
+    /// its folder or as missing: one left out would report nothing more.
+    #[test]
+    fn a_file_whose_folder_is_replaced_meanwhile_is_in_every_layout() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().to_path_buf();
+        for d in ["e", "next"] {
+            std::fs::create_dir(root.join(d)).unwrap();
+            std::fs::write(root.join(d).join("x"), d).unwrap();
+        }
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let (e, next, gone) = (root.join("e"), root.join("next"), root.join("gone"));
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::fs::rename(&e, &gone).unwrap();
+                    std::fs::rename(&next, &e).unwrap();
+                    std::fs::rename(&gone, &next).unwrap();
+                }
+            });
+            let held = ["e/x".to_string()];
+            let left_out = (0..20_000)
+                .filter(|_| {
+                    let l = layout(&root, &held);
+                    l.files.len() != 1 || l.watch.is_empty()
+                })
+                .count();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(left_out, 0);
+        });
     }
 
     #[test]

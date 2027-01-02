@@ -38,7 +38,7 @@ impl<'p> AgentsList<'p> {
         Ok(super::strings(&v))
     }
 
-    /// Chat `id`'s badge kind now (`active`, `done`, `failed`, `ask`, `stalled`, `paused`); `None` when it draws none.
+    /// Chat `id`'s badge kind now (`active`, `failed`, `ask`, `paused`); `None` when it draws none (at rest, done).
     ///
     /// # Errors
     /// The page's.
@@ -80,7 +80,7 @@ impl<'p> AgentsList<'p> {
         self.row(id).part("row-badge").shown().await
     }
 
-    /// How chat `id`'s badge is drawn: kind, glyph, colours, ring, spin and the design's tokens; `null` when it has none.
+    /// How chat `id`'s badge is drawn: kind, glyph, colours, ring, whether it stands around the whole picture (`around`), what its light does and the design's tokens; `null` when it has none.
     ///
     /// # Errors
     /// The page's.
@@ -94,7 +94,8 @@ const LOOK: &str = r#"(b) => {
   const col = (e) => { const p = document.createElement('i'); p.style.color = e; document.body.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; };
   const tok = (n) => col('var(' + n + ')');
   return {kind: b.className.replace('badge', '').trim(), glyph: b.textContent, shown: cs.display !== 'none',
-    bg: cs.backgroundColor, fg: cs.color, ring: cs.boxShadow, border: cs.borderTopColor + '|' + cs.borderRightColor, anim: cs.animationName,
+    bg: cs.backgroundColor, fg: cs.color, ring: cs.boxShadow, light: getComputedStyle(b, '::before').animationName,
+    around: (() => { const o = b.getBoundingClientRect(), i = f.getBoundingClientRect(); return o.left < i.left && o.top < i.top && o.right > i.right && o.bottom > i.bottom; })(),
     face: f && f !== b ? getComputedStyle(f).filter : 'none',
     tok: {warn: tok('--fc-color-status-warn'), warn_on: tok('--fc-color-status-warn-on'), error: tok('--fc-color-status-error'), ok: tok('--fc-color-status-ok'), ok_on: tok('--fc-color-status-ok-on'),
       subtle: tok('--fc-color-text-subtle'), info: tok('--fc-color-status-info'), accent_on: tok('--fc-color-accent-on'), cell: tok('--fc-color-surface-cell')}};

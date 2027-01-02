@@ -151,6 +151,8 @@ struct Asked<'a> {
     tag: Tag,
     options: Vec<String>,
     after: &'a [Item],
+    /// The question's number, once it is known.
+    re: Option<i64>,
 }
 
 type Step<T> = Result<T, Box<Act>>;
@@ -248,7 +250,7 @@ fn place(items: &[Item]) -> Option<Asked<'_>> {
         .rev()
         .find_map(|(i, it)| question(it).map(|q| (i, q)))?;
     let after = &items[i + 1..];
-    let re = after.iter().find_map(question_re);
+    let re = number(&items[..i], after);
     let answered = after
         .iter()
         .position(|i| matches!(i, Item::Said { re: Some(r), .. } if Some(*r) == re));
@@ -257,7 +259,26 @@ fn place(items: &[Item]) -> Option<Asked<'_>> {
         tag,
         options,
         after,
+        re,
     })
+}
+
+/// The number of the question that stands between `before` and `after`: from the chat's reply to
+/// it, or from an answer that came before that reply. A number known before the question is an
+/// older one's, whose reply may come this late.
+fn number(before: &[Item], after: &[Item]) -> Option<i64> {
+    let answers = |i: &Item| match i {
+        Item::Said { re, .. } => *re,
+        _ => None,
+    };
+    let old = |re: &i64| {
+        before
+            .iter()
+            .any(|i| question_re(i) == Some(*re) || answers(i) == Some(*re))
+    };
+    let first =
+        |of: &dyn Fn(&Item) -> Option<i64>| after.iter().find_map(|i| of(i).filter(|re| !old(re)));
+    first(&question_re).or_else(|| first(&answers))
 }
 
 /// The number of a question, from the chat's reply to it.
@@ -273,7 +294,7 @@ fn decide(items: &[Item], got: &Got, cfg: &Cfg) -> Act {
     let Some(q) = place(items) else {
         return run.enter("").unwrap_or_else(|act| *act);
     };
-    let re = q.after.iter().find_map(question_re);
+    let re = q.re;
     let answer = q
         .after
         .iter()

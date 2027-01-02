@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as api from "../../../bundles/fantastic-agents/src/agents_renderer.js";
+import { Ws } from "../src/client/ws.js";
+import { encodeFrame } from "../src/client/frame.js";
+import { fakeSockets } from "./fake_ws.js";
+import { fakeClock } from "./testkit.js";
 
 // THE HOLDERS' COUNTS ON THE AGENT LIST (#1002): an exec agent's row shows its live jobs ("2 jobs"), a
 // scheduler's row its schedules and the next one's time. The page's leg reads them from the holder
-// (`ctx.page.jobs` = its `status`, `ctx.page.schedules` = its `list`) and reads again on the holder's
-// own events (`ctx.page.watch`); an ended job leaves.
+// (`ctx.page.jobs` = its `status`, `ctx.page.schedules` = its `list`) and reads again when the list's agent
+// says that a job started or ended, or on the scheduler's own events (`ctx.page.watch`); an ended job leaves.
 
 
 
@@ -47,12 +51,10 @@ test("the row's words: a job count, a schedule count with the next unpaused run"
   assert.equal(api.untilText(now + 7200, now), "2h");
 });
 
-test("what re-reads a holder: its job and schedule events, never a progress line or a call's copy", () => {
-  for (const t of ["job_started", "job_done"]) assert.equal(api.holderHeard("jobs", { type: t }), true, t);
-  for (const t of ["progress", "status", "start", "last_cmd"]) assert.equal(api.holderHeard("jobs", { type: t }), false, t);
-  for (const t of ["scheduled", "unscheduled", "paused", "resumed", "schedule_fired"]) assert.equal(api.holderHeard("schedules", { type: t }), true, t);
-  for (const t of ["list", "schedule", "history"]) assert.equal(api.holderHeard("schedules", { type: t }), false, t);
-  assert.equal(api.holderHeard("jobs", { type: "job_done", error: "refused" }), false, "a refusal is no event");
+test("what re-reads a scheduler: its schedule events, never a call's copy", () => {
+  for (const t of ["scheduled", "unscheduled", "paused", "resumed", "schedule_fired"]) assert.equal(api.schedulesHeard({ type: t }), true, t);
+  for (const t of ["list", "schedule", "history"]) assert.equal(api.schedulesHeard({ type: t }), false, t);
+  assert.equal(api.schedulesHeard({ type: "scheduled", error: "refused" }), false, "a refusal is no event");
 });
 
 test("treeRows carries a holder's count on its row", () => {
@@ -79,9 +81,16 @@ class El {
     if (v === "") this.children = [];
   }
   set innerHTML(_v) {}
-  appendChild(c) {
-    this.children.push(c);
+  insertBefore(c, at) {
+    this.children.splice(at === null ? this.children.length : this.children.indexOf(at), 0, c);
+    c.parentNode = this;
     return c;
+  }
+  appendChild(c) {
+    return this.insertBefore(c, null);
+  }
+  remove() {
+    this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
   }
   setAttribute() {}
   addEventListener() {}
@@ -154,6 +163,11 @@ function start(first, chats, holders, withPage = true) {
     shown,
     reads,
     watching: () => Object.keys(ears).filter((k) => (ears[k] || []).length > 0).sort(),
+    /** the list's own agent says something */
+    told: async (ev) => {
+      heard(ev);
+      await flush();
+    },
     emit: async (id, ev) => {
       (ears[id] || []).forEach((fn) => fn(ev));
       await flush();
@@ -176,21 +190,20 @@ test("an exec agent with a running job shows the count; a second job adds to it;
   await flush();
   try {
     assert.deepEqual(list.shown(), { box: "1 job" });
-    assert.deepEqual(list.watching(), ["box"], "the page's leg hears the exec agent's own events");
+    assert.deepEqual(list.watching(), [], "the exec agent itself is not watched: all its output would come");
     jobs["box"] = { jobs: [running(7), running(8)] };
-    await list.emit("box", { type: "job_started", job_id: 8, command: "cargo", args: ["test"] });
+    await list.told({ type: "status_changed", agent: "box", phase: "running" });
     assert.deepEqual(list.shown(), { box: "2 jobs" });
-    // an output line reads nothing again
+    // a chat's status reads no jobs
     const before = list.reads.length;
-    await list.emit("box", { type: "progress", job_id: 8, n: 1, line: "Compiling", stream: "stdout" });
-    assert.equal(list.reads.length, before, "a progress line is no read");
+    await list.told({ type: "status_changed", agent: "chat", phase: "thinking" });
+    assert.equal(list.reads.length, before, "a chat's status is no read");
     jobs["box"] = { jobs: [{ ...running(7), status: "done", exit_code: 0 }, { ...running(8), status: "failed", exit_code: 1 }] };
-    await list.emit("box", { type: "job_done", job_id: 8, exit_code: 1, ok: false });
+    await list.told({ type: "status_changed", agent: "box", phase: "done" });
     assert.deepEqual(list.shown(), {}, "both ended: the row shows no count");
   } finally {
     list.unmount();
   }
-  assert.deepEqual(list.watching(), [], "the unmount ends the holders' watches");
 });
 
 test("a scheduler shows its schedules and the next run; a change it publishes reads it again", async () => {
@@ -207,9 +220,11 @@ test("a scheduler shows its schedules and the next run; a change it publishes re
     schedules["timer"] = { schedules: [] };
     await list.emit("timer", { type: "unscheduled", schedule_id: "s1" });
     assert.deepEqual(list.shown(), {});
+    assert.deepEqual(list.watching(), ["timer"]);
   } finally {
     list.unmount();
   }
+  assert.deepEqual(list.watching(), [], "the unmount ends the scheduler's watch");
 });
 
 test("a holder the page's leg may not read (no line) shows nothing, and the list draws on", async () => {
@@ -229,10 +244,15 @@ test("a holder that leaves the tree is heard no more; one that comes is read", a
   const list = start(node("root", "core.tools", [node("chat", "ai_chat.tools", [node("box", "exec_bridge.tools")])]), ["chat"], { jobs });
   await flush();
   try {
-    assert.deepEqual(list.watching(), ["box"]);
-    await list.change(node("root", "core.tools", [node("chat", "ai_chat.tools", [node("exec", "exec_bridge.tools")])]));
-    assert.deepEqual(list.watching(), ["exec"]);
+    assert.deepEqual(list.shown(), { box: "1 job" });
+    await list.change(node("root", "core.tools", [node("chat", "ai_chat.tools", [node("exec", "exec_bridge.tools"), node("timer", "scheduler.tools")])]));
+    assert.deepEqual(list.watching(), ["timer"]);
     assert.deepEqual(list.shown(), { exec: "2 jobs" });
+    const before = list.reads.length;
+    await list.told({ type: "status_changed", agent: "box", phase: "done" });
+    assert.equal(list.reads.length, before, "the one that left is not read");
+    await list.change(node("root", "core.tools", [node("chat", "ai_chat.tools", [node("exec", "exec_bridge.tools")])]));
+    assert.deepEqual(list.watching(), []);
   } finally {
     list.unmount();
   }
@@ -247,4 +267,55 @@ test("a page with no holder reads (an older host) draws the list with no counts"
   } finally {
     list.unmount();
   }
+});
+
+// #1522: the page has ONE watch on an agent, whoever asked for it. The list held one on every exec agent, so their whole
+// output came to the page, and a terminal whose view was closed kept a viewer that reads nothing: past its limit it
+// stopped its program
+test("an exec agent's output comes only while its terminal is open, and the closed terminal is given back (#1522)", async () => {
+  const f = fakeSockets();
+  const ws = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory });
+  const s = f.last();
+  s.open();
+  const tree = node("root", "core.tools", [node("chat", "ai_chat.tools", [node("box", "exec_bridge.tools")])]);
+  const jobs = { jobs: [running(7)] };
+  let heard = () => {}, reads = 0;
+  const vm = new api.AgentsVM({
+    id: "agents",
+    bus: { post() {}, on: () => () => {} },
+    clock: fakeClock(0),
+    page: { jobs: () => (reads++, Promise.resolve(jobs)), schedules: () => Promise.resolve({}), watch: (id, fn) => ws.watch(id, fn) },
+    agent: {
+      call: (p) => Promise.resolve(p.type === "tree" ? { tree } : p.type === "chats" ? { tree: ["chat"] } : { inquiries: [] }),
+      reflect: () => Promise.resolve({}),
+      on: (fn) => ((heard = fn), () => {}),
+    },
+  });
+  await flush();
+  // the server sends an agent's events while the socket watches it
+  let bytes = 0;
+  const print = () => {
+    const watched = s.frames("watch").filter((w) => w.src === "box").length > s.frames("unwatch").filter((w) => w.src === "box").length;
+    for (let i = 0; watched && i < 250; i++) {
+      const ev = { type: "event", src: "box", payload: { type: "output", job_id: 9, data: "x".repeat(4096) } };
+      bytes += encodeFrame(ev).data.length;
+      s.push(ev);
+    }
+    return bytes;
+  };
+  assert.equal(print(), 0, "no terminal is open: none of its output comes");
+  const close = ws.watch("box", () => {});
+  assert.ok(print() > 1_000_000, "its terminal reads it");
+  close();
+  assert.deepEqual(s.frames("unwatch").map((w) => w.src), ["box"], "the view that read it left");
+  // the count stays live by what the list itself is told
+  assert.equal(vm.counts.value["box"], "1 job");
+  jobs.jobs.push(running(8));
+  heard({ type: "status_changed", agent: "box", phase: "running" });
+  heard({ type: "status_changed", agent: "box", phase: "running" });
+  await flush();
+  assert.equal(vm.counts.value["box"], "2 jobs");
+  assert.deepEqual(vm.status.value, {}, "an exec agent has no state of a chat");
+  vm.dispose();
+  ws.close();
 });

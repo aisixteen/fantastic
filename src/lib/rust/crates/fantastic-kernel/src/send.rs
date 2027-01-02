@@ -498,6 +498,11 @@ impl Kernel {
         // in-process `Arc<Kernel>` use included) or a separate `try_send` used only
         // by the wire legs (two entry points). Both outcomes are loud and carry the
         // store's error text, so only the response SHAPE differs.
+        //
+        // What is named stays in RAM from here until it is joined (`start_item`).
+        let _holding = self
+            .ledger
+            .hold(items.iter().filter_map(|(it, _)| it.id.as_ref()));
         if self.store_id().is_some() && items.iter().any(|(it, _)| it.id.is_some()) {
             let named: Vec<Item> = items.iter().map(|(it, _)| it.clone()).collect();
             if let Err(e) = self.recall_executions(&named).await {

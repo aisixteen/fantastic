@@ -2,7 +2,7 @@
 // how it does. The box keeps its robot over every change, so it goes from one mood to the next.
 
 import { stand } from "../bundles/robot/stand.js";
-import { badgeOf, faceClass, icon, kindOf } from "./face.js";
+import { badgeOf, faceClass, icon, kindOf, ringAt } from "./face.js";
 
 /** The box of a picture: the icon of `handler`'s kind; a chat's robot comes over it. */
 export function faceBox(handler, chat) {
@@ -22,7 +22,9 @@ export function drawFace(box, { name, handler, chat, state, robot, mood, of, nea
   }
   const [face, badge] = box.children;
   const { cls, sign } = badgeOf(state);
-  // a badge made again would start its ring again
-  if (badge.className !== cls) [badge.className, badge.textContent] = [cls, sign];
+  if (badge.className !== cls) {
+    [badge.className, badge.textContent] = [cls, sign];
+    badge.style.setProperty("--sd", ringAt(Date.now()));
+  }
   if (chat && robot !== undefined) stand(face, { skin: robot, mood, name, of, near });
 }

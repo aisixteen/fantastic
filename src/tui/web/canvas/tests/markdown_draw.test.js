@@ -347,3 +347,100 @@ test("a message drawn again keeps the button of a block that did not change", ()
   assert.equal(again.root.all("button")[0], button);
   assert.deepEqual(again.calls, [], "the block with the path was not drawn again");
 });
+
+// ─── a message being written (#1520) ───────────────────────────────────────
+
+/** All there is to see of a drawn node, and what a copy of it gives. */
+const look = (n) => (n instanceof T ? n.data : { tag: n.tagName, cls: n.className, data: n.dataset, attrs: n.attrs, start: n.start, checked: n.checked, title: n.title, copy: selectedCopy(n), in: n.childNodes.map(look) });
+const selectedCopy = (n) => (n.tagName === "div" && n.className === "md" && n.textContent !== "" ? selectedSource(n, n.whole, everything(n)) : undefined);
+/** A range over every node but the last text: each block, item and row before it is taken whole, and the last one's words. */
+function everything(root) {
+  const leaves = [];
+  const walk = (n) => (n instanceof T ? leaves.push(n) : n.childNodes.forEach(walk));
+  walk(root);
+  const last = leaves.at(-1);
+  return { startContainer: leaves[0], startOffset: 0, endContainer: last, endOffset: Math.max(1, last.data.length - 1), intersectsNode: () => true };
+}
+
+// pieces of Markdown that open, close and cut each other short
+const BITS = ["word ", "two words", "\n", "\n", "\n\n", "\r\n", "\r", "  ", "$$", "$", "\\[", "\\]", "\n$$\n", "\\begin{align}", "\\end{align}", "```", "```rs\n", "\n```\n", "```math\n", "  ```js\n", "~~~sh\n", "~~~", "`", "- ", "\n- ", "\n  - ", "* ", "1. ", "\n2. ", "- [x] ", "> ", "\n> ", "# ", "\n## h\n", "---", "| a | b |\n", "|---|:-:|\n", "| 1 | *2* |\n", "|", "*", "**", "_", "~~", "[l](https://e.com)", "https://e.com/a ", "/* ", "*/", "//", "#", "'", '"', '"""', "'''", "\\", "fn main() { let x = 1", ".5e", "+3; }", "<!-", "- -->", "é😀", "key: v # c\n", "0x", "1F"];
+
+test("a message read and drawn piece by piece is, at every length, what the whole of it is read and drawn as (#1520)", () => {
+  let seed = 7;
+  const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const texts = Array.from({ length: 700 }, () => Array.from({ length: 4 + rnd(40) }, () => BITS[rnd(BITS.length)]).join(""));
+  texts.push("a\n2. b|\n- -->", "\n\n```js\nlet a\n", "x\n$$ a\n- b\n$$\nc");
+  // a code block of each language, with what a language may leave open
+  for (const lang of ["js", "json", "py", "rs", "sh", "yaml", "css", "html", "md", "", "unknown"]) for (let i = 0; i < 12; i++) texts.push(`so:\n\`\`\`${lang}\n${Array.from({ length: 30 }, () => BITS[rnd(BITS.length)].replace(/^\s*[`~]{3}.*$/m, "x")).join("")}\n\`\`\`\n\nand *then*`);
+  for (const text of texts) {
+    let root, ast;
+    for (let n = 0; n <= text.length; n = n === text.length ? n + 1 : Math.min(text.length, n + 1 + rnd(9))) {
+      const now = text.slice(0, n), whole = parseMarkdown(now);
+      ast = parseMarkdown(now, ast);
+      assert.deepEqual(ast, whole, `read: ${JSON.stringify(now)}`);
+      root = renderMarkdown(ast, doc, {}, root);
+      const once = renderMarkdown(whole, doc, {});
+      root.whole = once.whole = now;
+      assert.deepEqual(look(root), look(once), `drawn: ${JSON.stringify(now)}`);
+    }
+  }
+});
+
+/** What `run` costs: the regular expressions run and the elements and texts made. */
+function work(run) {
+  const was = RegExp.prototype.exec, { createElement, createTextNode } = doc;
+  const n = { read: 0, made: 0 };
+  RegExp.prototype.exec = function (s) { n.read++; return was.call(this, s); };
+  doc.createElement = (t) => (n.made++, createElement(t));
+  doc.createTextNode = (t) => (n.made++, createTextNode(t));
+  try {
+    run();
+  } finally {
+    RegExp.prototype.exec = was;
+    Object.assign(doc, { createElement, createTextNode });
+  }
+  return n;
+}
+
+test("an answer of 40,000 characters in pieces is read and coloured about once, whatever it is made of (#1520)", () => {
+  const code = Array.from({ length: 1000 }, (_, i) => `    let row_${i} = "v${i}"; // step ${i}`).join("\n");
+  const kinds = {
+    "one code block": `Here it is:\n\`\`\`rust\n${code}\n\`\`\`\nDone.`,
+    paragraphs: Array.from({ length: 200 }, (_, i) => `Part ${i} says **so** with \`code ${i}\` and ${"more words ".repeat(14)}.`).join("\n\n"),
+    "one list": Array.from({ length: 400 }, (_, i) => `- item ${i} is *long* and has \`code ${i}\` in it, ${"and words ".repeat(5)}`).join("\n"),
+    "a table": `| a | b |\n|---|---|\n${Array.from({ length: 800 }, (_, i) => `| row ${i} of **it** | \`v${i}\` and some more words here |`).join("\n")}`,
+    "code in a list": `1. so\n\n   \`\`\`rust\n${code.replace(/^/gm, "   ")}\n   \`\`\`\n2. done`,
+  };
+  const cost = {};
+  for (const [kind, text] of Object.entries(kinds)) {
+    const once = work(() => draw(text));
+    let root, ast;
+    const grown = work(() => {
+      for (let n = 0; n < text.length + 50; n += 50) {
+        ast = parseMarkdown(text.slice(0, n), ast);
+        root = renderMarkdown(ast, doc, {}, root);
+      }
+    });
+    cost[kind] = { characters: text.length, once, grown };
+  }
+  const said = JSON.stringify(cost);
+  // (a paragraph is drawn anew with each piece of it)
+  for (const [kind, { once, grown }] of Object.entries(cost)) assert.ok(grown.made < (kind === "paragraphs" ? 6 : 3) * once.made, `${kind}: made ${said}`);
+  // the lines of a list are looked at again, their words are not; what stands at the top of the answer is not looked at
+  for (const kind of ["one code block", "paragraphs"]) assert.ok(cost[kind].grown.read < 6 * cost[kind].once.read, `${kind}: read ${said}`);
+});
+
+test("code being written keeps the nodes of what is coloured, and its block stays one node to its end (#1520)", () => {
+  let ast, root;
+  const grow = (md) => {
+    ast = parseMarkdown(md, ast);
+    return (root = renderMarkdown(ast, doc, {}, root));
+  };
+  grow("So:\n```js\nlet a = 1;\nlet b");
+  const pre = root.all("pre")[0], let_ = pre.cls("tk-kw")[0];
+  assert.equal(let_.textContent, "let");
+  grow("So:\n```js\nlet a = 1;\nlet b = 2;\n``");
+  grow("So:\n```js\nlet a = 1;\nlet b = 2;\n```\n\nDone");
+  assert.ok(root.all("pre")[0] === pre && pre.cls("tk-kw")[0] === let_);
+  assert.equal(pre.textContent, "let a = 1;\nlet b = 2;");
+});

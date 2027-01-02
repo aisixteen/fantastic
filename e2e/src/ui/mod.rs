@@ -2015,6 +2015,29 @@ impl<'p> AgentsList<'p> {
         f.type_text(text).await
     }
 
+    /// The ring around the focused search box: `{drawn, cut}`, `cut` the px of it that an area
+    /// which clips what it holds leaves out, on the side it leaves out most.
+    ///
+    /// # Errors
+    /// The search box is absent.
+    pub async fn filter_ring(&self) -> crate::Result<Value> {
+        let f = self.ui.at(&[Self::root(), Q::part("filter")]);
+        f.eval(
+            r"(i) => {
+  const box = i.parentElement, s = getComputedStyle(box).boxShadow, out = s === 'none' || s.includes('inset') ? 0 : Math.max(...[...s.matchAll(/(-?[\d.]+)px/g)].map((m) => +m[1]));
+  const b = box.getBoundingClientRect();
+  let cut = 0;
+  for (let e = box; e; e = e.parentElement ?? e.getRootNode().host) {
+    if (e === box || getComputedStyle(e).overflowX === 'visible') continue;
+    const r = e.getBoundingClientRect();
+    cut = Math.max(cut, r.left - (b.left - out), b.right + out - r.right, r.top - (b.top - out));
+  }
+  return {drawn: s !== 'none', cut};
+}",
+        )
+        .await
+    }
+
     /// Set the Full switch (the whole kernel tree), then wait for it to say so.
     ///
     /// # Errors

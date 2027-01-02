@@ -101,7 +101,8 @@ mod peer;
 
 /// The ping interval — the server pings an idle
 /// socket every 20 s. A ping with no pong by the next one
-/// closes the socket `1011 keepalive ping timeout`.
+/// closes the socket `1011 keepalive ping timeout`, unless bytes went
+/// through since the last look: a slow line is no dead one (`crate::alive`).
 pub(crate) const PING_INTERVAL: Duration = Duration::from_secs(20);
 /// The close code websockets uses when the keepalive ping goes unanswered.
 pub(crate) const CLOSE_INTERNAL_ERROR: u16 = 1011;
@@ -125,7 +126,7 @@ const INBOUND_PAYLOAD_KEY: &str = "payload";
 /// One upgraded socket: tungstenite over the byte stream that carries the
 /// negotiated permessage-deflate (see `handlers::ws_upgrade`).
 pub(crate) type Socket = tokio_tungstenite::WebSocketStream<
-    DeflateStream<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>,
+    DeflateStream<crate::alive::Alive<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>>,
 >;
 
 /// Track one in-flight `call` dispatch, PRUNING the finished ones first.
@@ -318,6 +319,7 @@ pub(crate) fn make_client_id() -> String {
 pub(crate) async fn ws_loop(
     state: AppState,
     socket: Socket,
+    signs: Arc<std::sync::atomic::AtomicU64>,
     host_agent_id: AgentId,
     leg_agent_id: AgentId,
 ) {
@@ -459,11 +461,17 @@ pub(crate) async fn ws_loop(
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping.tick().await; // the first tick completes immediately; skip it
     let mut awaiting_pong = false;
+    let mut seen = 0;
 
     loop {
         let msg = tokio::select! {
             msg = stream.next() => msg,
             _ = ping.tick() => {
+                let signs = signs.load(std::sync::atomic::Ordering::Relaxed);
+                let moved = std::mem::replace(&mut seen, signs) != signs;
+                if awaiting_pong && moved {
+                    continue;
+                }
                 if awaiting_pong {
                     let _ = out_tx
                         .send(Out::Close(Some(CloseFrame {
