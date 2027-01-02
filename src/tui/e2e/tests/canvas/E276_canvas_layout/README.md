@@ -40,7 +40,7 @@ with its run (`wide: 3 …`). The `webkit` run opens the page in a WebKitGTK win
 | narrow | 7 | a tab narrower than 768px draws the canvas edge to edge (the tab's own width, read from the page's state: a browser window may not go as narrow as the registry asks): no sidebar |
 | narrow | 7b | #1288: its `lists` button (a real click) opens the sidebar over the column, its kernels and agents lists drawn and the canvas still edge to edge; a click beside them closes them |
 | narrow | 7c | #1288: with the lists open, a real click on a guest's row (the chat `g276`, made on the garage sub-canvas: no cell of this canvas) opens it as the column, edge to edge, its view drawn, and the lists close |
-| narrow | 7d | #1366: that guest's head reaches the tab's edge: no room is kept for the view switch, which is not drawn there |
+| narrow | 7d | #1366: that guest's head ends where the day and night switch begins (#1526): no room is kept for the view switch, which is not drawn there |
 | each | 8 | no page error |
 
 In the narrow run checks 1-3, 6, 9 and 10 do not apply: under 768px the page draws no sidebar beside
