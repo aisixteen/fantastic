@@ -33,7 +33,7 @@ const picks = (kernel) => kernel.sent("kernel", "update_agent");
 
 test("the shape: the skins in the agent's order, the pick, and the backdrop's skin when there is none", () => {
   const s = skinShape({ skin: "ember", stock: STOCK }, "web");
-  assert.deepEqual([s.picked, s.used, s.note, s.skins.map((k) => k.name)], ["ember", "ember", "the note of ember", ["day", "dark", "glass", "ember"]]);
+  assert.deepEqual([s.picked, s.used, s.note, s.skins.map((k) => k.name)], ["ember", "ember", "the note of ember", ["day", "night", "dark", "glass", "ember"]]);
   const none = (backdrop) => skinShape({ skin: null, stock: STOCK }, backdrop);
   assert.deepEqual([none("web").picked, none("web").used, none("native").used], ["", "dark", "glass"]);
   assert.deepEqual(skinShape({ skin: null }, "web").skins, []);
@@ -116,7 +116,7 @@ test("the view: a button for each skin with its note and sample, the one in use 
     const { now, kernel, ctx } = make();
     const { body, unmount } = drawn(mount, ctx);
     await flush();
-    assert.deepEqual([body.parts["view-title"].textContent, body.parts["pill:pick"].textContent, body.parts["section-count"].textContent], ["dark", "Default", "4"]);
+    assert.deepEqual([body.parts["view-title"].textContent, body.parts["pill:pick"].textContent, body.parts["section-count"].textContent], ["dark", "Default", "5"]);
     assert.deepEqual(pressed(body), ["dark"]);
     assert.equal(body.parts["pick:dark"].textContent, "darkIn usethe note of dark");
     assert.equal(body.parts["sample:ember"].getAttribute("style"), sampleOf(stockSkin("ember").tokens));

@@ -19,13 +19,17 @@ import { compileSkin } from "./tokens.js";
 //              it), pick(name): the skin
 //              named, from the stock list, compiled; a name the list does not hold, or a skin
 //              that does not compile, is refused (said, and the skin shown stays)
-//   services   kernel (reflect, watch), id (the skin agent's), backdrop (this tab's: web or native)
+//              turn(): the day skin for the night one, or back, written into the agent's record as any pick is
+//   services   kernel (reflect, watch, call), id (the skin agent's), backdrop (this tab's: web or native)
 
 /** The stock skin each backdrop shows when the agent's record picks none. */
 export const DEFAULT_SKINS = { web: "dark", native: "glass" };
 
 /** The browser's own widgets (scrollbars, form controls) follow the skin: only `day` is light. */
 export const colorSchemeOf = (name) => (name === "day" ? "light" : "dark");
+
+/** What the day and night switch wears next: the other of the two; from any other skin, the one of the other light. */
+export const turnedFrom = (name) => (colorSchemeOf(name) === "light" ? "night" : "day");
 
 /** The stock list of a skin agent's reflect (entries without a name or tokens left out); null when the reply is none. */
 export function stockOf(reply) {
@@ -82,6 +86,13 @@ export class SkinVM extends ViewModel {
   /** The agent's own event: its record changed, so it is read again. */
   heard(ev) {
     if (ev?.type === "agent_updated") void this.read();
+  }
+
+  /** DAY FOR NIGHT, or back: the agent's record picks the other, and the page wears it on the agent's own event. Resolves
+   *  with null once written, else why not. */
+  turn() {
+    const skin = turnedFrom(untracked(() => this.name.value));
+    return this.kernel.call("kernel", { type: "update_agent", id: this.id, skin }).then((r) => (typeof r?.["error"] === "string" ? r["error"] : null));
   }
 
   /** Show the stock skin `name`. Null when shown; else why not (the skin shown stays). */

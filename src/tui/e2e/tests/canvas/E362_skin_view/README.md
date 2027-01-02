@@ -16,4 +16,6 @@ Large cell: 5. the same values, a click picks, and neither size scrolls sideways
 
 6. No error on the page.
 
-Pictures (`skin-<small|large>-<dark|day>.png`) are written beside the run's other files.
+7. The page's own day and night switch: each press turns the page, the record and what the button says, at 1400 px and at 390 px; a reload keeps the pick.
+
+Pictures (`skin-<small|large>-<dark|day|night>.png`) are written beside the run's other files.

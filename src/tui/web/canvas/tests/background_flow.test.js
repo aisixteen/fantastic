@@ -1,17 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { COLOURS, FPS, WIDEST, mountFlow, sizeOf } from "../src/bundles/backgrounds/flow.js";
-import { FRAGMENT } from "../src/bundles/backgrounds/flow_shader.js";
+import { FRAGMENT, VERTEX, fragmentOf } from "../src/bundles/backgrounds/flow_shader.js";
 import { SKIN_SCHEMA } from "../src/bundles/skin/schema.js";
 
 // a page's graphics and clock, each step taken by hand
-function stage({ calm = false, chip = true } = {}) {
+function stage({ calm = false, chip = true, skin = "day" } = {}) {
   const was = {}, set = (k, v) => { was[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
-  const s = { draws: 0, at: [], frames: [], waits: [], heard: new Map(), put: null, lost: 0 };
+  const s = { draws: 0, sources: [], at: [], frames: [], waits: [], heard: new Map(), put: null, lost: 0 };
   const on = (k, f) => s.heard.set(k, f);
-  const gl = new Proxy({}, { get: (_, k) => (k === "drawArrays" ? () => s.draws++ : k === "uniform1f" ? (_l, v) => s.at.push(v) : k === "getExtension" ? () => ({ loseContext: () => s.lost++ }) : k === "getProgramParameter" ? () => true : () => ({})) });
+  const gl = new Proxy({}, { get: (_, k) => (k === "drawArrays" ? () => s.draws++ : k === "uniform1f" ? (_l, v) => s.at.push(v) : k === "getExtension" ? () => ({ loseContext: () => s.lost++ }) : k === "getProgramParameter" ? () => true : k === "shaderSource" ? (_s, text) => s.sources.push(text) : () => ({})) });
   const canvas = (ctx) => ({ style: {}, setAttribute() {}, addEventListener: on, remove: () => (s.put = null), getContext: (kind) => (kind === "webgl2" ? ctx : { fillRect() {}, getImageData: () => ({ data: [1, 2, 3, 255] }) }) });
-  set("document", { hidden: false, documentElement: {}, createElement: () => canvas(chip ? gl : null), addEventListener: on, removeEventListener: (k) => s.heard.delete(k) });
+  set("document", { hidden: false, documentElement: { dataset: { skin } }, createElement: () => canvas(chip ? gl : null), addEventListener: on, removeEventListener: (k) => s.heard.delete(k) });
   set("matchMedia", () => ({ matches: calm, addEventListener() {}, removeEventListener() {} }));
   set("getComputedStyle", () => ({ getPropertyValue: () => "red" }));
   set("MutationObserver", class { constructor(f) { s.skin = f; } observe() {} disconnect() {} });
@@ -35,7 +35,7 @@ test("the moving light is a small drawing, a few times a second, in colours the 
   assert.ok(Math.max(...sizeOf(900, 9000)) <= WIDEST && FPS <= 30);
   const has = new Set(SKIN_SCHEMA.map((t) => t.path));
   assert.deepEqual(COLOURS.filter((c) => !has.has(c)), []);
-  assert.ok(FRAGMENT.includes(`uniform vec3 C[${COLOURS.length}]`));
+  for (const name of ["day", "night"]) assert.ok(fragmentOf(name).includes(`uniform vec3 C[${COLOURS.length}]`), name);
 });
 
 test("it moves with the clock, rests while the page is not seen, takes a new skin, and goes with its graphics", () => {
@@ -85,5 +85,27 @@ test("less motion asked for: one still picture; no graphics chip: none, and the 
     assert.equal(none.put, null);
   } finally {
     none.end();
+  }
+});
+
+test("the night skin has a drawing of its own: turning the page changes it, a skin that shares one does not", () => {
+  const s = stage();
+  const fragments = () => s.sources.filter((t) => t !== VERTEX);
+  const wear = (name) => {
+    document.documentElement.dataset.skin = name;
+    s.skin();
+    s.step(1000);
+  };
+  try {
+    mountFlow(s.el, () => {});
+    wear("ember");
+    assert.deepEqual(fragments(), [FRAGMENT]);
+    wear("night");
+    wear("day");
+    assert.deepEqual(fragments(), [FRAGMENT, fragmentOf("night"), FRAGMENT]);
+    assert.notEqual(fragmentOf("night"), FRAGMENT);
+    assert.equal(s.draws, 3);
+  } finally {
+    s.end();
   }
 });

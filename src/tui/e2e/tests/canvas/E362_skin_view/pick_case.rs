@@ -150,7 +150,7 @@ impl Picks {
             .eval("(e) => (e.scrollIntoView({block: 'end'}), true)")
             .await?;
         pg.mouse("mouseMoved", 1390.0, 880.0, 0, 0).await?;
-        for skin in ["day", "dark"] {
+        for skin in ["day", "night", "dark"] {
             self.set(rig, "skin", json!(skin)).await?;
             ui.expect(&format!("the {skin} skin"), 10.0, || async {
                 Ok(ui.skin().await?.as_deref() == Some(skin))
@@ -270,9 +270,68 @@ impl Picks {
             json!({"small": small, "large": large, "click": click}),
         );
 
+        if self.id == "skin" {
+            self.day_and_night(rig, pg, &ui, r, info).await?;
+        }
+
         let errors = page_errors(&pg.logs());
         r.set("6 the page has no error", errors.is_empty());
         info.insert("console".into(), json!(errors));
+        Ok(())
+    }
+
+    /// THE PAGE'S OWN SWITCH: each press turns the page, the agent's record and the view; what it says is where the next
+    /// press leads; a page opened anew, and one as narrow as a phone, wear the pick and turn it too.
+    async fn day_and_night(
+        &self,
+        rig: &Rig,
+        pg: &Page,
+        ui: &Ui<'_>,
+        r: &mut Checks,
+        info: &mut Map<String, Value>,
+    ) -> Result<()> {
+        self.set(rig, self.id, Value::Null).await?;
+        self.agrees(rig, ui).await?;
+        let mut seen = vec![
+            json!({"says": ui.canvas().theme_switch().attr("aria-label").await?, "grounds": ui.ground().await?}),
+        ];
+        for (width, height, name) in [
+            (1400, 900, "day"),
+            (1400, 900, "night"),
+            (1400, 900, "day"),
+            (390, 844, "night"),
+        ] {
+            pg.viewport(width, height).await?;
+            pg.settled().await?;
+            ui.canvas().theme_switch().click().await?;
+            let ok = ui
+                .until(15.0, || async {
+                    Ok(self.wanted(rig).await?["title"] == name
+                        && ui.skin().await?.as_deref() == Some(name))
+                })
+                .await?;
+            seen.push(json!({"name": name, "ok": ok, "says": ui.canvas().theme_switch().attr("aria-label").await?, "grounds": ui.ground().await?}));
+        }
+        // the page opened anew has nothing of the old one
+        pg.js("(globalThis.__before = true, setTimeout(() => location.reload(), 0), true)")
+            .await?;
+        let kept = ui
+            .until(30.0, || async {
+                Ok(
+                    pg.js("globalThis.__before === undefined").await? == json!(true)
+                        && ui.skin().await?.as_deref() == Some("night"),
+                )
+            })
+            .await?;
+        pg.viewport(1400, 900).await?;
+        let says: Vec<&str> = seen.iter().filter_map(|s| s["says"].as_str()).collect();
+        r.set(
+            "7 the page's own switch turns day to night and back, wide and narrow, and a reload keeps it",
+            kept && seen[1..].iter().all(|s| s["ok"] == json!(true))
+                && says == ["Day theme", "Night theme", "Day theme", "Night theme", "Day theme"]
+                && seen[1]["grounds"] != seen[2]["grounds"],
+        );
+        info.insert("day and night".into(), json!({"steps": seen, "kept": kept}));
         Ok(())
     }
 
@@ -310,7 +369,7 @@ impl Picks {
         }
         r.set(
             "1b each skin's sample is painted with its own colours",
-            seen.len() == 4 && seen.iter().all(|s| s["token"] == s["drawn"]),
+            seen.len() == 5 && seen.iter().all(|s| s["token"] == s["drawn"]),
         );
         info.insert("samples".into(), json!(seen));
         Ok(())

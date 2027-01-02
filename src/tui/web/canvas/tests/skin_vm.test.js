@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SkinVM, colorSchemeOf, stockOf } from "../src/bundles/skin/skin_vm.js";
-import { STOCK_SKINS, skinShown } from "./skin_stock.js";
+import { SkinVM, colorSchemeOf, stockOf, turnedFrom } from "../src/bundles/skin/skin_vm.js";
+import { compileSkin } from "../src/bundles/skin/tokens.js";
+import { STOCK_SKINS, skinShown, stockSkin } from "./skin_stock.js";
 import { readOnOpen } from "../src/client/boot.js";
 import { fakeKernel, flush } from "./testkit.js";
 
@@ -121,4 +122,41 @@ test("a read a draining kernel refuses is a cut, not a refusal: the skin shown s
   assert.equal(vm.name.value, "day");
   // any other refusal is said
   assert.match(vm.took({ error: "gone", reason: "not_found" }), /answered no stock list/);
+});
+
+test("the switch: day turns to night and night to day; from a dark skin of another name the day is next", async () => {
+  assert.deepEqual(["day", "night", "dark", "ember", "glass"].map(turnedFrom), ["night", "day", "day", "day", "day"]);
+  let reply = { skin: null, stock: STOCK_SKINS };
+  let refuse = "";
+  const kernel = fakeKernel({ replies: { reflect: () => reply, update_agent: (_t, p) => (refuse === "" ? ((reply = { ...reply, skin: p.skin }), { ok: true }) : { error: refuse }) } });
+  const vm = new SkinVM({ kernel, id: "skin", backdrop: "web" });
+  await vm.read();
+  const press = async () => {
+    const why = await vm.turn();
+    kernel.emit("skin", { type: "agent_updated", id: "skin" });
+    await flush();
+    return [why, vm.name.value];
+  };
+  assert.deepEqual(await press(), [null, "day"]);
+  assert.deepEqual(await press(), [null, "night"]);
+  assert.deepEqual(await press(), [null, "day"]);
+  assert.deepEqual(kernel.sent("kernel", "update_agent").map((p) => [p.id, p.skin]), [["skin", "day"], ["skin", "night"], ["skin", "day"]]);
+  refuse = "no line";
+  assert.deepEqual(await press(), ["no line", "day"], "refused: said, and the skin stays");
+});
+
+test("the night skin reads well: every text of it on its page, its cells and its popups", () => {
+  const night = compileSkin(stockSkin("night").tokens).skin.values;
+  const light = (path) => {
+    const c = night.get(path).components.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+  const grounds = ["color.page.bg", "color.surface.cell", "color.surface.cell-lit", "color.surface.popup"];
+  for (const [least, texts] of [
+    [12, ["bright", "primary", "cool"].map((t) => `color.text.${t}`)],
+    [7, ["color.text.muted", "color.text.subtle", "color.accent.text", "color.status.ok", "color.status.warn", "color.status.info"]],
+    [4.5, ["color.text.faint", "color.text.dim", "color.accent.base", "color.status.error", ...["keyword", "string", "comment", "number", "type", "punct"].map((t) => `color.syntax.${t}`)]],
+  ])
+    for (const t of texts) for (const g of grounds) assert.ok(contrast(t, g) >= least, `${t} on ${g}: ${contrast(t, g).toFixed(1)}`);
 });
