@@ -10,6 +10,7 @@ function page(views, files, { watches = true } = {}) {
   const watched = [];
   const heard = new Map();
   const back = new Set();
+  const gone = new Set();
   const picture = pagePicture({
     view: async (dir) => {
       log.push(`view ${dir}`);
@@ -17,6 +18,7 @@ function page(views, files, { watches = true } = {}) {
     },
     on: (id, fn) => (heard.set(id, fn), () => heard.delete(id)),
     onReconnect: (fn) => (back.add(fn), () => back.delete(fn)),
+    gone: (id) => gone.has(id),
     call: async (id, p) => {
       if (p.type !== "read_stream") {
         watched.push(`${p.type} ${p.path}`);
@@ -34,7 +36,7 @@ function page(views, files, { watches = true } = {}) {
     heard.get(id)?.({ type: "changed", path, kind: "modified" });
     await new Promise((r) => setTimeout(r, 0));
   };
-  return { picture, log, watched, changed, reconnect: () => [...back].forEach((fn) => fn()) };
+  return { picture, log, watched, changed, gone, reconnect: () => [...back].forEach((fn) => fn()) };
 }
 const reads = (log) => log.filter((l) => l.includes("read_stream")).length;
 
@@ -87,6 +89,29 @@ test("after the page's socket came back every picture is read anew", async () =>
   await new Promise((r) => setTimeout(r, 5));
   await w.picture("plots/a.png");
   assert.equal(reads(w.log), 2);
+});
+
+test("a picture whose folder view was deleted is read anew, through another view", async () => {
+  const views = { plots: "v1" };
+  const files = { "plots/a.png": new Uint8Array(5) };
+  const { picture, log, gone } = page(views, files);
+  (await picture("plots/a.png")).free();
+  gone.add("v1");
+  views["plots"] = "v2";
+  files["plots/a.png"] = new Uint8Array(9);
+  assert.equal((await picture("plots/a.png")).url, "blob:image/png:9");
+  assert.equal(log.at(-1), "v2 read_stream plots/a.png 0");
+});
+
+test("two pictures of a folder whose view was deleted share its one new view", async () => {
+  const views = { plots: "v1" };
+  const files = { "plots/a.png": new Uint8Array(5), "plots/b.png": new Uint8Array(6) };
+  const { picture, log, gone } = page(views, files);
+  for (const path of Object.keys(files)) (await picture(path)).free();
+  gone.add("v1");
+  views["plots"] = "v2";
+  await Promise.all(Object.keys(files).map((path) => picture(path)));
+  assert.deepEqual(log.filter((l) => l.startsWith("view ")), ["view plots", "view plots"]);
 });
 
 test("the page keeps so many pictures: the one asked for longest ago goes, and its watch with it", async () => {

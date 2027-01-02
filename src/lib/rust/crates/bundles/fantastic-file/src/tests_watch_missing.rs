@@ -231,7 +231,8 @@ async fn fifty_quick_nested_creates_each_fire_added() {
         let tmp = tempfile::TempDir::new().unwrap();
         let k = kernel(&tmp, json!(["."])).await;
         let mut rx = inbox(&k).await;
-        call(&k, json!({"type": "watch_path", "path": "a/b/c.txt"})).await;
+        let r = call(&k, json!({"type": "watch_path", "path": "a/b/c.txt"})).await;
+        assert_eq!(r["watching"], "a/b/c.txt", "run {run}: {r}");
         let served = tmp.path().join("served");
         std::fs::create_dir(served.join("a")).unwrap();
         std::fs::create_dir(served.join("a").join("b")).unwrap();
@@ -242,6 +243,8 @@ async fn fifty_quick_nested_creates_each_fire_added() {
                 .is_some(),
             "run {run}: no added event for a/b/c.txt"
         );
+        // the system gives one user a fixed number of watchers (Linux: 128)
+        call(&k, json!({"type": "unwatch_path", "path": "a/b/c.txt"})).await;
     }
 }
 

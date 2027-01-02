@@ -39,6 +39,7 @@ test("a card of 8 pictures beside a 30 MB file over 2 MB/s: they share one line,
     revoke: () => {},
     on: () => () => {},
     onReconnect: () => () => {},
+    gone: () => false,
   });
   let cardAt = 0;
   const card = Promise.all(Object.keys(files).slice(1).map(picture)).then(() => (cardAt = line.now));

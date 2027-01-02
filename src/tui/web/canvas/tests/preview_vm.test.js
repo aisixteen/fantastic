@@ -392,6 +392,29 @@ test("a picture that changes ten times while it is read is not sent ten times: t
   vm.dispose();
 });
 
+test("a file that is written without a rest is shown when it is opened, or said to change, not only once the writes end", async (t) => {
+  const body = (i) => String(i % 10).repeat(600_000);
+  for (const [path, write] of [["plot.png", body], ["train.log", (i) => `${i} `.padEnd(39, "x").concat("\n").repeat(15_000)]]) {
+    const b = disk();
+    b.put(path, write(0));
+    const { line, vm } = overLine(t, b, path);
+    const seen = [];
+    for (let i = 1; i <= 60; i++) {
+      line.at(line.now + 250 * i, () => {
+        b.put(path, write(i));
+        // a text whose pages are of several states is not shown, it says so
+        seen.push(vm.body.value.k !== "message" || vm.body.value.text.includes("kept changing"));
+      });
+    }
+    await line.drain();
+    t.diagnostic(`${path}: ${seen.indexOf(true)} writes before something was shown`);
+    assert.ok(seen.slice(0, 30).includes(true), `${path}: nothing was shown while it was written`);
+    const last = vm.body.value;
+    assert.equal(path === "plot.png" ? said(last).bytes : last.text, write(60), "the newest is shown at the end");
+    vm.dispose();
+  }
+});
+
 test("a long text that changes ten times is read one read at a time", async (t) => {
   const b = disk();
   const body = (i) => `${i} `.padEnd(39, "x").concat("\n").repeat(20_000);

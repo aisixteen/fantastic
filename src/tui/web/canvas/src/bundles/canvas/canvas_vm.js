@@ -49,7 +49,7 @@ import { zoomAbout } from "../files/drag.js";
 //              at (the chosen cell while it is shown), far (the cells are cards), empty (nothing is on the canvas)
 //   commands   took(state), heard(event), select(id), remove(id), setMode(mode), resized(...), toggleSide(), listAsks(msg, remote),
 //              wheel(deltaY, at), zoomTick(centre), panTo(ox, oy), scrolled(x, y), glideTick(p), choose(id), added(id), reveal(r), moveTo(id),
-//              view(id, focus), open(item, make, how), openPath(target, make), openAmong(path, make), back(), readerOf(dir, presets), escape(popupOpen, typing), listReady(from), whenList(), toast(text), and the
+//              view(id, focus), open(item, make, how), openPath(target, make), openAmong(path, make), back(), readerOf(dir, presets), hide(id), escape(popupOpen, typing), listReady(from), whenList(), toast(text), and the
 //              frame controls (`controls`: move, lock, hide, show, min, max, delete)
 //   services   kernel (the page's socket: call, reflect, watch), canvas (its id), bus, storage, clock
 //
@@ -113,8 +113,9 @@ export class CanvasVM extends ViewModel {
   #showing = new Map();
   #reads = new Set();
   // the views an opened file shows in One and nowhere else: for the canvas they stay hidden, so what is opened in One
-  // leaves the free canvas and the columns as they are. To this page they show until the file is closed (`#ended`)
-  #inOne = new Set();
+  // leaves the free canvas and the columns as they are. To this page they show until the file is closed (`#ended`).
+  // Each with what the canvas said of it last: hidden, or shown by another page or an agent meanwhile
+  #inOne = new Map();
 
   constructor({ kernel, canvas, bus = null, storage = null, clock = globalThis, width = 1280, pane = { width: 1280, height: 800 }, lists = true, glides = () => false }) {
     super();
@@ -146,6 +147,8 @@ export class CanvasVM extends ViewModel {
 
   /** The canvas's `state` reply (raw): the model again, fit's pick and the docked kept. `news`: the events newer than it. */
   took(raw, news = []) {
+    for (const c of Array.isArray(raw?.["cells"]) ? raw["cells"] : []) this.#said(c);
+    for (const p of news) if (p["type"] === "frame") this.#said(p["cell"]);
     const s = stateOf(Array.isArray(raw?.["cells"]) ? { ...raw, cells: raw["cells"].map((c) => shownCell(c, this.#inOne)) } : raw, this.canvas);
     batch(() => {
       const m = modelOf(s, this.model.value.picked, this.model.value.docked, this.model.value.opened);
@@ -161,6 +164,7 @@ export class CanvasVM extends ViewModel {
   heard(p) {
     const showing = p["type"] === "frame" && this.#showing.has(p["cell"]?.["id"]) ? p["cell"]["id"] : null;
     for (const read of this.#reads) read.news.push({ p, showing });
+    if (p["type"] === "frame") this.#said(p["cell"]);
     const r = heard(this.model.value, p["type"] === "frame" ? { ...p, cell: shownCell(shownCell(p["cell"], this.#showing), this.#inOne) } : p);
     batch(() => {
       if (r.model !== this.model.value) this.model.value = r.model;
@@ -403,6 +407,14 @@ export class CanvasVM extends ViewModel {
     return id;
   }
 
+  /** Hide the cell `id` (its head's ✕ and menu). A file opened in One is closed; for the canvas it is hidden already,
+   *  unless another page or an agent has shown it meanwhile. */
+  hide(id) {
+    const hidden = this.#inOne.get(id);
+    if (hidden !== undefined) this.back();
+    if (hidden !== true) this.controls.hide(id);
+  }
+
   /** Back from the opened file (its preview's Back, the browser's own): the pane as it was before it, the camera too;
    *  the list selects what fit shows again. Under 768px the views it showed are hidden again. False: none is open. */
   back() {
@@ -505,7 +517,7 @@ export class CanvasVM extends ViewModel {
       const hidden = this.model.value.cells.get(id)?.place.hidden === true;
       how = { ...how, fresh: how.fresh === true || hidden };
       if (fit && how.fresh) {
-        this.#inOne.add(id);
+        this.#inOne.set(id, true);
         if (!hidden) this.controls.hide(id);
       } else if (hidden) this.controls.show(id);
       const cells = new Map(this.model.value.cells);
@@ -520,11 +532,16 @@ export class CanvasVM extends ViewModel {
     return flash;
   }
 
-  // the file opened in One is closed: the views only One showed are hidden on this page too, as they are on the canvas
+  // the canvas's word on the raw cell `c`, when only One shows it here
+  #said(c) {
+    if (this.#inOne.has(c?.["id"])) this.#inOne.set(c["id"], c["place"]?.["hidden"] === true);
+  }
+
+  // the file opened in One is closed: the views only One showed are on this page too what they are on the canvas
   #ended() {
     if (this.#inOne.size === 0) return;
     const cells = new Map(this.model.value.cells);
-    for (const id of this.#inOne) if (cells.has(id)) cells.set(id, { ...cells.get(id), place: { ...cells.get(id).place, hidden: true } });
+    for (const [id, hidden] of this.#inOne) if (cells.has(id)) cells.set(id, { ...cells.get(id), place: { ...cells.get(id).place, hidden } });
     this.#inOne.clear();
     this.model.value = { ...this.model.value, cells };
   }

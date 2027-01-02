@@ -387,6 +387,43 @@ async fn two_chats_that_ask_each_other_both_get_their_answer() {
     assert!(settle(&kernel).await);
 }
 
+/// An agent answers its question twice, and another agent's question comes before the second
+/// answer: that one is not for it, and its asker gets the answer to its own question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_answer_does_not_go_to_a_question_that_is_not_read_yet() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "still_second").await;
+    let b = add_peer(&kernel, &tmp, &a).await;
+    let c = add_peer(&kernel, &tmp, &b).await;
+    // `add_peer` gave the one asked lines for `c` in place of those for `a`: it holds both
+    let all = json!({"call": ["*"]});
+    let ff = format!("ff_{b}");
+    let can =
+        json!({"$parent": all, ff: all, "cli": all, MEMORY: all, a.as_str(): all, c.as_str(): all});
+    let both = json!({"type": "update_agent", "id": b.as_str(), "can": can});
+    told(&kernel, "kernel_state", both).await;
+    let ask = |text: &str| vec![pass(question(&b, text)), pass("noted"), pass("noted")];
+    let first = script(&a, ask("ship?"), Duration::ZERO);
+    let second = script(&c, ask("paint?"), Duration::ZERO);
+    let twice = answer("yes, ship") + &answer("ship it today");
+    let passes = vec![pass(twice), pass(answer("paint it blue")), pass("noted")];
+    let asked = script(&b, passes, Duration::ZERO);
+    let held = asked.hold_next();
+    let go = json!({"type": "send", "client_id": "cli", "text": "go"});
+    told(&kernel, a.as_str(), go.clone()).await;
+    assert!(until_passes(&asked, 1).await);
+    told(&kernel, c.as_str(), go).await;
+    assert!(until_passes(&second, 2).await);
+    held.notify_one();
+    until_read(&first, "yes, ship").await;
+    until_read(&second, "paint it blue").await;
+    assert!(settle(&kernel).await);
+    let all: String = (0..second.passes_served())
+        .map(|i| second.request(i))
+        .collect();
+    assert!(!all.contains("ship it today"), "{all}");
+}
+
 /// An agent asked a question ended its answer with text, or was stopped; a message of the person
 /// wakes it, and it answers then: its asker, which waits, gets the answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

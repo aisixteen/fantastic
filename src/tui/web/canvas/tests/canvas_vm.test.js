@@ -550,6 +550,25 @@ test("a file that stands on the canvas already stays there when it was opened in
   assert.deepEqual([w.kernel.sent("c", "hide"), w.kernel.sent("c", "show")], [[], []]);
 });
 
+test("a file opened in One is closed by Hide; one that another page shows meanwhile stays on the canvas", async () => {
+  const w = withFiles();
+  w.vm.select("chat");
+  const before = visible(w.vm);
+  await w.open("a.md", { beside: true });
+  w.came("a.md", { hidden: true });
+  w.vm.hide("view:a.md");
+  assert.equal(w.vm.opened.value, null);
+  assert.deepEqual(visible(w.vm), before);
+  await w.open("b.md", { beside: true });
+  w.came("b.md", { hidden: true });
+  w.came("b.md", { hidden: false });
+  w.vm.back();
+  assert.deepEqual(visible(w.vm), [...before, "view:b.md"]);
+  // any other cell is hidden on the canvas
+  w.vm.hide("b");
+  assert.equal(w.kernel.sent("c", "hide").at(-1).id, "b");
+});
+
 test("a state read again while a file is open in One keeps it open", async () => {
   const w = withFiles();
   w.vm.select("chat");
@@ -557,6 +576,22 @@ test("a state read again while a file is open in One keeps it open", async () =>
   w.vm.took({ ...STATE, cells: [...STATE.cells, { id: "view:a.md", display_name: "a.md", handler_module: "h", has_renderer: true, place: { hidden: true } }], order: [...STATE.order, "view:a.md"] });
   assert.equal(w.vm.opened.value?.path, "a.md");
   assert.ok(shown(w.vm).includes("view:a.md"));
+});
+
+test("a file opened in One that another page shows stays on the canvas though an older state says hidden; its ✕ hides it", async () => {
+  const cell = (hidden) => ({ id: "view:a.md", display_name: "a.md", handler_module: "h", has_renderer: true, place: { hidden } });
+  const older = { ...STATE, cells: [...STATE.cells, cell(true)], order: [...STATE.order, "view:a.md"] };
+  for (const close of ["back", "hide"]) {
+    const w = withFiles();
+    w.vm.select("chat");
+    await w.open("a.md", { beside: true });
+    w.vm.took(older, [{ type: "frame", cell: cell(false) }]);
+    w.vm[close]("view:a.md");
+    assert.equal(w.vm.opened.value, null);
+    if (close === "back") assert.ok(visible(w.vm).includes("view:a.md"));
+    // the first was sent when it was opened
+    assert.equal(w.kernel.sent("c", "hide").length, close === "hide" ? 2 : 1, close);
+  }
 });
 
 // A HIDDEN VIEW OPENED WHILE OLDER NEWS IS STILL ON ITS WAY: the page sent `show`, and a `state` asked for before it, or

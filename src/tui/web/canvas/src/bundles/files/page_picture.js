@@ -16,7 +16,8 @@ import { mimeOf, modeFor } from "../preview/preview_model.js";
 //
 // KEPT WHILE THE FILE IS UNCHANGED (#1514): a picture that was read is watched from before its read, and the page keeps its
 // bytes, so the card that comes into view again costs no read. A change of the file, or a socket that came back (what
-// happened meanwhile was not heard), lets it go: the next ask reads the file. A file that cannot be watched is not kept.
+// happened meanwhile was not heard), lets it go: the next ask reads the file. A file that cannot be watched is not kept,
+// and neither is one whose folder view was deleted: its watch went with it.
 
 /** The bytes a picture has at most to be shown small on a card. */
 export const PICTURE_MAX = 2 * 1024 * 1024;
@@ -36,6 +37,7 @@ export const isPicture = (name, size) => modeFor({ type: "file", name, size }) =
  *   revoke(url)      lets it go
  *   on(id, fn)       the events of that view; returns its end
  *   onReconnect(fn)  fn() when the page's socket came back; returns its end
+ *   gone(id)         that view is not on the canvas any more
  */
 export function pagePicture(o) {
   // the view of each folder, asked once: again only after a read through it was refused
@@ -93,16 +95,20 @@ export function pagePicture(o) {
   return async function picture(path) {
     const type = typeof path === "string" ? mimeOf(nameOf(path)) : null;
     if (type === null || type === "application/pdf") return null;
+    const dir = parentOf(path);
     const had = kept.get(path);
-    if (had !== undefined) {
+    if (had !== undefined && o.gone(had.view)) {
+      drop(had);
+      // the first picture that finds the view gone forgets it; the folder's next view stays for the others
+      if (hubs.delete(had.view)) views.delete(dir);
+    } else if (had !== undefined) {
       kept.delete(path);
       kept.set(path, had);
       return lend(had);
     }
-    const dir = parentOf(path);
     const asked = viewOf(dir);
     const id = await asked;
-    const e = { path, url: null, size: 0, users: 0, fresh: false, hub: null };
+    const e = { path, view: id, url: null, size: 0, users: 0, fresh: false, hub: null };
     if (typeof id === "string") {
       const hub = hubOf(id);
       e.fresh = true;

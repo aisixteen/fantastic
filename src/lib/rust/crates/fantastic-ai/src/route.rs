@@ -471,6 +471,8 @@ pub(crate) struct OpenInquiry {
     pub(crate) pid: String,
     pub(crate) reply_client: String,
     pub(crate) request_id: Value,
+    /// The receiver's pass in flight when it came, or its last one.
+    pub(crate) came: u64,
 }
 
 /// OPEN INQUIRIES (fully async), by the receiver's chain
@@ -612,28 +614,47 @@ async fn answer_refused(
     }
 }
 
+/// The chains of the questions open to this agent that its model has read, asked WHILE ITS PASS
+/// RUNS: once that ends the next one may read a newer question before this answer's calls go out,
+/// and the answer is not for that one.
+pub(crate) fn questions_read(kernel: &Arc<Kernel>, self_id: &AgentId) -> Vec<String> {
+    let mine: Vec<(String, u64)> = {
+        let table = open_inquiries(kernel);
+        let open = table.lock().expect("open inquiries poisoned");
+        open.iter()
+            .filter(|(chain, _)| chain.0 == self_id.as_str())
+            .map(|(chain, q)| (chain.1.clone(), q.came))
+            .collect()
+    };
+    mine.into_iter()
+        .filter(|(chain, came)| crate::life::read_before(kernel, self_id, chain, *came))
+        .map(|(chain, _)| chain)
+        .collect()
+}
+
 /// The model's `inquiry_answer`: delivered to the asker of the inquiry this pass's
 /// messages belong to (`clients`, the first that has one open), else of the only one this agent
-/// has open. `Some` is the error block for the model — nothing to answer, or the placeholder.
+/// has open of those its pass had read (`read`). `Some` is the error block for the model — nothing
+/// to answer, or the placeholder.
 pub(crate) async fn answer_inquiry(
     kernel: &Arc<Kernel>,
     self_id: &str,
-    clients: &[String],
+    (clients, read): (&[String], &[String]),
     call: &crate::tool_parse::ToolCall,
 ) -> Option<String> {
     let open = {
         let table = open_inquiries(kernel);
         let open = table.lock().expect("open inquiries poisoned");
+        let is_open = |c: &&String| open.contains_key(&(self_id.to_string(), (*c).clone()));
         clients
             .iter()
-            .find(|c| open.contains_key(&(self_id.to_string(), (*c).clone())))
-            .cloned()
+            .find(is_open)
             .or_else(|| {
                 // another message woke this pass (#1519): the one question open is the one meant
-                let mut mine = open.keys().filter(|chain| chain.0 == self_id);
-                let only = mine.next().map(|chain| chain.1.clone());
-                only.filter(|_| mine.next().is_none())
+                let mut mine = read.iter().filter(is_open);
+                mine.next().filter(|_| mine.next().is_none())
             })
+            .cloned()
     };
     let Some(client_id) = open else {
         return Some(crate::REFUSALS.text("route.nothing_asked").to_string());
@@ -786,6 +807,8 @@ pub(crate) struct Routed {
     /// The client ids of every message the pass read: an inquiry answer goes to the
     /// first that has one open.
     pub(crate) clients: Vec<String>,
+    /// The chains of the questions its model has read and not answered ([`questions_read`]).
+    pub(crate) read: Vec<String>,
     /// The AI layer's per-call deadline — the KERNEL defaults nothing; the model may
     /// override it per call with a `timeout` arg in the envelope.
     pub(crate) send_timeout: f64,
@@ -906,6 +929,7 @@ async fn route_typed(
         text,
         client_id,
         clients,
+        read,
         send_timeout,
         model_window,
         dialect,
@@ -963,7 +987,8 @@ async fn route_typed(
     // THE ANSWER to an inquiry this chain received goes to the asker now, under the
     // inquiry's pid; an answer with nothing to answer, or a placeholder, is told so.
     for call in calls.iter().filter(|c| c.name == "inquiry_answer") {
-        if let Some(err) = answer_inquiry(&kernel, self_id.as_str(), &clients, call).await {
+        let to = (&clients[..], &read[..]);
+        if let Some(err) = answer_inquiry(&kernel, self_id.as_str(), to, call).await {
             units.push(Unit {
                 dest: self_id.as_str().to_string(),
                 target: "-".to_string(),

@@ -234,10 +234,12 @@ export class PreviewVM extends ViewModel {
     this.persist();
     // ONE LOOK AT A TIME (#1521): what changed while it ran is looked at once more after it
     this.looking = my;
+    // after two looks whose reads were given up one reads to its end: a file that never rests is shown too
+    let given = 0;
     try {
       for (let heard = -1; heard !== this.heard && my === this.seq && !this.disposed; ) {
         heard = this.heard;
-        await this.load(my);
+        given = (await this.load(my, given >= 2)) === false ? given + 1 : 0;
       }
     } finally {
       if (this.looking === my) this.looking = 0;
@@ -272,7 +274,8 @@ export class PreviewVM extends ViewModel {
     };
   }
 
-  async load(my) {
+  /** One look at `path`; false: its read was given up for a change. `whole`: no change stops it. */
+  async load(my, whole) {
     const path = this.path;
     const st = await this.stat(path);
     if (my !== this.seq) return;
@@ -293,9 +296,10 @@ export class PreviewVM extends ViewModel {
     if (my !== this.seq) return;
     // a read in several pieces stops between them once the file changed: a look follows, and it stays as it was shown
     const heard = this.heard;
-    const still = () => my === this.seq && heard === this.heard && !this.disposed;
+    const still = () => my === this.seq && (whole || heard === this.heard) && !this.disposed;
     const overtaken = (await this.content_(path, my, still)) === false;
-    if (my !== this.seq || overtaken) return;
+    if (my !== this.seq) return;
+    if (overtaken) return false;
     this.changed();
   }
 

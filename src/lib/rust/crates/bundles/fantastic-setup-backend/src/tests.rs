@@ -80,6 +80,13 @@ impl Talk {
     /// The answer is a question, asked in the chat it sets up; its payload. The chat's reply is
     /// heard, then the words beside the question.
     fn question(&mut self) -> Map<String, Value> {
+        let q = self.question_unheard();
+        self.replied(self.pid);
+        q
+    }
+
+    /// The same, and the chat's reply to it is still on its way.
+    fn question_unheard(&mut self) -> Map<String, Value> {
         let text = self.text();
         let call = calls_of(Grammar::shipped(), &text).pop();
         let c = call
@@ -89,12 +96,15 @@ impl Talk {
         let q = c["payload"].as_object().cloned().unwrap();
         assert_eq!(q["type"], "inquiry");
         self.pid += 1;
-        let re = self.pid;
+        q
+    }
+
+    /// The chat's reply to the question `re`.
+    fn replied(&mut self, re: i64) {
         self.hears(format!(
             "[reply to {re} · lead inquiry · \"a question\" · ↑1]\n{}",
             json!({"accepted": true, "re": re})
         ));
-        q
     }
 
     /// The next answer is a question; its text and its options. It stands under the last pid.
@@ -390,6 +400,28 @@ fn a_question_from_before_the_setup_is_not_its_own() {
     t.asks();
     t.hears(format!("[from other]\n{}", fantastic_ai::setup::opening()));
     assert!(t.text().starts_with("The question below takes the answer"));
+}
+
+/// AN ANSWER THAT COMES BEFORE THE CHAT'S REPLY to its question (an AI agent answers at once) is
+/// taken; that reply, heard after the next question, is not taken for the next one's.
+#[test]
+fn an_answer_before_the_reply_to_its_question_is_taken() {
+    let mut t = Talk::new();
+    t.call("reflect", &bare());
+    t.call("reflect", &json!({"bundles": ["ollama_backend"]}));
+    t.question_unheard();
+    let first = t.pid;
+    t.answer("none of them");
+    let again = t.question_unheard();
+    assert!(again["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("\"none of them\" is none of"));
+    t.replied(first);
+    t.replied(t.pid);
+    t.answer("Ollama");
+    let read = t.call("reflect", &Value::Null);
+    assert_eq!(read["bundle_names"], json!(["ollama_backend"]));
 }
 
 /// A message that is no answer changes nothing, and an answer to an older question is said to

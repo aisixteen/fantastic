@@ -669,6 +669,22 @@ pub(crate) fn read_by_pass(kernel: &Kernel, self_id: &AgentId, read: &[i64]) {
     }
 }
 
+/// The number of the pass in flight, or of the last one.
+pub(crate) fn epoch(kernel: &Kernel, self_id: &AgentId) -> u64 {
+    let state = state_for(kernel, self_id);
+    let n = state.life.lock().expect("life poisoned").epoch;
+    n
+}
+
+/// Has the model read the message of the chain `client_id`? It came while `came` was the last pass
+/// started: a later pass began with it, unless it is on the unread list. One that came while the
+/// pass in flight runs is not read, or it is among that pass's own messages.
+pub(crate) fn read_before(kernel: &Kernel, self_id: &AgentId, client_id: &str, came: u64) -> bool {
+    let state = state_for(kernel, self_id);
+    let life = state.life.lock().expect("life poisoned");
+    came < life.epoch && !life.unread.iter().any(|a| a.client_id == client_id)
+}
+
 /// How many messages are stored and unread: what a pause holds and a resume releases. A
 /// notice on the list (a restart notice, #1153) is read by the next pass but is not a
 /// message, so it is not counted.

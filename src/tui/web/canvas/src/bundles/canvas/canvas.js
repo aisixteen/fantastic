@@ -418,6 +418,7 @@ export async function mountCanvas(o) {
     revoke: (url) => URL.revokeObjectURL(url),
     on: (id, fn) => ws.watch(id, fn),
     onReconnect: services.onReconnect,
+    gone: (id) => !vm.model.value.cells.has(id),
   });
   // ─── the sidebar: the agent the presets name, its own renderer, when the page may draw it ───
   // until it is known whether a list comes, a view that asks for an agent's picture (`ctx.page.face`) is told nothing yet
@@ -543,7 +544,7 @@ export async function mountCanvas(o) {
     // ✕ HIDES the frame; Shift+✕ deletes the agent (`cell_menu.js`)
     on(".close", (e) => {
       if (closeIntent(e.shiftKey) === "delete") vm.remove(id);
-      else controls.hide(id);
+      else vm.hide(id);
     });
     for (const h of el.querySelectorAll(":scope > .resize-handle")) {
       h.addEventListener("mousedown", (e) => startResize(e, id, el, h.dataset.corner ?? "se"));
@@ -593,7 +594,7 @@ export async function mountCanvas(o) {
       b.addEventListener("click", (e) => {
         e.stopPropagation();
         closeCellMenu();
-        if (item.intent === "hide") controls.hide(id);
+        if (item.intent === "hide") vm.hide(id);
         else vm.remove(id);
       });
       menu.appendChild(b);
