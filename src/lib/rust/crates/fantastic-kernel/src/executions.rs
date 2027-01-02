@@ -1372,8 +1372,8 @@ impl Kernel {
             Name(String),
             Id(i64),
         }
-        // AFTER EACH READ RAM IS ASKED AGAIN: a flush that ended meanwhile takes an execution
-        // found in RAM before it to the store. The store is asked for each id once.
+        // The caller holds what the items name (`Ledger::hold`): none found in RAM or put back
+        // here leaves it before it is joined. The store is asked for each id once.
         let mut asked: HashSet<String> = HashSet::new();
         let mut next = || {
             items.iter().filter_map(|it| it.id.as_ref()).find_map(|id| {
@@ -4291,12 +4291,50 @@ mod a_lost_record_tests {
         });
         gate[0].notified().await;
         k.flush_executions().await;
-        assert_eq!(k.ledger.resolve_name("pay-9"), None, "it left RAM");
+        assert_eq!(
+            k.ledger.resolve_name("pay-9"),
+            first.pid.map(|p| p.get()),
+            "it stays while a send joins it"
+        );
         gate[1].notify_one();
         let again = again.await.unwrap();
         assert_eq!(again[0].pid, first.pid, "the call ran twice");
+        assert_eq!(k.ledger.resolve_name("pay-9"), None, "then it left RAM");
         assert_eq!(again[0].result, first.result);
         assert_ne!(again[1].pid, first.pid);
+    }
+
+    /// A resend of a call a restart cut settles it as outcome unknown, and that settle row may be
+    /// stored before the resend has joined the call: it gets the outcome all the same, and the
+    /// call is not run again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cut_call_whose_settle_is_stored_before_its_resend_joins_it_is_not_run_again() {
+        let gate = Arc::new([tokio::sync::Notify::new(), tokio::sync::Notify::new()]);
+        let store = Filtered {
+            name_read: Some(("other", Arc::clone(&gate))),
+            ..Filtered::default()
+        };
+        store.held.lock().unwrap().insert(
+            900_000,
+            json!({"id": 900_000, "kind": "call", "verb": "reflect", "parent": null,
+                "caller": null, "payload": {"type": "reflect"}, "named": true,
+                "reply_to": null, "retries": 0, "attempts": 1, "timeout": null,
+                "name": "pay-cut", "agent": "memory", "ts": 1.0}),
+        );
+        let (k, _rx) = kernel_on(store).await;
+        let k2 = Arc::clone(&k);
+        let again = tokio::spawn(async move {
+            let named =
+                |n: &str| Item::new("memory", json!({"type": "reflect"})).with_id(n.to_string());
+            crate::test_support::send_settled(&k2, vec![named("pay-cut"), named("other")]).await
+        });
+        gate[0].notified().await;
+        k.flush_executions().await;
+        gate[1].notify_one();
+        let again = again.await.unwrap();
+        assert_eq!(again[0].pid.map(|p| p.get()), Some(900_000), "its pid");
+        assert_eq!(again[0].status, Status::Failed, "{}", again[0].result);
+        assert_eq!(k.ledger.resolve_name("pay-cut"), None, "then it left RAM");
     }
 
     /// (a) A NAMED CALL whose call row the store refuses twice WHILE IT RUNS is neither lost
