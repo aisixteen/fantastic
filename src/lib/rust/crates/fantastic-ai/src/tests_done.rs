@@ -159,6 +159,38 @@ async fn a_call_beside_done_runs() {
     }
 }
 
+/// Something came while the model wrote (a reply to a call the answer before made, a message):
+/// the next pass reads it at once, so the answer is not asked about.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_is_not_asked_about_when_a_message_came_meanwhile() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "done_unread").await;
+    let s = script(&a, vec![pass(SAYS), pass(DONE)], Duration::ZERO);
+    s.answer_about();
+    let first = s.hold_next();
+    let (k, to) = (Arc::clone(&kernel), a.clone());
+    let sent = tokio::spawn(async move { say(&k, &to).await });
+    assert!(until_passes(&s, 1).await, "the message was not read");
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            a.clone(),
+            json!({"type": "send", "client_id": "tab", "text": "the inventory"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    first.notify_one();
+    sent.await.unwrap();
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 2);
+    let read = s.request(1);
+    assert!(read.contains("the inventory"), "{read}");
+    assert!(!read.contains("called no agent"), "{read}");
+}
+
 /// The question failed: the answer stands, the pass is no failure.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_question_that_fails_leaves_the_answer() {

@@ -737,7 +737,8 @@ pub(crate) fn unread_ids(kernel: &Kernel, self_id: &AgentId) -> Vec<i64> {
     life.unread.iter().map(|a| a.row_id).collect()
 }
 
-/// Whether anything is on the unread list, a notice included: what a resume wakes on.
+/// Whether anything is on the unread list, a notice included: what a resume wakes on, and what
+/// the next pass reads, so an answer with no call is not asked about.
 pub(crate) fn has_unread(kernel: &Kernel, self_id: &AgentId) -> bool {
     let state = state_for(kernel, self_id);
     let any = !state.life.lock().expect("life poisoned").unread.is_empty();

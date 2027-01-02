@@ -1524,7 +1524,8 @@ async fn ask_again(mut rec: Box<PassRec>, retries: u64, report: &crate::provider
 
 /// Whether an answer with text and no call is asked about (#1527): once in a pass, of a
 /// model (a setup's answers are written by the program), unless the record says never
-/// (`empty_retries` 0) or a reply to one of the chat's calls is still out.
+/// (`empty_retries` 0), a reply to one of the chat's calls is still out, or something came
+/// while the model wrote: the next pass reads it at once, and the model goes on there.
 fn asks_about(rec: &PassRec) -> bool {
     let (kernel, me) = (&rec.run.kernel, &rec.run.self_id);
     !rec.asked_about
@@ -1533,6 +1534,7 @@ fn asks_about(rec: &PassRec) -> bool {
             .and_then(|v| v.as_u64())
             .is_some_and(|n| n > 0)
         && !crate::life::waits(kernel, me)
+        && !crate::life::has_unread(kernel, me)
         && !crate::setup::runs(kernel, me)
 }
 
