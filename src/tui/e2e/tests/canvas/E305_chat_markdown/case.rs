@@ -207,13 +207,13 @@ async fn grows(pg: &Page, stub: &Mock, r: &mut Checks, info: &mut Map<String, Va
     formula.notify_one();
     at.until("the open code block", markdown::GROWN, 60, open_code).await?;
     code.notify_one();
-    at.until("every kind before the end", markdown::GROWN, 60, every_kind).await?;
+    at.until("every kind, and more of the code block, before the end", markdown::GROWN, 60, |v| every_kind(v) && coded(v).len() >= 2).await?;
     end.notify_one();
     at.until("the whole answer", &markdown::drawn(&markdown::in_chat()), 60, whole).await?;
     let seen = at.js("the answer as it grew", markdown::GROWN).await?;
     let (n, before, open) = (seen.as_array().map_or(0, Vec::len), early(&seen), open_formula(&seen));
     info.insert(format!("E305: {tag} grown"), json!({"states": n, "early": before.len(), "open": open, "last": before.last()}));
-    r.set(&format!("E305: {tag}: a) the answer is drawn as it is written: a formula, a list, a table and code before its last words, an open formula as its source"), before.len() >= 5 && open && every_kind(&seen));
+    r.set(&format!("E305: {tag}: a) the answer is drawn as it is written: a formula, a list, a table and code before its last words, an open formula as its source"), before.len() >= PARTS.len() && open && every_kind(&seen));
     let coded = coded(&seen);
     r.set(&format!("E305: {tag}: a) the code block keeps its first coloured word, the same node, while more of it comes"), open_code(&seen) && coded.len() >= 2 && coded.iter().all(|s| s["word"] == coded[0]["word"]));
     Ok(())

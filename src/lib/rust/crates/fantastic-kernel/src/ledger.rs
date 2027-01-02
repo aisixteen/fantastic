@@ -735,7 +735,8 @@ impl Inner {
         !self.joining.is_empty()
             && (self.joining.contains_key(&id.to_string())
                 || r.name.as_ref().is_some_and(|n| {
-                    self.joining.contains_key(&Value::from(n.as_str()).to_string())
+                    self.joining
+                        .contains_key(&Value::from(n.as_str()).to_string())
                 }))
     }
 
