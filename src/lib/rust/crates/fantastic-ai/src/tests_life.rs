@@ -581,6 +581,7 @@ async fn a_reask_is_a_second_complete() {
     let tmp = TempDir::new().unwrap();
     let kernel = echo_kernel(&tmp).await;
     let chat = echo_chat(&kernel, "chat_reask", "prov_reask", "m-reask").await;
+    crate::tests::never_ask_again(&kernel, &chat).await;
     let _ = crate::tests::settled(
         &kernel,
         fantastic_kernel::test_support::send_settled(

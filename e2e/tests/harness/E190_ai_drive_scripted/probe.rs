@@ -101,7 +101,7 @@ async fn drive_case(
     .await?;
     let capped = drive(k, &mut conn, "Do the work.", DriveOpts::default()).await?;
     let said = conn.said(k).await?;
-    let run = Run { capped, passes: conn.passes(), said, trips: conn.trips(), asked: m.pass_count(), probed: m.requests().iter().filter(|r| r.kind != Kind::Pass).map(|r| r.path.clone()).collect() };
+    let run = Run { capped, passes: conn.passes(), said, trips: conn.trips(), asked: m.pass_count(), probed: m.requests().iter().filter(|r| !matches!(r.kind, Kind::Pass | Kind::About)).map(|r| r.path.clone()).collect() };
     conn.close();
     // the pair goes with its case: a chain a cap cut keeps asking its (now closed) server
     for id in [aid.to_string(), format!("{aid}_prov")] {
@@ -245,7 +245,7 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
     let m = model(move |n| if n == 0 { write.clone() } else { format!("ANSWER STORED\n{DONE_CALL}") }).await?;
     let out = scenario::play(&sc, rt, spec, &Backend::scripted(&m.url(), MODEL), 30.0).await?;
     c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5a: the scenario holds when the document is written: {out:?}"));
-    c.need(m.requests().iter().filter(|r| r.kind != Kind::Pass).map(|r| r.path.clone()).collect::<Vec<_>>().is_empty(), format!("5a: no probe of the server: {:?}", m.requests().iter().filter(|r| r.kind != Kind::Pass).map(|r| r.path.clone()).collect::<Vec<_>>()));
+    c.need(m.requests().iter().filter(|r| !matches!(r.kind, Kind::Pass | Kind::About)).map(|r| r.path.clone()).collect::<Vec<_>>().is_empty(), format!("5a: no probe of the server: {:?}", m.requests().iter().filter(|r| !matches!(r.kind, Kind::Pass | Kind::About)).map(|r| r.path.clone()).collect::<Vec<_>>()));
     // 5b · the model only SAYS it did: scored from the store, never the prose
     println!("\n── 5b · the scenario, the model only says it ──");
     let m = model(|_| format!("ANSWER STORED\n{DONE_CALL}")).await?;

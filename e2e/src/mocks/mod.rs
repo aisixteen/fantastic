@@ -55,6 +55,19 @@ pub fn newest_message(req: &Value) -> String {
 /// What a pass with nothing queued answers: a text with no call, which ends the work.
 pub const DONE: &str = "finished";
 
+/// How the chat begins the note that its answer held no call (#1527): a request that ends with
+/// it asks about the answer before, and is no pass of the scenario.
+pub const ABOUT_HEAD: &str = "Your answer called no agent, so nothing ran.";
+
+/// Whether the newest message of `req` asks about an answer with no call.
+fn asks_about(req: &Value) -> bool {
+    let list = req["messages"]
+        .as_array()
+        .or_else(|| req["input"].as_array());
+    list.and_then(|m| m.last())
+        .is_some_and(|m| m.to_string().contains(ABOUT_HEAD))
+}
+
 /// The provider a mock plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
@@ -88,6 +101,9 @@ pub enum Kind {
     /// A summary task the chat asks before it sends a large reply folded (ai-core #868):
     /// answered with [`TASK_SUMMARY`] by the mock itself, outside the scripted replies.
     Task,
+    /// The question about an answer with no call (#1527): answered with [`DONE`] by the mock
+    /// itself, outside the scripted replies.
+    About,
     /// Refused for a missing or wrong key.
     Refused,
     /// Anything else (answered 404).
@@ -242,6 +258,8 @@ struct State {
     completion_tokens: Option<u64>,
     /// What a summary task is answered with, when not [`TASK_SUMMARY`].
     task_answer: Option<String>,
+    /// The scripted replies answer the question about an answer with no call too.
+    about_scripted: bool,
     /// The next summary task's answer waits for this.
     task_gate: Option<Arc<tokio::sync::Notify>>,
     /// Answers whose rest waits, after their first line, for a gate ([`Mock::hold_rest`]).
@@ -415,6 +433,13 @@ impl Mock {
     /// Answer every summary task with `text` instead of [`TASK_SUMMARY`].
     pub fn task_answer(&self, text: &str) -> &Self {
         self.st().task_answer = Some(text.to_string());
+        self
+    }
+
+    /// From here on the scripted replies answer the question about an answer with no call
+    /// ([`Kind::About`]) too: it is a pass like any other.
+    pub fn script_about(&self) -> &Self {
+        self.st().about_scripted = true;
         self
     }
 
@@ -592,13 +617,14 @@ impl Mock {
         }
     }
 
-    /// How many POSTs have arrived (a pass is counted when it arrives, held or not).
+    /// How many POSTs have arrived (a pass is counted when it arrives, held or not), the
+    /// questions about an answer with no call ([`Kind::About`]) apart.
     #[must_use]
     pub fn posts(&self) -> usize {
         self.st()
             .requests
             .iter()
-            .filter(|r| r.method == "POST")
+            .filter(|r| r.method == "POST" && r.kind != Kind::About)
             .count()
     }
 
@@ -802,8 +828,10 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     let headers: HashMap<String, String> = req.headers.iter().cloned().collect();
     let key = key_of(i.provider, &headers);
     let body = req.json();
-    let (idx, want) = {
+    let about = body.as_ref().is_some_and(asks_about);
+    let (idx, want, about) = {
         let mut st = i.state.lock().expect("mock state");
+        let about = about && !st.about_scripted;
         st.requests.push(Request {
             method: req.method.clone(),
             path: req.path.clone(),
@@ -811,12 +839,12 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
             body: body.clone(),
             raw: req.body.clone(),
             key: key.clone(),
-            kind: Kind::Other,
+            kind: if about { Kind::About } else { Kind::Other },
             answered: 0,
             reply: None,
             at: std::time::Instant::now(),
         });
-        (st.requests.len() - 1, st.key.clone())
+        (st.requests.len() - 1, st.key.clone(), about)
     };
     i.landed.notify_waiters();
     let done = |status: u16, kind: Kind| {
@@ -881,6 +909,21 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
                 &extra,
             )
             .await;
+        return;
+    }
+    // ASKED ABOUT AN ANSWER WITH NO CALL: answered here, with no call again, so the script's
+    // answer stands. It takes no scripted reply, no planned error and no think time.
+    if let Some(b) = body.as_ref().filter(|_| about) {
+        done(200, Kind::About);
+        let (p, c) = usage(i, DONE);
+        let wire = on_pass(i, b, DONE, p, c, Plan::default());
+        if conn.stream_head(wire.content_type, &extra).await.is_ok() {
+            for chunk in wire.chunks {
+                if conn.write(&chunk).await.is_err() {
+                    return;
+                }
+            }
+        }
         return;
     }
     // NOT A WAIT: the mock PLAYS a model's think time (`Opts::pace`, zero by default),

@@ -303,7 +303,9 @@ async fn chat_on_thinker(
     )
     .await;
     let mut create = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "ai_chat.tools",
-                            "id": chat, "provider_id": id, "model": "thinker-model", "context_window": 32768});
+                            "id": chat, "provider_id": id, "model": "thinker-model", "context_window": 32768,
+                            // one thinker says one thing: nothing is asked about it (#1527)
+                            "empty_retries": 0});
     for (k, v) in memory {
         create[k] = v;
     }

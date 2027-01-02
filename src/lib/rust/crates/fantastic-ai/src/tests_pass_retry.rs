@@ -40,6 +40,9 @@ impl Provider for Canned {
         messages: &[Value],
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
+        if let Some(stream) = crate::tests::about(messages) {
+            return Ok(stream);
+        }
         self.asked.lock().unwrap().push(messages.to_vec());
         let ev: Vec<Result<ProviderEvent, ProviderError>> =
             vec![Ok(ProviderEvent::Token(self.answer.clone()))];
@@ -393,6 +396,9 @@ impl Provider for Steps {
         messages: &[Value],
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
+        if let Some(stream) = crate::tests::about(messages) {
+            return Ok(stream);
+        }
         self.asked.lock().unwrap().push(messages.to_vec());
         let step = self
             .attempts

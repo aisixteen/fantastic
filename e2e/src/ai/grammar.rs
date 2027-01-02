@@ -135,8 +135,9 @@ fn blank_code(text: &str) -> String {
 }
 
 /// The tools a call may name.
-pub const TOOLS: [&str; 5] = [
+pub const TOOLS: [&str; 6] = [
     "send",
+    "done",
     "inquiry_answer",
     "keep",
     "line_summary",

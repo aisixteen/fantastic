@@ -215,7 +215,7 @@ async fn not_offered_the_call_is_refused_reflect_has_no_line_and_the_prompt_no_l
         crate::model_format::texts::FAULT_NOT_A_TOOL,
         &[
             ("name", "line_summary"),
-            ("tools", "send, inquiry_answer, keep, stop"),
+            ("tools", "send, done, inquiry_answer, keep, stop"),
         ],
     );
     assert!(

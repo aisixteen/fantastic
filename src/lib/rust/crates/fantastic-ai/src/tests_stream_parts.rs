@@ -216,6 +216,9 @@ impl Provider for SlowProvider {
         messages: &[Value],
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
+        if let Some(stream) = crate::tests::about(messages) {
+            return Ok(stream);
+        }
         self.0.requests.lock().unwrap().push(messages.to_vec());
         self.0.progress.notify_waiters();
         let text = self

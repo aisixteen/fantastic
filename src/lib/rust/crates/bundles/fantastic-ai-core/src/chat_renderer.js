@@ -329,7 +329,7 @@ export function jsonEnd(t, j) {
 // the kernel's reading of a call (dialect/mod.rs): a TOP-LEVEL JSON object whose first key is
 // "name" or "arguments", naming one of our tools or carrying arguments; one inside code
 // (a fence, a backtick span) or thinking is a mention; one cut off runs to the end
-var TOOLS = ["send", "inquiry_answer", "keep", "line_summary", "stop"];
+var TOOLS = ["send", "done", "inquiry_answer", "keep", "line_summary", "stop"];
 export function isCall(o) {
   if (!o || typeof o !== "object" || Array.isArray(o)) return false;
   var k = Object.keys(o)[0];
@@ -487,7 +487,7 @@ function objectOf(v) {
   return v !== null && typeof v === "object" ? v : {};
 }
 // the calls a text makes: one entry each (a cut-off call head still counts one); `waits`: its reply
-// comes to the chat (`own`), so a `send` that hands it to nobody else, never `keep` and the like
+// comes to the chat (`own`), so a `send` that hands it to nobody else, never `done`, `keep` and the like
 export function callsOf(text, own, spans) {
   var calls = [];
   (spans || callSpans(text)).forEach(function (sp) {

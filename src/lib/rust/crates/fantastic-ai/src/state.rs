@@ -63,6 +63,9 @@ pub struct CurrentEntry {
     /// The row of the pass's finished answer, from the moment it is written: a stop then
     /// keeps that row and only its calls do not go out.
     pub(crate) answer: Option<i64>,
+    /// `text_so_far` is a whole answer, only asked about ([`crate::agent_loop`], #1527): a
+    /// forced message keeps it as it is, never as a cut one.
+    pub(crate) whole: bool,
     /// The number of the pass's request in flight: a request id recorded late is not
     /// taken for a newer one's.
     pub(crate) request: u64,

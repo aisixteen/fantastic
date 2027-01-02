@@ -20,7 +20,7 @@ as failed, then take another route or send whoever asked you an `inquiry` with w
 A call that could not be read did not run. Write it again in the right form and go on. After
 your next accepted answer, the broken call and the note about it are removed from this chat. Do
 not apologize for it, explain it, or look for it later.
-Before you end the work: for each check that shows the task is done, the reply that proves it. Checks are
+Before `done`: for each check that shows the task is done, the reply that proves it. Checks are
 run, not re-read; do not fetch something again only to confirm a call that already succeeded.
 Say what you could not check.
 A reply that only acknowledges a start (a `status` of `running`) is not the result: go on with what does not need it; with nothing else to do, end your answer with no call, and the job's end message wakes you with it.

@@ -24,9 +24,12 @@
 //!      the thought's call is not dispatched; what attempt 1 said stands on top of the answer, and no later
 //!      request holds the wrong calls or their reports (#1333); the store keeps them;
 //!   6. a plain answer with no call: the chain ends there (#1359), no further request, the
-//!      answer stored as it stands and no attempt kept for it;
+//!      answer stored as it stands and no attempt kept for it. It was asked about once (#1527):
+//!      its request, the answer, the note; nothing was added, so it stands;
 //!   7. a later message answered with a thought and nothing else: the pass fails at once
-//!      with its error, and is not asked again.
+//!      with its error, and is not asked again;
+//!   8. an answer that only announces its call: asked about, the call is written and runs, both
+//!      are one answer in the store; `done` under a text ends the work, with no question.
 //!
 //! Across the run: every request is a streamed chat completion naming the record's
 //! model, with no `tools` array; the backend made no `/models` or `/metrics` probe.
@@ -36,7 +39,7 @@ use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::{content_text, idle, last_user, messages, passes_at_least};
 use fantastic_e2e::lines::{all, call, ROOT};
 use fantastic_e2e::fixtures::{provider};
-use fantastic_e2e::mocks::{Kind, Mock};
+use fantastic_e2e::mocks::{Kind, Mock, Request, ABOUT_HEAD};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{short, truthy};
 use fantastic_e2e::verdict::{Checks, Outcome};
@@ -55,6 +58,16 @@ const LAST: &str = "All finished: the file is written.";
 
 fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
+}
+
+/// Whether `about` is the request `before`, unchanged, then its answer `said` and the note.
+fn asks_with(before: &Request, about: &Request, said: &str) -> bool {
+    let (b, a) = (messages(before), messages(about));
+    a.len() == b.len() + 2
+        && a[..b.len()] == b[..]
+        && a[b.len()]["role"] == "assistant"
+        && content_text(&a[b.len()]["content"]) == said
+        && last_user(about).starts_with(ABOUT_HEAD)
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -222,6 +235,11 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         newest["role"] == "assistant" && newest["head"] == LAST && newest["kind"] != "attempt",
         format!("the answer with no call is the chat's newest row, as written, and no attempt: {}", short(&newest, 200)),
     );
+    let about: Vec<_> = m.requests().into_iter().filter(|r| r.kind == Kind::About).collect();
+    c.need(
+        about.len() == 1 && passes.last().is_some_and(|p| asks_with(p, &about[0], LAST)),
+        format!("it was asked about once, with its request, itself and the note: {} questions", about.len()),
+    );
     // 7: an answer that says nothing is asked again, the same request, 3 times; then its pass fails
     m.reply_all(vec!["<think>Nothing to add.</think>".to_string(); 4]);
     let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Anything else?"})).await?;
@@ -244,7 +262,25 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         }),
         "every request: streamed, the record's model, no `tools` array",
     );
-    let mut probes: Vec<String> = m.requests().iter().filter(|r| r.kind != Kind::Pass).map(|r| r.path.clone()).collect();
+    // 8: a call only announced is asked for, and runs; `done` ends the work
+    m.script_about();
+    let says = "I will look at the files now.";
+    let look = send_text(FILES, &json!({"type": "reflect"}));
+    let end = format!("The files are as they should be.\n{}", fantastic_e2e::ai::toolparse::done_text());
+    m.reply_all(vec![says.to_string(), look.clone(), end.clone()]);
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Check the files."})).await?;
+    c.need(!truthy(&out["error"]), format!("the third send is accepted: {}", short(&out, 200)));
+    passes_at_least(m, n + 7, Duration::from_secs(60)).await;
+    c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chat settles after `done`");
+    let asked = m.passes();
+    c.need(asked.len() == n + 7, format!("the announcement, the question, the reply's pass, and none after `done`: {} requests for {}", asked.len(), n + 7));
+    if let [.., said, about, reply] = asked.as_slice() {
+        c.need(asks_with(said, about, says), "the question is the request before, unchanged, its answer and the note");
+        c.need(last_user(reply).contains(&format!("{FILES} reflect")), format!("the added call ran: {:?}", cut(&last_user(reply), 160)));
+    }
+    let heads: Vec<String> = history().await?.as_array().into_iter().flatten().filter(|r| r["role"] == "assistant").filter_map(|r| r["head"].as_str().map(str::to_string)).collect();
+    c.need(heads.iter().filter(|h| h.starts_with(says)).count() == 1 && heads.last().is_some_and(|h| h.starts_with("The files are")), format!("both answers are one in the store, then the last: {:?}", heads.iter().rev().take(3).collect::<Vec<_>>()));
+    let mut probes: Vec<String> = m.requests().iter().filter(|r| !matches!(r.kind, Kind::Pass | Kind::About)).map(|r| r.path.clone()).collect();
     probes.sort();
     probes.dedup();
     c.need(probes.is_empty(), format!("nothing read from the server (every field set): {probes:?}"));

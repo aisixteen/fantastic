@@ -64,6 +64,7 @@ fn kind_name(k: Kind) -> &'static str {
         Kind::Pass => "pass",
         Kind::Probe => "probe",
         Kind::Task => "task",
+        Kind::About => "about",
         Kind::Refused => "refused",
         Kind::Other => "other",
     }

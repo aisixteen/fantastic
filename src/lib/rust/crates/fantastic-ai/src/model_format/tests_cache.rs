@@ -1723,6 +1723,9 @@ impl crate::provider::Provider for Canned {
         messages: &[Value],
         _max_tokens: Option<i64>,
     ) -> Result<crate::provider::ProviderStream, crate::provider::ProviderError> {
+        if let Some(stream) = crate::tests::about(messages) {
+            return Ok(stream);
+        }
         self.asked.lock().unwrap().push(messages.to_vec());
         let ev: Vec<Result<crate::provider::ProviderEvent, crate::provider::ProviderError>> =
             vec![Ok(crate::provider::ProviderEvent::Token(

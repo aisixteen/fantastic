@@ -19,7 +19,8 @@ as written and the compiler-style report; nothing runs),
 then a call with text after its JSON (the second re-ask adds it and its fault), then a
 call inside the thought beside a real one in the answer (accepted; the thought's call is
 not dispatched; the stored history has no thought) → a plain answer with no call, which
-ends the chain (#1359: no further request, no attempt kept). A later message is answered
+is asked about once (#1527: its request, the answer, the note) and, with nothing added, ends the
+chain as it stands (no attempt kept). A later message is answered
 with a thought and nothing else: that pass fails at once with its error and is not asked
 again. After
 the accepted attempt no request and no stored row holds either failed attempt or a report.

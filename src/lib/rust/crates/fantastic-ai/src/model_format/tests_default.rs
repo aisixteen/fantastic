@@ -169,10 +169,10 @@ fn golden_tool_list() {
         r.contains(&format!("the tools are {};", TOOLS.join(", "))),
         "{r}"
     );
-    assert_eq!(TOOLS.len(), 5);
+    assert_eq!(TOOLS.len(), 6);
     assert_eq!(TOOLS.last(), Some(&"stop"));
     assert!(
-        r.contains("the tools are send, inquiry_answer, keep, line_summary, stop;"),
+        r.contains("the tools are send, done, inquiry_answer, keep, line_summary, stop;"),
         "{r}"
     );
 }
@@ -611,7 +611,7 @@ fn a_line_summary_call_reads_as_a_tool_only_where_the_record_offers_it() {
     let bad = off.slips.expect("off: the bad block is told");
     assert!(bad.contains("`line_summary` is not a tool"), "{bad}");
     assert!(
-        bad.contains("the tools are send, inquiry_answer, keep, stop;"),
+        bad.contains("the tools are send, done, inquiry_answer, keep, stop;"),
         "{bad}"
     );
     // the whole set is still `of`'s: a stored text reads every tool

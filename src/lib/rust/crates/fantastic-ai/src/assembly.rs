@@ -930,10 +930,10 @@ mod tests_worknote {
         assert!(h.contains("One answer may hold many calls; they run at once."));
         assert!(h.contains("a call that does goes in a later answer, after that reply arrives"));
         assert!(h.contains(
-            "Before you end the work: for each check that shows the task is done, the reply that proves it."
+            "Before `done`: for each check that shows the task is done, the reply that proves it."
         ));
         assert!(h.contains("Checks are run, not re-read"));
-        assert!(h.contains("only when the task is finished and checked"));
+        assert!(h.contains("When the task is completed and checked, and only then"));
         assert!(h.contains("three times: stop"));
         assert!(h.contains("send whoever asked you an `inquiry`"));
         assert!(h.contains("Other text outside calls: only your last message."));

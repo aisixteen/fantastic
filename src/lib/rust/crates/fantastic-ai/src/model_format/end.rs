@@ -1,7 +1,8 @@
 //! THE END OF AN ANSWER (#947, owner 2026-12-08): an answer ends at the FIRST of
 //! - the first `stop` call: nothing after it is read;
 //! - the same call (name and arguments) finished [`REPEATS`] times, in a row or with others
-//!   between: nothing of the answer runs, it is re-asked once with a note naming the call;
+//!   between: nothing of the answer runs, it is re-asked once with a note naming the call
+//!   (`done` written so often only ends the answer: it stands, #1527);
 //! - the same call block that cannot run (malformed) finished [`REPEATS`] times in a row:
 //!   nothing after it is read; the read tells the bad blocks.
 //!
@@ -36,7 +37,7 @@ const TERMINAL: &str = "stop";
 /// Why an answer ended before its stream did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum End {
-    /// Its first `stop`.
+    /// Its first `stop`, or a `done` written [`REPEATS`] times.
     Terminal,
     /// The same finished block that cannot run, [`REPEATS`] times in a row.
     Malformed,
@@ -74,6 +75,10 @@ fn first_end(calls: &[ToolCall]) -> Option<(usize, End)> {
             return Some((i, End::Terminal));
         }
         if calls[..i].iter().filter(|p| same(p, c)).count() + 1 >= REPEATS {
+            // the task is completed, said again and again: the answer stands, cut here
+            if c.name == "done" {
+                return Some((i, End::Terminal));
+            }
             return Some((i, End::Repeat(c.name.clone())));
         }
     }

@@ -37,6 +37,7 @@
   },
   "tools": {
     "send": "send",
+    "done": "done",
     "inquiry_answer": "inquiry_answer",
     "keep": "keep",
     "line_summary": "line_summary",
