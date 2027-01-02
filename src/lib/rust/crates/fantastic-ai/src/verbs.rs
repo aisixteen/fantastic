@@ -301,8 +301,12 @@ pub async fn stop<R, F, Fut>(
 
 /// The request in flight of an ended pass ends, a summary's before it included: an in-process
 /// provider's read drops its stream on the abort; the kernel's cancel reaches the provider's
-/// `complete` (#177).
+/// `complete` (#177). Not once its answer is being written: the request has ended, and the write is
+/// a call made from its settle, which a cancel that still found the request would end too.
 pub(crate) async fn end_request(entry: &CurrentEntry, kernel: &Arc<Kernel>) {
+    if entry.answer.is_some() {
+        return;
+    }
     entry.abort.notify_one();
     if let Some(pid) = entry.task_id.as_deref().and_then(|t| t.parse::<i64>().ok()) {
         let reached = kernel.cancel_task(&TaskId(pid)).await;
