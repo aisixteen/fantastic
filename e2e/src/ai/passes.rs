@@ -585,12 +585,12 @@ impl Default for QuietWatch {
     }
 }
 
-/// The answer holds no call that acts: text alone, or text with `keep`/`line_summary`
+/// The answer holds no call that acts: text alone, or text with `done`, `keep` or `line_summary`
 /// calls. Such an answer ends the agent's work until a message wakes it.
-fn no_call(answer: &str) -> bool {
+pub(crate) fn no_call(answer: &str) -> bool {
     super::toolparse::extract_tool_calls(answer)
         .iter()
-        .all(|c| matches!(c.name.as_str(), "keep" | "line_summary"))
+        .all(|c| matches!(c.name.as_str(), "done" | "keep" | "line_summary"))
 }
 
 /// Has the chain ENDED? The one check every drive loop shares.
@@ -756,6 +756,15 @@ mod tests {
         assert!(owns(&json!("ai_fold_prov"), "ai_fold"));
         assert!(!owns(&json!("ai_recency_prov"), "ai_fold"));
         assert!(!owns(&json!("notes"), "ai_fold") && !owns(&json!(null), "ai_fold"));
+    }
+
+    #[test]
+    fn done_ends_the_work_and_a_call_that_acts_does_not() {
+        use crate::ai::toolparse::{done_text, send_text};
+        let send = send_text("files", &json!({"type": "read", "path": "a.md"}));
+        assert!(no_call("All fixed."));
+        assert!(no_call(&format!("All fixed.\n{}", done_text())));
+        assert!(!no_call(&format!("{send}\n{}", done_text())));
     }
 
     fn status(phase: &str) -> Value {

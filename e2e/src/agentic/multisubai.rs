@@ -1400,7 +1400,7 @@ async fn score(
                     .iter()
                     .rev()
                     .find(|r| r["role"] == "assistant")
-                    .is_some_and(|r| extract_tool_calls(&row_text(r)).is_empty());
+                    .is_some_and(|r| crate::ai::passes::no_call(&row_text(r)));
                 stopped = quiet && deleted;
             }
             if !stopped && watch.quiet(k).await? {
