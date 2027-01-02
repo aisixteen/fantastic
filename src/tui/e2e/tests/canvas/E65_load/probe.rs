@@ -345,6 +345,8 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     info.insert("renderer".into(), pg.js(&term::drawn_by_expr()).await?);
     info.insert("terminals_up".into(), json!(format!("{up}/{vis} on screen ({n} total) in {:.1}s", t0.elapsed().as_secs_f64())));
     r.insert("all_up".into(), json!(up == vis && vis > 0));
+    // a line at each step: beside other browsers the whole takes minutes, and the runner ends a silent test
+    println!("# {up}/{vis} terminals up after {:.0}s", t0.elapsed().as_secs_f64());
     if env_is("LOAD_NOBLUR", "1") {
         pg.js(&term::noblur_expr()).await?;
     }
@@ -432,6 +434,7 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     let wf = pg.ws_frames();
     let way = |v: (u64, u64)| json!({"frames": rnd(v.0 as f64 / ws_s), "kb": rnd1(v.1 as f64 / ws_s / 1024.0)});
     info.insert("ws_per_s".into(), json!({"in": way(wf[0]), "out": way(wf[1])}));
+    println!("# the streams run, {} frames in {ws_s:.1}s, after {:.0}s", wf[0].0, t0.elapsed().as_secs_f64());
     // a stream that is not flowing measures nothing: ~5 lines/s per terminal must reach the
     // page (the off-screen ones are held, not dropped — they still arrive)
     r.insert("stream_flowing".into(), json!(!stream_on || rnd(wf[0].0 as f64 / ws_s) >= n as i64 * 3));
@@ -470,6 +473,7 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
             let ms = pg.js(&term::lat_expr(&mk)).await?;
             lat.push(ms.as_f64().unwrap_or(5000.0));
         }
+        println!("# {} echoes measured after {:.0}s", lat.len(), t0.elapsed().as_secs_f64());
     }
     let w1 = now_ts();
     let w1i = w0i.elapsed().as_secs_f64();

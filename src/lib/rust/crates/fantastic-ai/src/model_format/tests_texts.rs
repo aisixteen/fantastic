@@ -277,6 +277,18 @@ fn a_wait_ends_the_answer_with_no_call_as_every_end_does() {
     ));
 }
 
+/// A chat that does not know it apologizes for a call it will not find again (#1333).
+#[test]
+fn the_instructions_say_that_a_broken_call_leaves_the_chat() {
+    let all = texts::HOWTO_WORKING.split_whitespace().collect::<Vec<_>>().join(" ");
+    for part in [
+        "A call that could not be read did not run. Write it again in the right form and go on.",
+        "the broken call and the note about it are removed from this chat.",
+    ] {
+        assert!(all.contains(part), "{part}");
+    }
+}
+
 #[test]
 fn quote_escapes_the_four_entities() {
     assert_eq!(

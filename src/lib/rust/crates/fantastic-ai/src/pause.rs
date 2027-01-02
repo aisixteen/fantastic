@@ -125,8 +125,8 @@ pub fn held(kernel: &Kernel, agent_id: &AgentId) -> bool {
 /// AT BOOT, as a step (#795): a chat whose store says it is paused says `paused`. Reads
 /// only the last `pause`/`resume` row since the last clear, straight from the store —
 /// the head is not loaded, so the boot stays lazy for the conversation. The next step
-/// gets whether the store says paused. Paused, the flag is set here, before the
-/// status goes out; the boot sets it again, either way, once its reads ran.
+/// sets nothing of it: a pause or a resume that comes while the boot runs is newer than the
+/// store's row it read. Paused, the flag is set here, before the status goes out.
 pub(crate) async fn announce_at_boot<R, F, Fut>(
     agent_id: &AgentId,
     kernel: &Arc<Kernel>,
